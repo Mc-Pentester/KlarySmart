@@ -1,0 +1,20 @@
+{
+  "name": "klarysmart-foundation",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "db:validate": "prisma validate",
+    "db:generate": "prisma generate",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "test:architecture": "python -m unittest discover -s tests -v",
+    "check": "npm run db:validate && npm run test:architecture"
+  },
+  "devDependencies": {
+    "prisma": "6.19.0",
+    "@prisma/client": "6.19.0",
+    "typescript": "^5.9.3"
+  }
+}

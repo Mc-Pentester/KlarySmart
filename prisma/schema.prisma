@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  LEFT
+}
+enum DevicePlatform {
+  WEB
+  ANDROID
+  IOS
+  WINDOWS
+  LINUX
+}
+enum SyncOperationType {
+  PUSH
+  PULL
+}
+enum SyncOperationStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model Organization {
+  id          String @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String @unique
+  countryCode String @default("HT") @db.VarChar(2)
+  currency    String @default("HTG") @db.VarChar(3)
+  timezone    String @default("America/Port-au-Prince")
+  status      OrganizationStatus @default(ACTIVE)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  campuses    Campus[]
+  memberships Membership[]
+  devices     Device[]
+  syncOperations SyncOperation[]
+  syncCursors SyncCursor[]
+  auditEvents AuditEvent[]
+}
+
+model Campus {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  name           String
+  code           String
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@unique([organizationId, id])
+  @@unique([organizationId, code])
+  @@index([organizationId])
+}
+
+model User {
+  id          String @id @default(uuid()) @db.Uuid
+  email       String @unique
+  displayName String
+  createdAt   DateTime @default(now())
+  memberships Membership[]
+}
+
+model Membership {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  userId          String @db.Uuid
+  status          MembershipStatus @default(INVITED)
+  createdAt       DateTime @default(now())
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user            User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  devices         Device[]
+  membershipRoles MembershipRole[]
+  @@unique([organizationId, id])
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+}
+
+model Permission {
+  id              String @id @default(uuid()) @db.Uuid
+  key             String @unique
+  description     String
+  rolePermissions RolePermission[]
+}
+
+model Role {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String? @db.Uuid
+  key             String
+  name            String
+  rolePermissions RolePermission[]
+  membershipRoles MembershipRole[]
+  @@unique([organizationId, key])
+}
+
+model RolePermission {
+  roleId       String @db.Uuid
+  permissionId String @db.Uuid
+  role         Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  @@id([roleId, permissionId])
+}
+
+model MembershipRole {
+  organizationId String @db.Uuid
+  membershipId   String @db.Uuid
+  roleId         String @db.Uuid
+  role           Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  membership     Membership @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
+  @@id([organizationId, membershipId, roleId])
+}
+
+model PlatformOperator {
+  id        String @id @default(uuid()) @db.Uuid
+  userId    String @unique @db.Uuid
+  createdAt DateTime @default(now())
+}
+
+model Device {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  membershipId    String @db.Uuid
+  deviceKey       String
+  platform        DevicePlatform
+  lastSeenAt      DateTime?
+  createdAt       DateTime @default(now())
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membership      Membership @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
+  syncOperations  SyncOperation[]
+  syncCursors     SyncCursor[]
+  @@unique([organizationId, id])
+  @@unique([organizationId, deviceKey])
+  @@index([organizationId, membershipId])
+}
+
+model SyncOperation {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  deviceId        String @db.Uuid
+  idempotencyKey  String
+  payloadHash     String
+  operationType   SyncOperationType
+  status          SyncOperationStatus @default(PENDING)
+  receivedAt      DateTime @default(now())
+  completedAt     DateTime?
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  device          Device @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Cascade)
+  changes         SyncChange[]
+  @@unique([organizationId, id])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status, receivedAt])
+}
+
+model SyncChange {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  operationId     String @db.Uuid
+  entityType      String
+  entityId        String
+  changeVersion   Int
+  metadata        Json
+  createdAt       DateTime @default(now())
+  operation       SyncOperation @relation(fields: [organizationId, operationId], references: [organizationId, id], onDelete: Cascade)
+  @@index([organizationId, entityType, entityId])
+}
+
+model SyncCursor {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  deviceId        String @db.Uuid
+  cursor          String
+  updatedAt       DateTime @updatedAt
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  device          Device @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Cascade)
+  @@unique([organizationId, deviceId])
+  @@index([organizationId])
+}
+
+model AuditEvent {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  actorUserId     String? @db.Uuid
+  action          String
+  entityType      String
+  entityId        String?
+  metadata        Json
+  createdAt       DateTime @default(now())
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@index([organizationId, createdAt])
+  @@index([organizationId, actorUserId])
+}
