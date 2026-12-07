@@ -125,6 +125,75 @@ BEGIN
   END;
 END $$;
 
+-- Tenant A may create a custom role, but may not create a global role.
+DO $
+DECLARE affected integer;
+BEGIN
+  INSERT INTO "Role" ("id", "organizationId", "key", "name")
+  VALUES ('50000000-0000-4000-8000-000000000003',
+          '10000000-0000-4000-8000-000000000001', 'school-a-custom', 'School A Custom');
+  BEGIN
+    INSERT INTO "Role" ("id", "organizationId", "key", "name")
+    VALUES ('50000000-0000-4000-8000-000000000004', NULL, 'rogue-global', 'Rogue Global');
+    RAISE EXCEPTION 'Tenant runtime unexpectedly created a global role';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  UPDATE "Role" SET "name" = 'Tampered' WHERE "id" = '50000000-0000-4000-8000-000000000002';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'Tenant A modified another tenant role';
+  END IF;
+END $;
+
+-- The permission catalogue is readable but immutable to tenant sessions.
+DO $
+DECLARE affected integer;
+BEGIN
+  BEGIN
+    INSERT INTO "Permission" ("id", "key", "description")
+    VALUES ('60000000-0000-4000-8000-000000000002', 'rogue.permission', 'Rogue');
+    RAISE EXCEPTION 'Tenant runtime unexpectedly inserted a permission';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  UPDATE "Permission" SET "description" = 'Tampered'
+  WHERE "id" = '60000000-0000-4000-8000-000000000001';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'Tenant runtime modified the permission catalogue';
+  END IF;
+  DELETE FROM "Permission" WHERE "id" = '60000000-0000-4000-8000-000000000001';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'Tenant runtime deleted from the permission catalogue';
+  END IF;
+END $;
+
+-- Tenant A cannot link its role to a permission through another tenant's role,
+-- nor reassign its membership to a role owned by tenant B.
+DO $
+BEGIN
+  BEGIN
+    INSERT INTO "RolePermission" ("roleId", "permissionId")
+    VALUES ('50000000-0000-4000-8000-000000000002',
+            '60000000-0000-4000-8000-000000000001');
+    RAISE EXCEPTION 'Tenant A unexpectedly changed tenant B role permissions';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
+    UPDATE "MembershipRole"
+    SET "roleId" = '50000000-0000-4000-8000-000000000002'
+    WHERE "organizationId" = '10000000-0000-4000-8000-000000000001'
+      AND "membershipId" = '40000000-0000-4000-8000-000000000001'
+      AND "roleId" = '50000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'Tenant A unexpectedly assigned a tenant B role';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $;
+
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000003', true);
 DO $$
 BEGIN
