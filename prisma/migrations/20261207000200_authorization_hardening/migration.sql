@@ -12,7 +12,7 @@ END
 $;
 
 -- Fail closed if a privileged role exists but is unsafe or misconfigured.
-DO $
+DO $$
 DECLARE
   role_record record;
 BEGIN
