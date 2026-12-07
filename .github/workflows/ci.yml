@@ -58,7 +58,11 @@ jobs:
             -v onboarding_service_role=klarysmart_onboarding_service \
             -v platform_service_role=klarysmart_platform_service \
             -f scripts/postgres/provision-privileged-roles.sql
-      - name: Verify privileged role boundaries
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 \
+            -v onboarding_service_role=klarysmart_onboarding_service \
+            -v platform_service_role=klarysmart_platform_service \
+            -f scripts/postgres/provision-privileged-roles.sql
+      - name: Verify privileged role boundaries and onboarding flow
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/privileged_role_provisioning.sql
       - name: Run architecture contract tests
         run: python -m unittest discover -s tests -v
