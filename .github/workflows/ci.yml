@@ -45,5 +45,7 @@ jobs:
         run: npx prisma migrate deploy
       - name: Run architecture contract tests
         run: python -m unittest discover -s tests -v
+      - name: Verify PostgreSQL tenant isolation
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/rls_isolation.sql
       - name: Check whitespace
         run: git diff --check

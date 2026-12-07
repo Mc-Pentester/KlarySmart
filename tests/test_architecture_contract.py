@@ -13,12 +13,21 @@ class ArchitectureContractTests(unittest.TestCase):
         for token in ("model Organization", "model Membership", "model Device", "model SyncOperation", "model SyncCursor", "model AuditEvent", "idempotencyKey", "payloadHash"):
             self.assertIn(token, schema)
 
-    def test_rls_uses_transaction_local_context(self):
-        sql = (ROOT / "prisma/migrations/20261206000100_foundation/migration.sql").read_text(encoding="utf-8")
-        self.assertIn("ENABLE ROW LEVEL SECURITY", sql)
-        self.assertIn("FORCE ROW LEVEL SECURITY", sql)
-        self.assertIn("app.current_organization_id", sql)
-        self.assertIn("true)", sql)
+    def test_user_model_does_not_store_password_hash(self):
+        schema = (ROOT / "prisma/schema.prisma").read_text(encoding="utf-8")
+        self.assertIn("model User", schema)
+        self.assertNotIn("passwordHash", schema)
+
+    def test_identity_rls_migration_exists(self):
+        sql = (ROOT / "prisma/migrations/20261207000100_identity_rls_hardening/migration.sql").read_text(encoding="utf-8")
+        self.assertIn('ALTER TABLE "User" FORCE ROW LEVEL SECURITY', sql)
+        self.assertIn('"User_tenant_select"', sql)
+        self.assertIn('"User_server_insert"', sql)
+
+    def test_rls_integration_test_exists(self):
+        sql = (ROOT / "tests/rls_isolation.sql").read_text(encoding="utf-8")
+        self.assertIn("SET LOCAL ROLE klarysmart_rls_test", sql)
+        self.assertIn("Cross-tenant data is visible", sql)
 
 if __name__ == "__main__":
     unittest.main()
