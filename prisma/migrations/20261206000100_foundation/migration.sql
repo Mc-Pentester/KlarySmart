@@ -122,3 +122,23 @@ END $$;
 -- Tenant context must be set transaction-locally by trusted server code:
 -- SELECT set_config('app.current_organization_id', '<validated-uuid>', true);
 -- Runtime role must not own tables and must not have BYPASSRLS; use a separate migration role.
+
+ALTER TABLE "MembershipRole" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "MembershipRole" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "MembershipRole_tenant_isolation" ON "MembershipRole"
+  USING ("organizationId" = app_current_organization_id())
+  WITH CHECK ("organizationId" = app_current_organization_id());
+
+ALTER TABLE "Role" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "Role" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "Role_tenant_isolation" ON "Role"
+  USING ("organizationId" IS NULL OR "organizationId" = app_current_organization_id())
+  WITH CHECK ("organizationId" IS NULL OR "organizationId" = app_current_organization_id());
+
+ALTER TABLE "RolePermission" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "RolePermission" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "RolePermission_tenant_isolation" ON "RolePermission"
+  USING (EXISTS (SELECT 1 FROM "Role" r WHERE r."id" = "roleId"
+                 AND (r."organizationId" IS NULL OR r."organizationId" = app_current_organization_id())))
+  WITH CHECK (EXISTS (SELECT 1 FROM "Role" r WHERE r."id" = "roleId"
+                      AND (r."organizationId" IS NULL OR r."organizationId" = app_current_organization_id())));
