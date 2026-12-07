@@ -126,7 +126,7 @@ BEGIN
 END $$;
 
 -- Tenant A may create a custom role, but may not create a global role.
-DO $
+DO $$
 DECLARE affected integer;
 BEGIN
   INSERT INTO "Role" ("id", "organizationId", "key", "name")
@@ -144,10 +144,10 @@ BEGIN
   IF affected <> 0 THEN
     RAISE EXCEPTION 'Tenant A modified another tenant role';
   END IF;
-END $;
+END $$;
 
 -- The permission catalogue is readable but immutable to tenant sessions.
-DO $
+DO $$
 DECLARE affected integer;
 BEGIN
   BEGIN
@@ -168,11 +168,11 @@ BEGIN
   IF affected <> 0 THEN
     RAISE EXCEPTION 'Tenant runtime deleted from the permission catalogue';
   END IF;
-END $;
+END $$;
 
 -- Tenant A cannot link its role to a permission through another tenant's role,
 -- nor reassign its membership to a role owned by tenant B.
-DO $
+DO $$
 BEGIN
   BEGIN
     INSERT INTO "RolePermission" ("roleId", "permissionId")
@@ -192,7 +192,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;
-END $;
+END $$;
 
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000003', true);
 DO $$
