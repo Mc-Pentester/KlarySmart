@@ -1,13 +1,6 @@
 -- Executed by CI against a disposable PostgreSQL database after migrations.
--- Test role is deliberately not a member of either privileged database role.
+-- Exercise the actual least-privilege application role, not a test role with broad grants.
 BEGIN;
-
-CREATE ROLE klarysmart_rls_test NOLOGIN;
-GRANT USAGE ON SCHEMA public TO klarysmart_rls_test;
-GRANT SELECT, INSERT, UPDATE, DELETE ON
-  "Organization", "Campus", "User", "Membership", "Role", "Permission",
-  "RolePermission", "MembershipRole", "PlatformOperator"
-  TO klarysmart_rls_test;
 
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
 INSERT INTO "Organization" ("id", "name", "slug", "updatedAt")
@@ -52,7 +45,19 @@ VALUES ('10000000-0000-4000-8000-000000000001',
         '40000000-0000-4000-8000-000000000002',
         '50000000-0000-4000-8000-000000000002');
 
-SET LOCAL ROLE klarysmart_rls_test;
+SET LOCAL ROLE klarysmart_runtime;
+DO $
+BEGIN
+  IF has_table_privilege(current_user, 'public."PlatformOperator"', 'SELECT')
+     OR has_table_privilege(current_user, 'public."PlatformOperator"', 'INSERT')
+     OR has_table_privilege(current_user, 'public."User"', 'INSERT')
+     OR has_table_privilege(current_user, 'public."User"', 'UPDATE')
+     OR has_table_privilege(current_user, 'public."User"', 'DELETE')
+     OR has_table_privilege(current_user, 'public."Permission"', 'INSERT')
+     OR has_table_privilege(current_user, 'public."Organization"', 'DELETE') THEN
+    RAISE EXCEPTION 'Runtime role has an excessive table privilege';
+  END IF;
+END $;
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
 DO $$
 BEGIN
@@ -79,9 +84,6 @@ BEGIN
   END IF;
   IF (SELECT count(*) FROM "Permission") <> 1 THEN
     RAISE EXCEPTION 'Global permission catalog should be readable';
-  END IF;
-  IF (SELECT count(*) FROM "PlatformOperator") <> 0 THEN
-    RAISE EXCEPTION 'Tenant runtime can read platform operators';
   END IF;
 END $$;
 
