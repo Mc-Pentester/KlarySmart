@@ -1,0 +1,88 @@
+\set ON_ERROR_STOP on
+
+\if :{?onboarding_service_role}
+\else
+  \echo 'Required psql variable missing: onboarding_service_role'
+  \quit 2
+\endif
+\if :{?platform_service_role}
+\else
+  \echo 'Required psql variable missing: platform_service_role'
+  \quit 2
+\endif
+
+-- Create non-login privilege containers. They are never used as connection roles.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'klarysmart_provisioner') THEN
+    CREATE ROLE klarysmart_provisioner
+      NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'klarysmart_platform_admin') THEN
+    CREATE ROLE klarysmart_platform_admin
+      NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  END IF;
+END
+$$;
+
+-- Fail closed if an existing role has unsafe attributes.
+DO $$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN
+    SELECT rolname, rolcanlogin, rolinherit, rolsuper, rolcreatedb,
+           rolcreaterole, rolreplication, rolbypassrls
+    FROM pg_roles
+    WHERE rolname IN ('klarysmart_provisioner', 'klarysmart_platform_admin')
+  LOOP
+    IF r.rolcanlogin OR r.rolinherit OR r.rolsuper OR r.rolcreatedb
+       OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls THEN
+      RAISE EXCEPTION 'Unsafe attributes on privileged role %', r.rolname;
+    END IF;
+  END LOOP;
+END
+$$;
+
+-- Service login roles must already exist and must be distinct from one another.
+SELECT COALESCE((SELECT rolcanlogin FROM pg_roles WHERE rolname = :'onboarding_service_role'), false)
+  AS onboarding_login \gset
+\if :onboarding_login
+\else
+  \echo 'onboarding_service_role must name an existing LOGIN role'
+  \quit 2
+\endif
+
+SELECT COALESCE((SELECT rolcanlogin FROM pg_roles WHERE rolname = :'platform_service_role'), false)
+  AS platform_login \gset
+\if :platform_login
+\else
+  \echo 'platform_service_role must name an existing LOGIN role'
+  \quit 2
+\endif
+
+SELECT (:'onboarding_service_role' <> :'platform_service_role') AS services_are_distinct \gset
+\if :services_are_distinct
+\else
+  \echo 'Onboarding and platform service roles must be different'
+  \quit 2
+\endif
+
+BEGIN;
+
+GRANT USAGE ON SCHEMA public TO klarysmart_provisioner, klarysmart_platform_admin;
+GRANT INSERT ON TABLE public."User" TO klarysmart_provisioner;
+GRANT SELECT ON TABLE public."User" TO klarysmart_platform_admin;
+GRANT SELECT, INSERT, UPDATE, DELETE
+  ON TABLE public."PlatformOperator" TO klarysmart_platform_admin;
+
+-- PostgreSQL 16+: service logins may SET ROLE, but do not inherit these
+-- privileges automatically. Keep each login dedicated to its one service.
+GRANT klarysmart_provisioner TO :"onboarding_service_role"
+  WITH INHERIT FALSE, SET TRUE;
+GRANT klarysmart_platform_admin TO :"platform_service_role"
+  WITH INHERIT FALSE, SET TRUE;
+
+COMMIT;
+
+\echo 'Privileged KlarySmart roles provisioned. Verify service isolation before deployment.'
