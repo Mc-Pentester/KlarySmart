@@ -85,6 +85,7 @@ model Membership {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
   devices        Device[]
+  membershipRoles MembershipRole[]
   @@unique([organizationId, id])
   @@unique([organizationId, userId])
   @@index([organizationId])
