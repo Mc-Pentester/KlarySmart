@@ -8,11 +8,11 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
-enum OrganizationStatus { ACTIVE SUSPENDED ARCHIVED }
-enum MembershipStatus { INVITED ACTIVE SUSPENDED LEFT }
-enum DevicePlatform { WEB ANDROID IOS WINDOWS LINUX }
-enum SyncOperationType { PUSH PULL }
-enum SyncOperationStatus { PENDING PROCESSING COMPLETED FAILED }
+enum OrganizationStatus {\n  ACTIVE\n  SUSPENDED\n  ARCHIVED\n}
+enum MembershipStatus {\n  INVITED\n  ACTIVE\n  SUSPENDED\n  LEFT\n}
+enum DevicePlatform {\n  WEB\n  ANDROID\n  IOS\n  WINDOWS\n  LINUX\n}
+enum SyncOperationType {\n  PUSH\n  PULL\n}
+enum SyncOperationStatus {\n  PENDING\n  PROCESSING\n  COMPLETED\n  FAILED\n}
 
 model Organization {
   id          String @id @default(uuid()) @db.Uuid
