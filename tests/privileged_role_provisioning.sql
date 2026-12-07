@@ -36,8 +36,18 @@ BEGIN
     RAISE EXCEPTION 'Service roles must not cross-inherit privileged roles';
   END IF;
 
-  IF NOT has_table_privilege('klarysmart_provisioner', 'public."User"', 'INSERT')
+  IF NOT has_table_privilege('klarysmart_provisioner', 'public."Organization"', 'SELECT')
+     OR NOT has_table_privilege('klarysmart_provisioner', 'public."Organization"', 'INSERT')
+     OR NOT has_table_privilege('klarysmart_provisioner', 'public."Membership"', 'SELECT')
+     OR NOT has_table_privilege('klarysmart_provisioner', 'public."Membership"', 'INSERT')
+     OR has_table_privilege('klarysmart_provisioner', 'public."Organization"', 'UPDATE')
+     OR has_table_privilege('klarysmart_provisioner', 'public."Organization"', 'DELETE')
+     OR has_table_privilege('klarysmart_provisioner', 'public."Membership"', 'UPDATE')
+     OR has_table_privilege('klarysmart_provisioner', 'public."Membership"', 'DELETE')
+     OR NOT has_table_privilege('klarysmart_provisioner', 'public."User"', 'INSERT')
      OR has_table_privilege('klarysmart_provisioner', 'public."User"', 'SELECT')
+     OR has_table_privilege('klarysmart_provisioner', 'public."User"', 'UPDATE')
+     OR has_table_privilege('klarysmart_provisioner', 'public."User"', 'DELETE')
      OR has_table_privilege('klarysmart_provisioner', 'public."PlatformOperator"', 'SELECT') THEN
     RAISE EXCEPTION 'Provisioner table grants are not least-privilege';
   END IF;
@@ -47,8 +57,41 @@ BEGIN
      OR NOT has_table_privilege('klarysmart_platform_admin', 'public."PlatformOperator"', 'INSERT')
      OR NOT has_table_privilege('klarysmart_platform_admin', 'public."PlatformOperator"', 'UPDATE')
      OR NOT has_table_privilege('klarysmart_platform_admin', 'public."PlatformOperator"', 'DELETE')
-     OR has_table_privilege('klarysmart_platform_admin', 'public."User"', 'INSERT') THEN
+     OR has_table_privilege('klarysmart_platform_admin', 'public."User"', 'INSERT')
+     OR has_table_privilege('klarysmart_platform_admin', 'public."Organization"', 'INSERT')
+     OR has_table_privilege('klarysmart_platform_admin', 'public."Membership"', 'INSERT') THEN
     RAISE EXCEPTION 'Platform admin table grants are not least-privilege';
   END IF;
 END
 $$;
+
+-- Exercise the real initial-school transaction under the dedicated service
+-- identity and the explicit NOLOGIN provisioner role.
+BEGIN;
+SET LOCAL ROLE klarysmart_onboarding_service;
+SET LOCAL ROLE klarysmart_provisioner;
+SELECT set_config('app.current_organization_id', '81000000-0000-4000-8000-000000000001', true);
+
+INSERT INTO "Organization" ("id", "name", "slug", "updatedAt")
+VALUES ('81000000-0000-4000-8000-000000000001', 'Provisioning Test', 'provisioning-test', now());
+INSERT INTO "User" ("id", "email", "displayName")
+VALUES ('82000000-0000-4000-8000-000000000001', 'provisioning-test@example.invalid', 'Initial Admin');
+INSERT INTO "Membership" ("id", "organizationId", "userId", "status")
+VALUES ('83000000-0000-4000-8000-000000000001',
+        '81000000-0000-4000-8000-000000000001',
+        '82000000-0000-4000-8000-000000000001',
+        'ACTIVE');
+
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM "Organization"
+      WHERE "id" = '81000000-0000-4000-8000-000000000001') <> 1 THEN
+    RAISE EXCEPTION 'Provisioner could not verify the new organization';
+  END IF;
+  IF (SELECT count(*) FROM "Membership"
+      WHERE "id" = '83000000-0000-4000-8000-000000000001') <> 1 THEN
+    RAISE EXCEPTION 'Provisioner could not verify the initial membership';
+  END IF;
+END
+$$;
+ROLLBACK;
