@@ -114,8 +114,12 @@ BEGIN
   IF (SELECT count(*) FROM "User") <> 1 THEN
     RAISE EXCEPTION 'User RLS did not expose the member identity to tenant A';
   END IF;
-  IF (SELECT count(*) FROM "Role") <> 1 THEN
-    RAISE EXCEPTION 'Tenant A can see another tenant custom role';
+  IF (SELECT count(*) FROM "Role") <> 2
+     OR EXISTS (
+       SELECT 1 FROM "Role" WHERE "key" = 'school-b-admin'
+     )
+     OR (SELECT count(*) FROM "Role" WHERE "organizationId" IS NULL) <> 1 THEN
+    RAISE EXCEPTION 'Tenant A role visibility leaked another tenant role or hid the global catalog';
   END IF;
   IF (SELECT count(*) FROM "RolePermission") <> 1 THEN
     RAISE EXCEPTION 'Tenant A can see another tenant role-permission link';
@@ -270,7 +274,8 @@ BEGIN
      OR (SELECT count(*) FROM "Campus") <> 0
      OR (SELECT count(*) FROM "Membership") <> 0
      OR (SELECT count(*) FROM "User") <> 0
-     OR (SELECT count(*) FROM "Role") <> 0
+     OR (SELECT count(*) FROM "Role") <> 1
+     OR (SELECT count(*) FROM "Role" WHERE "organizationId" IS NULL) <> 1
      OR (SELECT count(*) FROM "MembershipRole") <> 0 THEN
     RAISE EXCEPTION 'Cross-tenant data is visible without a matching membership';
   END IF;
