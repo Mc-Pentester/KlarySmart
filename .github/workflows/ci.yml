@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "foundation/**", "fix/**"]
+    branches: [main, "foundation/**", "fix/**", "chore/**"]
   pull_request:
     branches: [main, "foundation/**"]
 
@@ -40,6 +40,8 @@ jobs:
         run: |
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_provisioner NOLOGIN NOINHERIT"
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_platform_admin NOLOGIN NOINHERIT"
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_onboarding_service LOGIN"
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_platform_service LOGIN"
       - name: Validate Prisma schema
         run: npx prisma validate
         env:
@@ -50,6 +52,14 @@ jobs:
         env:
           DATABASE_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
           DIRECT_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
+      - name: Provision dedicated privileged service roles
+        run: |
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 \
+            -v onboarding_service_role=klarysmart_onboarding_service \
+            -v platform_service_role=klarysmart_platform_service \
+            -f scripts/postgres/provision-privileged-roles.sql
+      - name: Verify privileged role boundaries
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/privileged_role_provisioning.sql
       - name: Run architecture contract tests
         run: python -m unittest discover -s tests -v
       - name: Verify PostgreSQL tenant isolation and authorization

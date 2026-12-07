@@ -30,21 +30,19 @@
 - Prévoir politiques de rétention, export, rectification et suppression conformes aux obligations applicables.
 - Les données des mineurs exigent contrôle d'accès strict, audit et divulgation minimale.
 
-## Préparation des rôles privilégiés
-Avant `prisma migrate deploy`, un administrateur PostgreSQL doit créer les deux rôles sans connexion:
+## Provisionnement des rôles privilégiés
 
-```sql
-CREATE ROLE klarysmart_provisioner NOLOGIN NOINHERIT;
-CREATE ROLE klarysmart_platform_admin NOLOGIN NOINHERIT;
+Le script `scripts/postgres/provision-privileged-roles.sql` prépare les deux rôles NOLOGIN et leur attribue uniquement les droits nécessaires sur `User` et `PlatformOperator`. Il exige deux rôles de connexion LOGIN **déjà créés séparément** et distincts: un compte exclusivement réservé au service d'onboarding et un autre au service d'administration plateforme.
 
--- Exemples de droits minimaux à appliquer aux rôles de service dédiés:
-GRANT INSERT ON "User" TO klarysmart_provisioner;
-GRANT SELECT ON "User" TO klarysmart_platform_admin;
-GRANT SELECT, INSERT, UPDATE, DELETE ON "PlatformOperator" TO klarysmart_platform_admin;
+Exécuter le script avec un compte DBA depuis un environnement sécurisé, après avoir créé les deux comptes de service et stocké leurs secrets hors du dépôt:
 
--- Remplacer ces noms par les rôles LOGIN propres aux deux services.
-GRANT klarysmart_provisioner TO klarysmart_onboarding_service;
-GRANT klarysmart_platform_admin TO klarysmart_platform_service;
+```sh
+psql "$ADMIN_DATABASE_URL" \
+  -v onboarding_service_role='klarysmart_onboarding_service' \
+  -v platform_service_role='klarysmart_platform_service' \
+  -f scripts/postgres/provision-privileged-roles.sql
 ```
 
-Les comptes de service doivent exécuter explicitement `SET ROLE klarysmart_provisioner` ou `SET ROLE klarysmart_platform_admin` dans une connexion dédiée. Ne jamais accorder ces rôles au rôle runtime général. Les permissions SQL de table doivent rester minimales; les politiques RLS ne remplacent jamais les `GRANT/REVOKE`. La migration échoue volontairement si les deux rôles privilégiés n'existent pas.
+Le script échoue si les comptes de service sont absents, ne sont pas LOGIN ou portent le même nom. Sur PostgreSQL 16+, l'appartenance est créée avec `INHERIT FALSE, SET TRUE`: les privilèges ne sont pas hérités automatiquement et chaque service doit exécuter explicitement `SET ROLE klarysmart_provisioner` ou `SET ROLE klarysmart_platform_admin` dans une connexion dédiée. Ne jamais accorder ces rôles au runtime général. Ne jamais partager ces connexions ou leurs secrets avec le navigateur.
+
+La migration échoue volontairement si les deux rôles privilégiés sont absents ou ont des attributs plus permissifs. Ce script ne crée pas les comptes LOGIN, ne configure pas leurs mots de passe et ne déploie pas l'application; ces opérations restent sous le contrôle de l'administrateur de la base et du gestionnaire de secrets.
