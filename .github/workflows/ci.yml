@@ -1,0 +1,50 @@
+name: Foundation CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "foundation/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: klarysmart
+          POSTGRES_PASSWORD: klarysmart
+          POSTGRES_DB: klarysmart
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U klarysmart -d klarysmart"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
+      DIRECT_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Validate Prisma schema
+        run: npx prisma validate
+      - name: Apply database migrations
+        run: npx prisma migrate deploy
+      - name: Run architecture contract tests
+        run: python -m unittest discover -s tests -v
+      - name: Check whitespace
+        run: git diff --check
