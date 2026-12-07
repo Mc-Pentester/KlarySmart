@@ -1,0 +1,56 @@
+\set ON_ERROR_STOP on
+
+-- The runtime is a dedicated LOGIN role. It must never own tables, bypass RLS,
+-- inherit privileged roles, or manage platform operators/global identities.
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole,
+         rolreplication, rolbypassrls
+    INTO r
+    FROM pg_roles
+   WHERE rolname = 'klarysmart_runtime';
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Missing required LOGIN role: klarysmart_runtime';
+  END IF;
+
+  IF NOT r.rolcanlogin OR r.rolinherit OR r.rolsuper OR r.rolcreatedb
+     OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls THEN
+    RAISE EXCEPTION 'klarysmart_runtime must be LOGIN, NOINHERIT, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS';
+  END IF;
+
+  IF pg_has_role('klarysmart_runtime', 'klarysmart_provisioner', 'MEMBER')
+     OR pg_has_role('klarysmart_runtime', 'klarysmart_platform_admin', 'MEMBER') THEN
+    RAISE EXCEPTION 'Runtime role must not be a member of privileged roles';
+  END IF;
+END
+$$;
+
+GRANT USAGE ON SCHEMA public TO klarysmart_runtime;
+
+-- Tenant-scoped operational data. RLS remains mandatory and is evaluated for
+-- every statement; these grants do not authorize cross-tenant access.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."Organization" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."Campus" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."Membership" TO klarysmart_runtime;
+GRANT SELECT ON TABLE public."User" TO klarysmart_runtime;
+GRANT SELECT ON TABLE public."Permission" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."Role" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."RolePermission" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."MembershipRole" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."Device" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."SyncOperation" TO klarysmart_runtime;
+GRANT SELECT, INSERT ON TABLE public."SyncChange" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."SyncCursor" TO klarysmart_runtime;
+GRANT SELECT, INSERT ON TABLE public."AuditEvent" TO klarysmart_runtime;
+
+-- Explicitly deny any accidental broad grants from a prior/manual setup.
+REVOKE ALL ON TABLE public."PlatformOperator" FROM klarysmart_runtime;
+REVOKE INSERT, UPDATE, DELETE ON TABLE public."User", public."Permission"
+  FROM klarysmart_runtime;
+REVOKE DELETE ON TABLE public."Organization", public."Membership",
+  public."SyncOperation", public."SyncChange", public."AuditEvent"
+  FROM klarysmart_runtime;
+
+\echo 'KlarySmart runtime grants applied. RLS and API authorization remain mandatory.'
