@@ -37,6 +37,14 @@ Le script `scripts/postgres/grant-runtime-privileges.sql` accorde au runtime uni
 
 Exécuter ce script avec un compte DBA après les migrations et après avoir créé le compte LOGIN `klarysmart_runtime` avec les attributs stricts. La CI applique ce script et vérifie les accès en utilisant le rôle runtime réel, pas un rôle de test plus permissif.
 
+## Privilèges du runtime
+
+Le script `scripts/postgres/grant-runtime-privileges.sql` accorde au runtime uniquement les opérations nécessaires aux tables applicatives. Il ne donne aucun accès à `PlatformOperator`, aucune écriture sur `User` ou `Permission`, et interdit notamment la suppression d'une organisation, d'une adhésion, des journaux d'audit ou des changements de synchronisation. Les politiques RLS restent obligatoires: les GRANT SQL ne remplacent jamais le filtrage tenant.
+
+La migration `20261207000300_sync_change_rls` active et force RLS sur `SyncChange`; les tests vérifient qu'un établissement ne peut ni lire ni insérer les changements d'un autre établissement.
+
+Exécuter le script runtime avec un compte DBA après les migrations et après avoir créé le compte LOGIN `klarysmart_runtime` avec les attributs stricts. La CI applique ce script et vérifie les accès en utilisant le rôle runtime réel, pas un rôle de test plus permissif.
+
 ## Provisionnement des rôles privilégiés
 
 Le script `scripts/postgres/provision-privileged-roles.sql` prépare les deux rôles NOLOGIN. Le rôle provisionneur reçoit uniquement `SELECT, INSERT` sur `Organization` et `Membership`, ainsi que `INSERT` sur `User`; le rôle plateforme reçoit `SELECT` sur `User` et les droits de gestion sur `PlatformOperator`. Il exige deux rôles de connexion LOGIN **déjà créés séparément** et distincts: un compte exclusivement réservé au service d'onboarding et un autre au service d'administration plateforme.
