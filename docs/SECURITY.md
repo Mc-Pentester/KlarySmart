@@ -9,7 +9,7 @@
 ## Rôles PostgreSQL
 - Le rôle runtime n'est ni propriétaire des tables, ni superuser, ni `BYPASSRLS`.
 - Utiliser un rôle migrateur séparé pour les migrations.
-- Provisionner hors migration deux rôles privilégiés `NOLOGIN NOINHERIT`: `klarysmart_provisioner` et `klarysmart_platform_admin`.
+- Provisionner hors migration deux rôles privilégiés `NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS`: `klarysmart_provisioner` et `klarysmart_platform_admin`. La migration refuse les rôles dont les attributs sont plus permissifs.
 - Accorder `klarysmart_provisioner` uniquement à une connexion serveur isolée utilisée pour l'onboarding; accorder `klarysmart_platform_admin` uniquement au service d'administration de plateforme. Ne jamais accorder ces rôles au rôle runtime général, à un utilisateur SQL interactif ordinaire ou à une connexion accessible au navigateur.
 - Les connexions privilégiées doivent exécuter explicitement `SET ROLE` et ne doivent pas être réutilisées dans le pool général.
 - Le provisionneur peut créer une identité globale; le runtime tenant ne peut ni créer, ni modifier, ni supprimer directement les identités globales.
