@@ -71,7 +71,14 @@ SELECT (:'onboarding_service_role' <> :'platform_service_role') AS services_are_
 BEGIN;
 
 GRANT USAGE ON SCHEMA public TO klarysmart_provisioner, klarysmart_platform_admin;
+
+-- Initial school creation is one tenant-scoped transaction. The provisioner
+-- may create the organization and its first membership, plus the global user
+-- identity. It cannot modify or delete any of those records.
+GRANT SELECT, INSERT ON TABLE public."Organization", public."Membership"
+  TO klarysmart_provisioner;
 GRANT INSERT ON TABLE public."User" TO klarysmart_provisioner;
+
 GRANT SELECT ON TABLE public."User" TO klarysmart_platform_admin;
 GRANT SELECT, INSERT, UPDATE, DELETE
   ON TABLE public."PlatformOperator" TO klarysmart_platform_admin;
