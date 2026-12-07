@@ -46,7 +46,7 @@ VALUES ('10000000-0000-4000-8000-000000000001',
         '50000000-0000-4000-8000-000000000002');
 
 SET LOCAL ROLE klarysmart_runtime;
-DO $
+DO $runtime$
 BEGIN
   IF has_table_privilege(current_user, 'public."PlatformOperator"', 'SELECT')
      OR has_table_privilege(current_user, 'public."PlatformOperator"', 'INSERT')
@@ -57,7 +57,7 @@ BEGIN
      OR has_table_privilege(current_user, 'public."Organization"', 'DELETE') THEN
     RAISE EXCEPTION 'Runtime role has an excessive table privilege';
   END IF;
-END $;
+END $runtime$;
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
 DO $$
 BEGIN
