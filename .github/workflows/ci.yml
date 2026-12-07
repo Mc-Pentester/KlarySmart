@@ -1,9 +1,9 @@
-name: Foundation CI
+name: CI
 
 on:
-  pull_request:
-    branches: [main]
   push:
+    branches: [main, "foundation/**", "fix/**"]
+  pull_request:
     branches: [main, "foundation/**"]
 
 permissions:
@@ -26,9 +26,6 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    env:
-      DATABASE_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
-      DIRECT_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,13 +36,23 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Provision isolated database roles
+        run: |
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_provisioner NOLOGIN NOINHERIT"
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_platform_admin NOLOGIN NOINHERIT"
       - name: Validate Prisma schema
         run: npx prisma validate
-      - name: Apply database migrations
+        env:
+          DATABASE_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
+          DIRECT_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
+      - name: Apply migrations
         run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
+          DIRECT_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
       - name: Run architecture contract tests
         run: python -m unittest discover -s tests -v
-      - name: Verify PostgreSQL tenant isolation
+      - name: Verify PostgreSQL tenant isolation and authorization
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/rls_isolation.sql
       - name: Check whitespace
         run: git diff --check

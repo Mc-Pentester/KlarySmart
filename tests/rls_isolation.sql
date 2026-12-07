@@ -1,11 +1,12 @@
 -- Executed by CI against a disposable PostgreSQL database after migrations.
--- The CI database owner creates a non-owner role to prove FORCE ROW LEVEL SECURITY.
+-- Test role is deliberately not a member of either privileged database role.
 BEGIN;
 
 CREATE ROLE klarysmart_rls_test NOLOGIN;
 GRANT USAGE ON SCHEMA public TO klarysmart_rls_test;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
-  "Organization", "Campus", "User", "Membership"
+  "Organization", "Campus", "User", "Membership", "Role", "Permission",
+  "RolePermission", "MembershipRole", "PlatformOperator"
   TO klarysmart_rls_test;
 
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
@@ -25,17 +26,31 @@ VALUES ('20000000-0000-4000-8000-000000000002',
 INSERT INTO "User" ("id", "email", "displayName")
 VALUES ('30000000-0000-4000-8000-000000000001', 'shared@example.invalid', 'Shared user');
 
-SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
 INSERT INTO "Membership" ("id", "organizationId", "userId")
 VALUES ('40000000-0000-4000-8000-000000000001',
         '10000000-0000-4000-8000-000000000001',
-        '30000000-0000-4000-8000-000000000001');
-
-SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000002', true);
-INSERT INTO "Membership" ("id", "organizationId", "userId")
-VALUES ('40000000-0000-4000-8000-000000000002',
+        '30000000-0000-4000-8000-000000000001'),
+       ('40000000-0000-4000-8000-000000000002',
         '10000000-0000-4000-8000-000000000002',
         '30000000-0000-4000-8000-000000000001');
+
+INSERT INTO "Role" ("id", "organizationId", "key", "name")
+VALUES ('50000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000001', 'school-a-admin', 'School A Admin'),
+       ('50000000-0000-4000-8000-000000000002',
+        '10000000-0000-4000-8000-000000000002', 'school-b-admin', 'School B Admin');
+INSERT INTO "Permission" ("id", "key", "description")
+VALUES ('60000000-0000-4000-8000-000000000001', 'student.read', 'Read students');
+INSERT INTO "RolePermission" ("roleId", "permissionId")
+VALUES ('50000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000001'),
+       ('50000000-0000-4000-8000-000000000002', '60000000-0000-4000-8000-000000000001');
+INSERT INTO "MembershipRole" ("organizationId", "membershipId", "roleId")
+VALUES ('10000000-0000-4000-8000-000000000001',
+        '40000000-0000-4000-8000-000000000001',
+        '50000000-0000-4000-8000-000000000001'),
+       ('10000000-0000-4000-8000-000000000002',
+        '40000000-0000-4000-8000-000000000002',
+        '50000000-0000-4000-8000-000000000002');
 
 SET LOCAL ROLE klarysmart_rls_test;
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
@@ -53,6 +68,130 @@ BEGIN
   IF (SELECT count(*) FROM "User") <> 1 THEN
     RAISE EXCEPTION 'User RLS did not expose the member identity to tenant A';
   END IF;
+  IF (SELECT count(*) FROM "Role") <> 1 THEN
+    RAISE EXCEPTION 'Tenant A can see another tenant custom role';
+  END IF;
+  IF (SELECT count(*) FROM "RolePermission") <> 1 THEN
+    RAISE EXCEPTION 'Tenant A can see another tenant role-permission link';
+  END IF;
+  IF (SELECT count(*) FROM "MembershipRole") <> 1 THEN
+    RAISE EXCEPTION 'Tenant A can see another tenant membership-role link';
+  END IF;
+  IF (SELECT count(*) FROM "Permission") <> 1 THEN
+    RAISE EXCEPTION 'Global permission catalog should be readable';
+  END IF;
+  IF (SELECT count(*) FROM "PlatformOperator") <> 0 THEN
+    RAISE EXCEPTION 'Tenant runtime can read platform operators';
+  END IF;
+END $$;
+
+-- A tenant runtime role must not create global identities, even if it has the
+-- table-level INSERT privilege. The RLS policy is the final boundary.
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO "User" ("id", "email", "displayName")
+    VALUES ('30000000-0000-4000-8000-000000000099', 'intruder@example.invalid', 'Intruder');
+    RAISE EXCEPTION 'Tenant runtime unexpectedly inserted a global identity';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $$;
+
+-- Tenant A cannot attach its own role to a membership from tenant B.
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO "MembershipRole" ("organizationId", "membershipId", "roleId")
+    VALUES ('10000000-0000-4000-8000-000000000001',
+            '40000000-0000-4000-8000-000000000002',
+            '50000000-0000-4000-8000-000000000001');
+    RAISE EXCEPTION 'Cross-tenant membership-role assignment unexpectedly succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $$;
+
+-- A tenant runtime cannot grant itself platform-operator status.
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO "PlatformOperator" ("id", "userId")
+    VALUES ('70000000-0000-4000-8000-000000000001',
+            '30000000-0000-4000-8000-000000000001');
+    RAISE EXCEPTION 'Tenant runtime unexpectedly modified PlatformOperator';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $$;
+
+-- Tenant A may create a custom role, but may not create a global role.
+DO $$
+DECLARE affected integer;
+BEGIN
+  INSERT INTO "Role" ("id", "organizationId", "key", "name")
+  VALUES ('50000000-0000-4000-8000-000000000003',
+          '10000000-0000-4000-8000-000000000001', 'school-a-custom', 'School A Custom');
+  BEGIN
+    INSERT INTO "Role" ("id", "organizationId", "key", "name")
+    VALUES ('50000000-0000-4000-8000-000000000004', NULL, 'rogue-global', 'Rogue Global');
+    RAISE EXCEPTION 'Tenant runtime unexpectedly created a global role';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  UPDATE "Role" SET "name" = 'Tampered' WHERE "id" = '50000000-0000-4000-8000-000000000002';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'Tenant A modified another tenant role';
+  END IF;
+END $$;
+
+-- The permission catalogue is readable but immutable to tenant sessions.
+DO $$
+DECLARE affected integer;
+BEGIN
+  BEGIN
+    INSERT INTO "Permission" ("id", "key", "description")
+    VALUES ('60000000-0000-4000-8000-000000000002', 'rogue.permission', 'Rogue');
+    RAISE EXCEPTION 'Tenant runtime unexpectedly inserted a permission';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  UPDATE "Permission" SET "description" = 'Tampered'
+  WHERE "id" = '60000000-0000-4000-8000-000000000001';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'Tenant runtime modified the permission catalogue';
+  END IF;
+  DELETE FROM "Permission" WHERE "id" = '60000000-0000-4000-8000-000000000001';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'Tenant runtime deleted from the permission catalogue';
+  END IF;
+END $$;
+
+-- Tenant A cannot link its role to a permission through another tenant's role,
+-- nor reassign its membership to a role owned by tenant B.
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO "RolePermission" ("roleId", "permissionId")
+    VALUES ('50000000-0000-4000-8000-000000000002',
+            '60000000-0000-4000-8000-000000000001');
+    RAISE EXCEPTION 'Tenant A unexpectedly changed tenant B role permissions';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
+    UPDATE "MembershipRole"
+    SET "roleId" = '50000000-0000-4000-8000-000000000002'
+    WHERE "organizationId" = '10000000-0000-4000-8000-000000000001'
+      AND "membershipId" = '40000000-0000-4000-8000-000000000001'
+      AND "roleId" = '50000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'Tenant A unexpectedly assigned a tenant B role';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
 END $$;
 
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000003', true);
@@ -61,7 +200,9 @@ BEGIN
   IF (SELECT count(*) FROM "Organization") <> 0
      OR (SELECT count(*) FROM "Campus") <> 0
      OR (SELECT count(*) FROM "Membership") <> 0
-     OR (SELECT count(*) FROM "User") <> 0 THEN
+     OR (SELECT count(*) FROM "User") <> 0
+     OR (SELECT count(*) FROM "Role") <> 0
+     OR (SELECT count(*) FROM "MembershipRole") <> 0 THEN
     RAISE EXCEPTION 'Cross-tenant data is visible without a matching membership';
   END IF;
 END $$;
