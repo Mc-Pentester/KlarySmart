@@ -2,12 +2,13 @@
 
 1. Installer Node.js 22+ et PostgreSQL 16+ sur le serveur Windows ou Linux.
 2. Créer une base KlarySmart et des rôles distincts: migrateur (DDL), runtime (DML limité), service d'onboarding (LOGIN dédié) et service d'administration plateforme (LOGIN dédié). Les deux comptes de service privilégiés doivent avoir des secrets distincts conservés hors du dépôt.
-3. Copier `.env.example` vers `.env` et renseigner `DATABASE_URL` et `DIRECT_URL` avec les identifiants appropriés; ne pas utiliser le compte DBA comme runtime.
-4. Depuis une session DBA sécurisée, exécuter le script de provisionnement des rôles privilégiés décrit dans [SECURITY.md](SECURITY.md). Il crée les rôles NOLOGIN et attribue des droits minimaux aux deux comptes de service déjà créés.
-5. Installer les dépendances avec `npm install --no-audit --no-fund`, puis exécuter `npx prisma generate` et `npx prisma migrate deploy` avec le rôle migrateur.
-6. Vérifier que les deux services privilégiés utilisent chacun leur propre connexion dédiée et exécutent explicitement `SET ROLE`; vérifier que le runtime n'est membre d'aucun rôle privilégié.
-7. Configurer TLS, pare-feu, sauvegardes chiffrées et supervision.
-8. Vérifier la restauration d'une sauvegarde avant mise en production.
+3. Créer `klarysmart_runtime` comme compte LOGIN dédié, `NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`; définir son mot de passe avec l'invite interactive `\\password klarysmart_runtime` dans une session `psql` DBA (ne jamais placer le mot de passe dans une commande, un fichier versionné ou les logs). Créer séparément le rôle migrateur et les deux comptes de service privilégiés; définir chacun de leurs mots de passe via `\\password`.
+4. Copier `.env.example` vers `.env` et renseigner `DATABASE_URL` avec le compte runtime et `DIRECT_URL` avec le compte migrateur. Ne jamais utiliser le compte DBA comme runtime.
+5. Après les migrations, exécuter `scripts/postgres/grant-runtime-privileges.sql`, puis le script de provisionnement des rôles privilégiés décrit dans [SECURITY.md](SECURITY.md), avec le compte DBA depuis une session sécurisée.
+6. Installer les dépendances avec `npm install --no-audit --no-fund`, puis exécuter `npx prisma generate` et `npx prisma migrate deploy` avec le rôle migrateur.
+7. Vérifier que les deux services privilégiés utilisent chacun leur propre connexion dédiée et exécutent explicitement `SET ROLE`; vérifier que le runtime n'est membre d'aucun rôle privilégié.
+8. Configurer TLS, pare-feu, sauvegardes chiffrées et supervision.
+9. Vérifier la restauration d'une sauvegarde avant mise en production.
 
 ## Provisionnement initial d'une école
 
