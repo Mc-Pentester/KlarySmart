@@ -9,7 +9,7 @@ BEGIN
     RAISE EXCEPTION 'Missing required database role: klarysmart_platform_admin';
   END IF;
 END
-$;
+$$;
 
 -- Fail closed if a privileged role exists but is unsafe or misconfigured.
 DO $$
@@ -29,7 +29,7 @@ BEGIN
     END IF;
   END LOOP;
 END
-$;
+$$;
 
 -- Global identities are immutable to tenant runtime sessions. Creation is only
 -- possible after an explicit SET ROLE to the separately-held provisioner role.
