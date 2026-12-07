@@ -201,17 +201,25 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;
-  UPDATE "Permission" SET "description" = 'Tampered'
-  WHERE "id" = '60000000-0000-4000-8000-000000000001';
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 0 THEN
-    RAISE EXCEPTION 'Tenant runtime modified the permission catalogue';
-  END IF;
-  DELETE FROM "Permission" WHERE "id" = '60000000-0000-4000-8000-000000000001';
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 0 THEN
-    RAISE EXCEPTION 'Tenant runtime deleted from the permission catalogue';
-  END IF;
+  BEGIN
+    UPDATE "Permission" SET "description" = 'Tampered'
+    WHERE "id" = '60000000-0000-4000-8000-000000000001';
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN
+      RAISE EXCEPTION 'Tenant runtime modified the permission catalogue';
+    END IF;
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
+    DELETE FROM "Permission" WHERE "id" = '60000000-0000-4000-8000-000000000001';
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN
+      RAISE EXCEPTION 'Tenant runtime deleted from the permission catalogue';
+    END IF;
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
 END $$;
 
 -- Tenant A cannot link its role to a permission through another tenant's role,
