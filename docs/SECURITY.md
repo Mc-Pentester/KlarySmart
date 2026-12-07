@@ -7,7 +7,7 @@
 - Le contexte tenant doit être transaction-local; ne jamais utiliser `SET` global sur une connexion pool.
 
 ## Rôles PostgreSQL
-- Le rôle runtime n'est ni propriétaire des tables, ni superuser, ni `BYPASSRLS`.
+- Le rôle `klarysmart_runtime` est un compte LOGIN dédié, `NOINHERIT`, non propriétaire, `NOSUPERUSER`, `NOBYPASSRLS`; il ne reçoit aucun rôle privilégié.
 - Utiliser un rôle migrateur séparé pour les migrations.
 - Provisionner hors migration deux rôles privilégiés `NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS`: `klarysmart_provisioner` et `klarysmart_platform_admin`. La migration refuse les rôles dont les attributs sont plus permissifs.
 - Accorder `klarysmart_provisioner` uniquement à une connexion serveur isolée utilisée pour l'onboarding; accorder `klarysmart_platform_admin` uniquement au service d'administration de plateforme. Ne jamais accorder ces rôles au rôle runtime général, à un utilisateur SQL interactif ordinaire ou à une connexion accessible au navigateur.
@@ -30,6 +30,12 @@
 - Minimiser les données personnelles; chiffrer les sauvegardes et protéger les clés hors dépôt.
 - Prévoir politiques de rétention, export, rectification et suppression conformes aux obligations applicables.
 - Les données des mineurs exigent contrôle d'accès strict, audit et divulgation minimale.
+
+## Privilèges du runtime
+
+Le script `scripts/postgres/grant-runtime-privileges.sql` accorde au runtime uniquement les opérations nécessaires aux tables applicatives. Il ne donne aucun accès à `PlatformOperator`, aucune écriture sur `User` ou `Permission`, et interdit notamment la suppression d'une organisation, d'une adhésion, des journaux d'audit ou des changements de synchronisation. Les politiques RLS restent obligatoires: les GRANT SQL ne remplacent jamais le filtrage tenant.
+
+Exécuter ce script avec un compte DBA après les migrations et après avoir créé le compte LOGIN `klarysmart_runtime` avec les attributs stricts. La CI applique ce script et vérifie les accès en utilisant le rôle runtime réel, pas un rôle de test plus permissif.
 
 ## Provisionnement des rôles privilégiés
 
