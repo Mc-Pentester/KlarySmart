@@ -23,7 +23,7 @@ GRANT CONNECT ON DATABASE klarysmart TO klarysmart_migrator, klarysmart_runtime,
 GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator;
 ```
 
-Définir chaque mot de passe avec les commandes interactives `\\password nom_du_role` dans la session `psql`, une par compte. Ne jamais transmettre de mot de passe dans une commande SQL, une variable versionnée, un argument de processus, un journal ou le dépôt. Stocker les secrets dans le gestionnaire de secrets du serveur.
+Définir chaque mot de passe avec les commandes interactives `\password nom_du_role` dans la session `psql`, une par compte. Ne jamais transmettre de mot de passe dans une commande SQL, une variable versionnée, un argument de processus, un journal ou le dépôt. Stocker les secrets dans le gestionnaire de secrets du serveur.
 
 ## 2. Appliquer les migrations
 
