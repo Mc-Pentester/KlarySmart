@@ -36,6 +36,15 @@ Avant `prisma migrate deploy`, un administrateur PostgreSQL doit créer les deux
 ```sql
 CREATE ROLE klarysmart_provisioner NOLOGIN NOINHERIT;
 CREATE ROLE klarysmart_platform_admin NOLOGIN NOINHERIT;
+
+-- Exemples de droits minimaux à appliquer aux rôles de service dédiés:
+GRANT INSERT ON "User" TO klarysmart_provisioner;
+GRANT SELECT ON "User" TO klarysmart_platform_admin;
+GRANT SELECT, INSERT, UPDATE, DELETE ON "PlatformOperator" TO klarysmart_platform_admin;
+
+-- Remplacer ces noms par les rôles LOGIN propres aux deux services.
+GRANT klarysmart_provisioner TO klarysmart_onboarding_service;
+GRANT klarysmart_platform_admin TO klarysmart_platform_service;
 ```
 
-Le DBA doit ensuite accorder chaque rôle uniquement au compte de service correspondant. Les permissions SQL de table doivent être minimales; les politiques RLS ne remplacent jamais les `GRANT/REVOKE`. La migration échoue volontairement si ces rôles n'existent pas.
+Les comptes de service doivent exécuter explicitement `SET ROLE klarysmart_provisioner` ou `SET ROLE klarysmart_platform_admin` dans une connexion dédiée. Ne jamais accorder ces rôles au rôle runtime général. Les permissions SQL de table doivent rester minimales; les politiques RLS ne remplacent jamais les `GRANT/REVOKE`. La migration échoue volontairement si les deux rôles privilégiés n'existent pas.
