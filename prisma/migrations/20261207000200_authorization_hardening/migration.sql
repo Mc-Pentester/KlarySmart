@@ -9,7 +9,27 @@ BEGIN
     RAISE EXCEPTION 'Missing required database role: klarysmart_platform_admin';
   END IF;
 END
-$$;
+$;
+
+-- Fail closed if a privileged role exists but is unsafe or misconfigured.
+DO $
+DECLARE
+  role_record record;
+BEGIN
+  FOR role_record IN
+    SELECT rolname, rolcanlogin, rolinherit, rolsuper, rolbypassrls
+    FROM pg_roles
+    WHERE rolname IN ('klarysmart_provisioner', 'klarysmart_platform_admin')
+  LOOP
+    IF role_record.rolcanlogin OR role_record.rolinherit
+       OR role_record.rolsuper OR role_record.rolbypassrls THEN
+      RAISE EXCEPTION
+        'Unsafe attributes on role %: expected NOLOGIN, NOINHERIT, NOSUPERUSER, NOBYPASSRLS',
+        role_record.rolname;
+    END IF;
+  END LOOP;
+END
+$;
 
 -- Global identities are immutable to tenant runtime sessions. Creation is only
 -- possible after an explicit SET ROLE to the separately-held provisioner role.
