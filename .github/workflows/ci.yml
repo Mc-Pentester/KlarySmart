@@ -4,7 +4,10 @@ on:
   push:
     branches: [main, "foundation/**", "fix/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "foundation/**"]
+
+permissions:
+  contents: read
 
 jobs:
   validate:
