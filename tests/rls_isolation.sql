@@ -109,7 +109,25 @@ BEGIN
   IF (SELECT count(*) FROM "Permission") <> 1 THEN
     RAISE EXCEPTION 'Global permission catalog should be readable';
   END IF;
+  IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
+    RAISE EXCEPTION 'SyncChange RLS leaked or hid tenant A';
+  END IF;
 END $$;
+
+-- SyncChange is tenant-scoped even though it is linked to SyncOperation.
+DO $
+BEGIN
+  BEGIN
+    INSERT INTO "SyncChange"
+      ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata")
+    VALUES ('82000000-0000-4000-8000-000000000099',
+            '10000000-0000-4000-8000-000000000002',
+            '81000000-0000-4000-8000-000000000002', 'Student', 'foreign-student', 2, '{}'::jsonb);
+    RAISE EXCEPTION 'Tenant A unexpectedly inserted a SyncChange for tenant B';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $;
 
 -- A tenant runtime role must not create global identities, even if it has the
 -- table-level INSERT privilege. The RLS policy is the final boundary.
