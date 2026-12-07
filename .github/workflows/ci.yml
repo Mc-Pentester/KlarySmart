@@ -46,6 +46,6 @@ jobs:
       - name: Run architecture contract tests
         run: python -m unittest discover -s tests -v
       - name: Verify PostgreSQL tenant isolation
-        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/rls_isolation.sql
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/rls_isolation.sql
       - name: Check whitespace
         run: git diff --check
