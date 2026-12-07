@@ -2,24 +2,25 @@
 
 ## Frontières de confiance
 - Le navigateur et les appareils PWA ne se connectent jamais directement à PostgreSQL.
-- Chaque requête métier authentifie l'utilisateur, vérifie une permission explicite côté serveur, puis fixe le contexte tenant dans la transaction avec `set_config('app.current_organization_id', '<uuid-validé>', true)`.
-- Ne jamais faire confiance à `organizationId`, `membershipId`, `roleId` ou aux permissions fournis par le client sans les recharger et les valider côté serveur.
-- Le contexte tenant doit être transaction-local; ne jamais utiliser `SET` global sur une connexion pool.
+- Chaque requête métier authentifie l'utilisateur, vérifie une permission explicite côté serveur, puis fixe le contexte tenant dans la transaction avec \`set_config('app.current_organization_id', '<uuid-validé>', true)\`.
+- Ne jamais faire confiance à \`organizationId\`, \`membershipId\`, \`roleId\` ou aux permissions fournis par le client sans les recharger et les valider côté serveur.
+- Le contexte tenant doit être transaction-local; ne jamais utiliser \`SET\` global sur une connexion pool.
 
 ## Rôles PostgreSQL
-- Le rôle runtime n'est ni propriétaire des tables, ni superuser, ni `BYPASSRLS`.
+- Le rôle runtime n'est ni propriétaire des tables, ni superuser, ni \`BYPASSRLS\`.
 - Utiliser un rôle migrateur séparé pour les migrations.
-- Provisionner hors migration deux rôles privilégiés `NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS`: `klarysmart_provisioner` et `klarysmart_platform_admin`. La migration refuse les rôles dont les attributs sont plus permissifs.
-- Accorder `klarysmart_provisioner` uniquement à une connexion serveur isolée utilisée pour l'onboarding; accorder `klarysmart_platform_admin` uniquement au service d'administration de plateforme. Ne jamais accorder ces rôles au rôle runtime général, à un utilisateur SQL interactif ordinaire ou à une connexion accessible au navigateur.
-- Les connexions privilégiées doivent exécuter explicitement `SET ROLE` et ne doivent pas être réutilisées dans le pool général.
-- Le provisionneur peut créer une identité globale; le runtime tenant ne peut ni créer, ni modifier, ni supprimer directement les identités globales.
-- Seul le rôle d'administration plateforme peut lire ou gérer `PlatformOperator`.
+- Provisionner hors migration deux rôles privilégiés \`NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS\`: \`klarysmart_provisioner\` et \`klarysmart_platform_admin\`. La migration refuse les rôles dont les attributs sont plus permissifs.
+- Accorder \`klarysmart_provisioner\` uniquement à une connexion serveur isolée utilisée pour l'onboarding; accorder \`klarysmart_platform_admin\` uniquement au service d'administration de plateforme. Ne jamais accorder ces rôles au rôle runtime général, à un utilisateur SQL interactif ordinaire ou à une connexion accessible au navigateur.
+- Les connexions privilégiées doivent exécuter explicitement \`SET ROLE\` et ne doivent pas être réutilisées dans le pool général.
+- Le provisionneur peut créer une école (organisation, première identité et adhésion initiale) dans une transaction tenant-scoped; il ne peut pas modifier ni supprimer ces données après création.
+- Le runtime tenant ne peut ni créer, ni modifier, ni supprimer directement les identités globales.
+- Seul le rôle d'administration plateforme peut lire ou gérer \`PlatformOperator\`.
 
 ## Isolation des autorisations
-- `User` est une identité globale; sa lecture est limitée aux identités membres du tenant courant. Les modifications d'identité passent par un flux de confiance dédié.
+- \`User\` est une identité globale; sa lecture est limitée aux identités membres du tenant courant. Les modifications d'identité passent par un flux de confiance dédié.
 - Les permissions constituent un catalogue global en lecture seule pour les sessions applicatives.
 - Les rôles globaux sont en lecture seule pour les tenants; un tenant ne peut gérer que ses propres rôles personnalisés.
-- Une affectation `MembershipRole` vérifie simultanément l'appartenance de l'adhésion au tenant et l'appartenance du rôle au même tenant ou au catalogue global.
+- Une affectation \`MembershipRole\` vérifie simultanément l'appartenance de l'adhésion au tenant et l'appartenance du rôle au même tenant ou au catalogue global.
 - Les privilèges plateforme sont distincts des rôles d'établissement; aucune permission tenant ne confère un statut d'opérateur plateforme.
 - Les contrôles RLS complètent les autorisations métier serveur; ils ne les remplacent pas.
 
@@ -32,17 +33,19 @@
 
 ## Provisionnement des rôles privilégiés
 
-Le script `scripts/postgres/provision-privileged-roles.sql` prépare les deux rôles NOLOGIN et leur attribue uniquement les droits nécessaires sur `User` et `PlatformOperator`. Il exige deux rôles de connexion LOGIN **déjà créés séparément** et distincts: un compte exclusivement réservé au service d'onboarding et un autre au service d'administration plateforme.
+Le script \`scripts/postgres/provision-privileged-roles.sql\` prépare les deux rôles NOLOGIN. Le rôle provisionneur reçoit uniquement \`SELECT, INSERT\` sur \`Organization\` et \`Membership\`, ainsi que \`INSERT\` sur \`User\`; le rôle plateforme reçoit \`SELECT\` sur \`User\` et les droits de gestion sur \`PlatformOperator\`. Il exige deux rôles de connexion LOGIN **déjà créés séparément** et distincts: un compte exclusivement réservé au service d'onboarding et un autre au service d'administration plateforme.
 
 Exécuter le script avec un compte DBA depuis un environnement sécurisé, après avoir créé les deux comptes de service et stocké leurs secrets hors du dépôt:
 
-```sh
-psql "$ADMIN_DATABASE_URL" \
-  -v onboarding_service_role='klarysmart_onboarding_service' \
-  -v platform_service_role='klarysmart_platform_service' \
+\`\`\`sh
+psql "$ADMIN_DATABASE_URL" \\
+  -v onboarding_service_role='klarysmart_onboarding_service' \\
+  -v platform_service_role='klarysmart_platform_service' \\
   -f scripts/postgres/provision-privileged-roles.sql
-```
+\`\`\`
 
-Le script échoue si les comptes de service sont absents, ne sont pas LOGIN ou portent le même nom. Sur PostgreSQL 16+, l'appartenance est créée avec `INHERIT FALSE, SET TRUE`: les privilèges ne sont pas hérités automatiquement et chaque service doit exécuter explicitement `SET ROLE klarysmart_provisioner` ou `SET ROLE klarysmart_platform_admin` dans une connexion dédiée. Ne jamais accorder ces rôles au runtime général. Ne jamais partager ces connexions ou leurs secrets avec le navigateur.
+Le script échoue si les comptes de service sont absents, ne sont pas LOGIN ou portent le même nom. Sur PostgreSQL 16+, l'appartenance est créée avec \`INHERIT FALSE, SET TRUE\`: les privilèges ne sont pas hérités automatiquement et chaque service doit exécuter explicitement \`SET ROLE klarysmart_provisioner\` ou \`SET ROLE klarysmart_platform_admin\` dans une connexion dédiée. Ne jamais accorder ces rôles au runtime général. Ne jamais partager ces connexions ou leurs secrets avec le navigateur.
+
+Le test \`tests/privileged_role_provisioning.sql\` vérifie les droits minimaux et exécute une transaction de création d'école sous le rôle dédié d'onboarding. La transaction est annulée à la fin du test.
 
 La migration échoue volontairement si les deux rôles privilégiés sont absents ou ont des attributs plus permissifs. Ce script ne crée pas les comptes LOGIN, ne configure pas leurs mots de passe et ne déploie pas l'application; ces opérations restent sous le contrôle de l'administrateur de la base et du gestionnaire de secrets.
