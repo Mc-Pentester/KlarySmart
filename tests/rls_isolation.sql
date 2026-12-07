@@ -55,7 +55,24 @@ INSERT INTO "Role" ("id", "organizationId", "key", "name")
 VALUES ('50000000-0000-4000-8000-000000000001',
         '10000000-0000-4000-8000-000000000001', 'school-a-admin', 'School A Admin'),
        ('50000000-0000-4000-8000-000000000002',
-        '10000000-0000-4000-8000-000000000002', 'school-b-admin', 'School B Admin');
+        '10000000-0000-4000-8000-000000000002', 'school-b-admin', 'School B Admin'),
+       ('50000000-0000-4000-8000-000000000005',
+        NULL, 'school-admin', 'Global School Admin');
+
+-- Global roles use organizationId NULL. A normal composite UNIQUE index allows
+-- duplicate keys in that case, so assert the partial unique index closes the gap.
+DO $global_role_key$
+BEGIN
+  BEGIN
+    INSERT INTO "Role" ("id", "organizationId", "key", "name")
+    VALUES ('50000000-0000-4000-8000-000000000006',
+            NULL, 'school-admin', 'Duplicate Global School Admin');
+    RAISE EXCEPTION 'Duplicate global role key unexpectedly succeeded';
+  EXCEPTION WHEN unique_violation THEN
+    NULL;
+  END;
+END $global_role_key$;
+
 INSERT INTO "Permission" ("id", "key", "description")
 VALUES ('60000000-0000-4000-8000-000000000001', 'student.read', 'Read students');
 INSERT INTO "RolePermission" ("roleId", "permissionId")
@@ -97,8 +114,12 @@ BEGIN
   IF (SELECT count(*) FROM "User") <> 1 THEN
     RAISE EXCEPTION 'User RLS did not expose the member identity to tenant A';
   END IF;
-  IF (SELECT count(*) FROM "Role") <> 1 THEN
-    RAISE EXCEPTION 'Tenant A can see another tenant custom role';
+  IF (SELECT count(*) FROM "Role") <> 2
+     OR EXISTS (
+       SELECT 1 FROM "Role" WHERE "key" = 'school-b-admin'
+     )
+     OR (SELECT count(*) FROM "Role" WHERE "organizationId" IS NULL) <> 1 THEN
+    RAISE EXCEPTION 'Tenant A role visibility leaked another tenant role or hid the global catalog';
   END IF;
   IF (SELECT count(*) FROM "RolePermission") <> 1 THEN
     RAISE EXCEPTION 'Tenant A can see another tenant role-permission link';
@@ -253,7 +274,8 @@ BEGIN
      OR (SELECT count(*) FROM "Campus") <> 0
      OR (SELECT count(*) FROM "Membership") <> 0
      OR (SELECT count(*) FROM "User") <> 0
-     OR (SELECT count(*) FROM "Role") <> 0
+     OR (SELECT count(*) FROM "Role") <> 1
+     OR (SELECT count(*) FROM "Role" WHERE "organizationId" IS NULL) <> 1
      OR (SELECT count(*) FROM "MembershipRole") <> 0 THEN
     RAISE EXCEPTION 'Cross-tenant data is visible without a matching membership';
   END IF;

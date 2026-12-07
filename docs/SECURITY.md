@@ -10,7 +10,7 @@
 - Le rôle `klarysmart_runtime` est un compte LOGIN dédié, `NOINHERIT`, non propriétaire, `NOSUPERUSER`, `NOBYPASSRLS`; il ne reçoit aucun rôle privilégié.
 - Utiliser un rôle migrateur séparé pour les migrations.
 - Provisionner hors migration deux rôles privilégiés `NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS`: `klarysmart_provisioner` et `klarysmart_platform_admin`. La migration refuse les rôles dont les attributs sont plus permissifs.
-- Accorder `klarysmart_provisioner` uniquement à une connexion serveur isolée utilisée pour l'onboarding; accorder `klarysmart_platform_admin` uniquement au service d'administration de plateforme. Ne jamais accorder ces rôles au rôle runtime général, à un utilisateur SQL interactif ordinaire ou à une connexion accessible au navigateur.
+- Accorder `klarysmart_provisioner` uniquement à une connexion serveur isolée utilisée pour l'onboarding; accorder `klarysmart_platform_admin` uniquement au service d'administration de plateforme. Ne jamais accorder ces rôles au runtime général, à un utilisateur SQL interactif ordinaire ou à une connexion accessible au navigateur.
 - Les connexions privilégiées doivent exécuter explicitement `SET ROLE` et ne doivent pas être réutilisées dans le pool général.
 - Le provisionneur peut créer une école (organisation, première identité et adhésion initiale) dans une transaction tenant-scoped; il ne peut pas modifier ni supprimer ces données après création.
 - Le runtime tenant ne peut ni créer, ni modifier, ni supprimer directement les identités globales.
@@ -30,6 +30,11 @@
 - Minimiser les données personnelles; chiffrer les sauvegardes et protéger les clés hors dépôt.
 - Prévoir politiques de rétention, export, rectification et suppression conformes aux obligations applicables.
 - Les données des mineurs exigent contrôle d'accès strict, audit et divulgation minimale.
+
+## Unicité des rôles
+- L'index composite `UNIQUE (organizationId, key)` garantit l'unicité des rôles personnalisés d'une école.
+- PostgreSQL considère par défaut les valeurs `NULL` comme distinctes dans un index unique; cet index ne protège donc pas le catalogue global (`organizationId IS NULL`).
+- La migration `20261207000400_global_role_key_uniqueness` ajoute un index unique partiel sur `key` pour les rôles globaux. Les tests RLS vérifient qu'une clé globale en double est rejetée.
 
 ## Privilèges du runtime
 
