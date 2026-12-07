@@ -26,7 +26,7 @@ class ArchitectureContractTests(unittest.TestCase):
 
     def test_rls_integration_test_exists(self):
         sql = (ROOT / "tests/rls_isolation.sql").read_text(encoding="utf-8")
-        self.assertIn("SET LOCAL ROLE klarysmart_rls_test", sql)
+        self.assertIn("SET LOCAL ROLE klarysmart_runtime", sql)
         self.assertIn("Cross-tenant data is visible", sql)
 
 if __name__ == "__main__":

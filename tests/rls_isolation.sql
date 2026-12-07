@@ -1,13 +1,6 @@
 -- Executed by CI against a disposable PostgreSQL database after migrations.
--- Test role is deliberately not a member of either privileged database role.
+-- Exercise the actual least-privilege application role, not a test role with broad grants.
 BEGIN;
-
-CREATE ROLE klarysmart_rls_test NOLOGIN;
-GRANT USAGE ON SCHEMA public TO klarysmart_rls_test;
-GRANT SELECT, INSERT, UPDATE, DELETE ON
-  "Organization", "Campus", "User", "Membership", "Role", "Permission",
-  "RolePermission", "MembershipRole", "PlatformOperator"
-  TO klarysmart_rls_test;
 
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
 INSERT INTO "Organization" ("id", "name", "slug", "updatedAt")
@@ -34,6 +27,30 @@ VALUES ('40000000-0000-4000-8000-000000000001',
         '10000000-0000-4000-8000-000000000002',
         '30000000-0000-4000-8000-000000000001');
 
+INSERT INTO "Device" ("id", "organizationId", "membershipId", "deviceKey", "platform")
+VALUES ('80000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000001',
+        '40000000-0000-4000-8000-000000000001', 'device-a', 'ANDROID'),
+       ('80000000-0000-4000-8000-000000000002',
+        '10000000-0000-4000-8000-000000000002',
+        '40000000-0000-4000-8000-000000000002', 'device-b', 'ANDROID');
+INSERT INTO "SyncOperation"
+  ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType")
+VALUES ('81000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000001',
+        '80000000-0000-4000-8000-000000000001', 'sync-a', 'hash-a', 'PUSH'),
+       ('81000000-0000-4000-8000-000000000002',
+        '10000000-0000-4000-8000-000000000002',
+        '80000000-0000-4000-8000-000000000002', 'sync-b', 'hash-b', 'PUSH');
+INSERT INTO "SyncChange"
+  ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata")
+VALUES ('82000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000001',
+        '81000000-0000-4000-8000-000000000001', 'Student', 'student-a', 1, '{}'::jsonb),
+       ('82000000-0000-4000-8000-000000000002',
+        '10000000-0000-4000-8000-000000000002',
+        '81000000-0000-4000-8000-000000000002', 'Student', 'student-b', 1, '{}'::jsonb);
+
 INSERT INTO "Role" ("id", "organizationId", "key", "name")
 VALUES ('50000000-0000-4000-8000-000000000001',
         '10000000-0000-4000-8000-000000000001', 'school-a-admin', 'School A Admin'),
@@ -52,7 +69,19 @@ VALUES ('10000000-0000-4000-8000-000000000001',
         '40000000-0000-4000-8000-000000000002',
         '50000000-0000-4000-8000-000000000002');
 
-SET LOCAL ROLE klarysmart_rls_test;
+SET LOCAL ROLE klarysmart_runtime;
+DO $runtime$
+BEGIN
+  IF has_table_privilege(current_user, 'public."PlatformOperator"', 'SELECT')
+     OR has_table_privilege(current_user, 'public."PlatformOperator"', 'INSERT')
+     OR has_table_privilege(current_user, 'public."User"', 'INSERT')
+     OR has_table_privilege(current_user, 'public."User"', 'UPDATE')
+     OR has_table_privilege(current_user, 'public."User"', 'DELETE')
+     OR has_table_privilege(current_user, 'public."Permission"', 'INSERT')
+     OR has_table_privilege(current_user, 'public."Organization"', 'DELETE') THEN
+    RAISE EXCEPTION 'Runtime role has an excessive table privilege';
+  END IF;
+END $runtime$;
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
 DO $$
 BEGIN
@@ -80,9 +109,24 @@ BEGIN
   IF (SELECT count(*) FROM "Permission") <> 1 THEN
     RAISE EXCEPTION 'Global permission catalog should be readable';
   END IF;
-  IF (SELECT count(*) FROM "PlatformOperator") <> 0 THEN
-    RAISE EXCEPTION 'Tenant runtime can read platform operators';
+  IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
+    RAISE EXCEPTION 'SyncChange RLS leaked or hid tenant A';
   END IF;
+END $$;
+
+-- SyncChange is tenant-scoped even though it is linked to SyncOperation.
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO "SyncChange"
+      ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata")
+    VALUES ('82000000-0000-4000-8000-000000000099',
+            '10000000-0000-4000-8000-000000000002',
+            '81000000-0000-4000-8000-000000000002', 'Student', 'foreign-student', 2, '{}'::jsonb);
+    RAISE EXCEPTION 'Tenant A unexpectedly inserted a SyncChange for tenant B';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
 END $$;
 
 -- A tenant runtime role must not create global identities, even if it has the
@@ -157,17 +201,25 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;
-  UPDATE "Permission" SET "description" = 'Tampered'
-  WHERE "id" = '60000000-0000-4000-8000-000000000001';
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 0 THEN
-    RAISE EXCEPTION 'Tenant runtime modified the permission catalogue';
-  END IF;
-  DELETE FROM "Permission" WHERE "id" = '60000000-0000-4000-8000-000000000001';
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 0 THEN
-    RAISE EXCEPTION 'Tenant runtime deleted from the permission catalogue';
-  END IF;
+  BEGIN
+    UPDATE "Permission" SET "description" = 'Tampered'
+    WHERE "id" = '60000000-0000-4000-8000-000000000001';
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN
+      RAISE EXCEPTION 'Tenant runtime modified the permission catalogue';
+    END IF;
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
+    DELETE FROM "Permission" WHERE "id" = '60000000-0000-4000-8000-000000000001';
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN
+      RAISE EXCEPTION 'Tenant runtime deleted from the permission catalogue';
+    END IF;
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
 END $$;
 
 -- Tenant A cannot link its role to a permission through another tenant's role,
