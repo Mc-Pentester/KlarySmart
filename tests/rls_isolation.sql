@@ -55,7 +55,24 @@ INSERT INTO "Role" ("id", "organizationId", "key", "name")
 VALUES ('50000000-0000-4000-8000-000000000001',
         '10000000-0000-4000-8000-000000000001', 'school-a-admin', 'School A Admin'),
        ('50000000-0000-4000-8000-000000000002',
-        '10000000-0000-4000-8000-000000000002', 'school-b-admin', 'School B Admin');
+        '10000000-0000-4000-8000-000000000002', 'school-b-admin', 'School B Admin'),
+       ('50000000-0000-4000-8000-000000000005',
+        NULL, 'school-admin', 'Global School Admin');
+
+-- Global roles use organizationId NULL. A normal composite UNIQUE index allows
+-- duplicate keys in that case, so assert the partial unique index closes the gap.
+DO $global_role_key$
+BEGIN
+  BEGIN
+    INSERT INTO "Role" ("id", "organizationId", "key", "name")
+    VALUES ('50000000-0000-4000-8000-000000000006',
+            NULL, 'school-admin', 'Duplicate Global School Admin');
+    RAISE EXCEPTION 'Duplicate global role key unexpectedly succeeded';
+  EXCEPTION WHEN unique_violation THEN
+    NULL;
+  END;
+END $global_role_key$;
+
 INSERT INTO "Permission" ("id", "key", "description")
 VALUES ('60000000-0000-4000-8000-000000000001', 'student.read', 'Read students');
 INSERT INTO "RolePermission" ("roleId", "permissionId")
