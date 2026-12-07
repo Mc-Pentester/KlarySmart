@@ -115,7 +115,7 @@ BEGIN
 END $$;
 
 -- SyncChange is tenant-scoped even though it is linked to SyncOperation.
-DO $
+DO $$
 BEGIN
   BEGIN
     INSERT INTO "SyncChange"
@@ -127,7 +127,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;
-END $;
+END $$;
 
 -- A tenant runtime role must not create global identities, even if it has the
 -- table-level INSERT privilege. The RLS policy is the final boundary.
