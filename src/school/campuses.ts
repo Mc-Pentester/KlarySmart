@@ -52,6 +52,16 @@ async function readJson(request: Request): Promise<JsonObject | null> {
   }
 }
 
+function hasSameOrigin(request: Request): boolean {
+  const origin = request.headers.get("Origin");
+  if (!origin) return false;
+  try {
+    return new URL(origin).origin === new URL(request.url).origin;
+  } catch {
+    return false;
+  }
+}
+
 function campusIdFromUrl(request: Request): string | null {
   const match = new URL(request.url).pathname.match(/\/campuses\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/?$/i);
   return match?.[1] ?? null;
@@ -73,6 +83,7 @@ function listCampusRoute(): TenantRoute {
 function createCampusRoute(): TenantRoute {
   return async (request, context, tx) => {
     if (request.method !== "POST") return json(405, { error: "Méthode non autorisée." }, { Allow: "POST" });
+    if (!hasSameOrigin(request)) return json(403, { error: "Origine non autorisée." });
     const body = await readJson(request);
     if (!body || Object.keys(body).sort().join(",") !== "code,name") {
       return json(400, { error: "Corps JSON invalide." });
@@ -97,6 +108,7 @@ function createCampusRoute(): TenantRoute {
 function renameCampusRoute(): TenantRoute {
   return async (request, context, tx) => {
     if (request.method !== "PATCH") return json(405, { error: "Méthode non autorisée." }, { Allow: "PATCH" });
+    if (!hasSameOrigin(request)) return json(403, { error: "Origine non autorisée." });
     const id = campusIdFromUrl(request);
     if (!id) return json(400, { error: "Identifiant de campus invalide." });
     const body = await readJson(request);
