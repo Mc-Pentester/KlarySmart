@@ -17,7 +17,8 @@ VALUES ('20000000-0000-4000-8000-000000000002',
         '10000000-0000-4000-8000-000000000002', 'Campus B', 'B');
 
 INSERT INTO "User" ("id", "email", "displayName")
-VALUES ('30000000-0000-4000-8000-000000000001', 'shared@example.invalid', 'Shared user');
+VALUES ('30000000-0000-4000-8000-000000000001', 'shared@example.invalid', 'Shared user'),
+       ('30000000-0000-4000-8000-000000000002', 'tenant-b-only@example.invalid', 'Tenant B only');
 
 INSERT INTO "Membership" ("id", "organizationId", "userId")
 VALUES ('40000000-0000-4000-8000-000000000001',
@@ -25,7 +26,10 @@ VALUES ('40000000-0000-4000-8000-000000000001',
         '30000000-0000-4000-8000-000000000001'),
        ('40000000-0000-4000-8000-000000000002',
         '10000000-0000-4000-8000-000000000002',
-        '30000000-0000-4000-8000-000000000001');
+        '30000000-0000-4000-8000-000000000001'),
+       ('40000000-0000-4000-8000-000000000003',
+        '10000000-0000-4000-8000-000000000002',
+        '30000000-0000-4000-8000-000000000002');
 
 INSERT INTO "Device" ("id", "organizationId", "membershipId", "deviceKey", "platform")
 VALUES ('80000000-0000-4000-8000-000000000001',
@@ -95,7 +99,9 @@ BEGIN
      OR has_table_privilege(current_user, 'public."User"', 'UPDATE')
      OR has_table_privilege(current_user, 'public."User"', 'DELETE')
      OR has_table_privilege(current_user, 'public."Permission"', 'INSERT')
-     OR has_table_privilege(current_user, 'public."Organization"', 'DELETE') THEN
+     OR has_table_privilege(current_user, 'public."Organization"', 'DELETE')
+     OR has_table_privilege(current_user, 'public."AuditEvent"', 'UPDATE')
+     OR has_table_privilege(current_user, 'public."AuditEvent"', 'DELETE') THEN
     RAISE EXCEPTION 'Runtime role has an excessive table privilege';
   END IF;
 END $runtime$;
@@ -133,7 +139,51 @@ BEGIN
   IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
     RAISE EXCEPTION 'SyncChange RLS leaked or hid tenant A';
   END IF;
-END $$;
+END $;
+
+-- Audit events are append-only for the runtime. The database also rejects
+-- attribution to a user who is not a member of the event's organization.
+INSERT INTO "AuditEvent"
+  ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
+VALUES ('90000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000001',
+        '30000000-0000-4000-8000-000000000001',
+        'student.viewed', 'Student', 'student-a', '{}'::jsonb),
+       ('90000000-0000-4000-8000-000000000002',
+        '10000000-0000-4000-8000-000000000001',
+        NULL, 'system.export.completed', 'Export', 'export-a', '{}'::jsonb);
+DO $audit_actor_scope$
+BEGIN
+  BEGIN
+    INSERT INTO "AuditEvent"
+      ("id", "organizationId", "actorUserId", "action", "entityType", "metadata")
+    VALUES ('90000000-0000-4000-8000-000000000003',
+            '10000000-0000-4000-8000-000000000001',
+            '30000000-0000-4000-8000-000000000002',
+            'student.viewed', 'Student', '{}'::jsonb);
+    RAISE EXCEPTION 'Tenant A unexpectedly attributed an audit event to a tenant B-only user';
+  EXCEPTION WHEN foreign_key_violation THEN
+    NULL;
+  END;
+END $audit_actor_scope$;
+DO $audit_event_append_only$
+BEGIN
+  BEGIN
+    UPDATE "AuditEvent"
+    SET "action" = 'tampered'
+    WHERE "id" = '90000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'Runtime unexpectedly updated an audit event';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
+    DELETE FROM "AuditEvent"
+    WHERE "id" = '90000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'Runtime unexpectedly deleted an audit event';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $audit_event_append_only$;
 
 -- SyncChange is tenant-scoped even though it is linked to SyncOperation.
 DO $$
