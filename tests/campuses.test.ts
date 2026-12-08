@@ -50,7 +50,7 @@ function request(method: string, url = "https://school.example.test/api/school/c
     method,
     headers: {
       Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(body === undefined ? {} : { "Content-Type": "application/json", Origin: "https://school.example.test" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -104,4 +104,20 @@ test("campus rename scopes the update to the authenticated organization", async 
   const updateValues = f.values.find((params, index) => f.queries[index]?.includes('UPDATE public."Campus"'));
   assert.ok(updateValues?.includes(principal.organizationId));
   assert.ok(updateValues?.includes(campus.id));
+});
+
+test("campus mutations reject cross-origin requests before database writes", async () => {
+  const f = fixture();
+  const req = new Request("https://school.example.test/api/school/campuses", {
+    method: "POST",
+    headers: {
+      Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",
+      "Content-Type": "application/json",
+      Origin: "https://attacker.example",
+    },
+    body: JSON.stringify({ name: "Campus", code: "CAMPUS" }),
+  });
+  const response = await f.handlers.create(req);
+  assert.equal(response.status, 403);
+  assert.equal(f.queries.some((sql) => sql.includes('INSERT INTO public."Campus"')), false);
 });
