@@ -6,6 +6,7 @@ import { createAuthHttpHandler, readSessionCookie } from "../auth/http.js";
 import { PrismaAuthRepository } from "../auth/prisma-repository.js";
 import { PostgresLoginRateLimiter } from "../auth/postgres-rate-limiter.js";
 import { createCampusRouteHandlers } from "../school/campuses.js";
+import { createStudentRouteHandlers } from "../school/students.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -22,9 +23,11 @@ function createRuntime() {
   const runtimePrisma = new PrismaClient({ datasources: { db: { url: runtimeDatabaseUrl } } });
   const authPrisma = new PrismaClient({ datasources: { db: { url: authDatabaseUrl } } });
   const authService = new AuthService(new PrismaAuthRepository(authPrisma), new PostgresLoginRateLimiter(authPrisma));
+  const students = createStudentRouteHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
+    students,
     authService,
   };
 }
@@ -47,6 +50,12 @@ export function handleCampusCreate(request: Request): Promise<Response> {
 export function handleCampusRename(request: Request): Promise<Response> {
   return getRuntime().campus.rename(request);
 }
+
+export function handleStudentsList(request: Request): Promise<Response> { return getRuntime().students.list(request); }
+export function handleStudentCreate(request: Request): Promise<Response> { return getRuntime().students.create(request); }
+export function handleStudentUpdate(request: Request): Promise<Response> { return getRuntime().students.update(request); }
+export function handleStudentGuardiansList(request: Request): Promise<Response> { return getRuntime().students.listGuardians(request); }
+export function handleStudentGuardianCreate(request: Request): Promise<Response> { return getRuntime().students.createGuardian(request); }
 
 export async function requireServerSession(): Promise<void> {
   const requestHeaders = await headers();

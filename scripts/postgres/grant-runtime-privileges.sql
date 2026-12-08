@@ -54,3 +54,8 @@ REVOKE DELETE ON TABLE public."Organization", public."Membership",
   FROM klarysmart_runtime;
 
 \echo 'KlarySmart runtime grants applied. RLS and API authorization remain mandatory.'
+
+-- Student records and guardians are tenant-scoped operational data.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."Student" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."Guardian" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."StudentGuardian" TO klarysmart_runtime;
