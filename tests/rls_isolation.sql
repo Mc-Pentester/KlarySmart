@@ -180,7 +180,7 @@ END $$;
 -- A tenant cannot assign a role owned by another tenant to its own membership.
 -- The role-scope trigger sees only roles visible under RLS; the composite FK
 -- then enforces the tenant/global scope at the database boundary.
-DO $
+DO $tenant_role_scope$
 BEGIN
   BEGIN
     INSERT INTO "MembershipRole" ("organizationId", "membershipId", "roleId")
@@ -191,7 +191,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege OR foreign_key_violation THEN
     NULL;
   END;
-END $;
+END $tenant_role_scope$;
 
 -- A tenant runtime cannot grant itself platform-operator status.
 DO $$
