@@ -1,8 +1,8 @@
 -- Authentication functions are the only interface available to the dedicated auth role.
 BEGIN;
 
-INSERT INTO public."Organization" ("id","name","slug")
-VALUES ('a1000000-0000-4000-8000-000000000001','Auth Test School','auth-test-school');
+INSERT INTO public."Organization" ("id","name","slug","updatedAt")
+VALUES ('a1000000-0000-4000-8000-000000000001','Auth Test School','auth-test-school',now());
 INSERT INTO public."User" ("id","email","displayName")
 VALUES ('a2000000-0000-4000-8000-000000000001','auth-test@example.ht','Auth Test');
 INSERT INTO public."Membership" ("id","organizationId","userId","status")
