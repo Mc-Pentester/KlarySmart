@@ -87,6 +87,7 @@ model Membership {
   user            User @relation(fields: [userId], references: [id], onDelete: Cascade)
   devices         Device[]
   membershipRoles MembershipRole[]
+  authSessions AuthSession[]
   @@unique([organizationId, id])
   @@unique([organizationId, userId])
   @@index([organizationId])
@@ -111,6 +112,7 @@ model AuthSession {
   lastSeenAt DateTime @default(now())
   revokedAt DateTime?
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  membership Membership @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
   @@index([userId, revokedAt])
   @@index([organizationId, membershipId])
   @@index([expiresAt])

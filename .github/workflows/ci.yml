@@ -64,11 +64,16 @@ jobs:
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 \
             -v onboarding_service_role=klarysmart_onboarding_service \
             -v platform_service_role=klarysmart_platform_service \
+            -v auth_service_role=klarysmart_auth_service \
             -f scripts/postgres/provision-privileged-roles.sql
       - name: Grant least-privilege runtime access
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f scripts/postgres/grant-runtime-privileges.sql
       - name: Verify privileged role boundaries and onboarding flow
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/privileged_role_provisioning.sql
+      - name: Typecheck authentication engine
+        run: npm run typecheck
+      - name: Run authentication unit tests
+        run: npm run test:auth
       - name: Run architecture contract tests
         run: python -m unittest discover -s tests -v
       - name: Verify PostgreSQL tenant isolation and authorization

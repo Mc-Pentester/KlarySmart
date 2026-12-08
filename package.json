@@ -11,7 +11,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "test:architecture": "python -m unittest discover -s tests -v",
     "test:auth": "tsx --test tests/authentication.test.ts",
-    "typecheck": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --types node src/auth/crypto.ts src/auth/service.ts tests/authentication.test.ts",
+    "typecheck": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --types node src/auth/crypto.ts src/auth/service.ts tests/authentication.test.ts src/auth/prisma-repository.ts",
     "check": "npm run db:validate && npm run typecheck && npm run test:auth && npm run test:architecture"
   },
   "devDependencies": {
