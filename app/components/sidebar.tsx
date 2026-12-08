@@ -16,7 +16,7 @@ export function Sidebar() {
       </a>
       <div className="school-switcher">
         <span className="school-avatar">É</span>
-        <span><strong>Mon établissement</strong><small>Espace scolaire</small></span>
+        <span><strong>Mon établissement</strong><small>Espace établissement</small></span>
         <span className="switch-chevron">⌄</span>
       </div>
       <p className="nav-caption">ESPACE DE TRAVAIL</p>
@@ -32,7 +32,7 @@ export function Sidebar() {
       <div className="sidebar-bottom">
         <div className="connection"><span className="connection-dot" /><span><strong>Mode local</strong><small>Synchronisation cloud facultative</small></span></div>
         <a className="nav-link settings-link" href="/parametres"><span className="nav-icon">⚙</span><span>Paramètres</span></a>
-        <div className="profile"><span className="profile-avatar">AD</span><span><strong>Administrateur</strong><small>Compte établissement</small></span><span className="profile-menu">•••</span></div>
+        <div className="profile"><span className="profile-avatar">AD</span><span><strong>Compte connecté</strong><small>Session active</small></span><span className="profile-menu">•••</span></div>
       </div>
     </aside>
   );

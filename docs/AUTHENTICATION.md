@@ -50,11 +50,11 @@ Le slug d'établissement est un sélecteur de connexion, pas une autorisation. L
 
 ## Limites et étapes restantes avant production
 
-- Le dépôt est un socle technique, pas encore un serveur Next.js ou une application déployable. L'intégrateur doit monter le handler dans le serveur HTTP réel.
-- Aucun limiteur distribué concret n'est fourni; l'interface du noyau doit être raccordée à un stockage partagé (par exemple PostgreSQL ou Redis), sans repli mémoire en production.
+- Les handlers login/session/logout sont montés dans les Route Handlers Next.js. La connexion nécessite les variables serveur documentées dans `docs/WEB-APP.md` et HTTPS en production.
+- Le limiteur PostgreSQL partagé est monté dans le runtime Next.js : cinq tentatives par clé hachée sur une fenêtre de quinze minutes; la sixième est bloquée. Les erreurs du stockage échouent en mode fermé.
 - L'initialisation du premier mot de passe, l'inscription, la vérification d'adresse e-mail, la récupération de compte, le changement de mot de passe et la révocation globale des sessions restent à construire.
 - Les tests HTTP couvrent les cookies, l'origine, les limites du corps, la connexion, la session et la déconnexion; des tests d'intégration sur serveur TLS et navigateurs restent nécessaires.
-- Les routes métier et le middleware de contexte tenant transactionnel restent à construire.
+- Le middleware de contexte tenant est raccordé aux routes Campus. Les autres routes métier devront réutiliser ce même middleware et déclarer explicitement leurs permissions.
 - Aucune migration n'a été appliquée à une base de production.
 
 ## PostgreSQL trust boundary

@@ -1,24 +1,28 @@
-# Interface web KlarySmart — première étape
+# Interface web KlarySmart
 
-## Inclus
-- Application Next.js App Router avec identité visuelle KlarySmart.
-- Navigation responsive desktop/mobile.
-- Tableau de bord sans données fictives : les indicateurs restent vides tant que les services ne sont pas connectés.
-- Points d'entrée pour élèves, présences, notes, finances, campus et paramètres.
-- En-têtes de sécurité HTTP de base.
+## Première couche
+- Application Next.js App Router, identité visuelle et navigation responsive.
+- Tableau de bord sans chiffres ni opérations fictifs.
+- Points d'entrée des modules scolaires.
 
-## Limites explicites
-Cette PR est la fondation de l'interface, pas encore une application métier prête pour la production :
-- Les routes d'authentification framework-neutral existantes ne sont pas encore montées dans Next.js.
-- Les handlers Campus ne sont pas encore exposés comme routes HTTP Next.js.
-- Les modules métier affichent un état de raccordement, sans CRUD ni données simulées.
-- Les permissions du catalogue ne sont pas encore attribuées aux rôles.
-- Aucun déploiement ni migration de base de données de production n'est effectué.
+## Intégration serveur
+- Les routes Next.js montent le handler d'authentification existant.
+- Le runtime utilise deux connexions séparées : `DATABASE_URL` pour le rôle runtime tenant et `AUTH_DATABASE_URL` pour le rôle `klarysmart_auth_service`.
+- `AUTH_ALLOWED_ORIGINS` contient une liste séparée par des virgules d'origines exactes HTTPS (localhost accepté en développement).
+- Le limiteur PostgreSQL partagé bloque après cinq tentatives par fenêtre de quinze minutes, avec incrément atomique et comportement fail-closed.
+- Les routes Campus exposent GET/POST/PATCH en réutilisant le middleware tenant et les permissions serveur existantes.
+- La page de connexion utilise le cookie de session HttpOnly; le jeton brut n'est jamais remis au navigateur.
+- Le tableau de bord et les pages modules exigent une session serveur valide.
 
-## Prochaines étapes
-1. Monter l'authentification existante dans des Route Handlers Next.js avec des connexions PostgreSQL dédiées.
-2. Protéger les pages privées et établir le contexte tenant côté serveur.
-3. Exposer les API Campus puis construire le premier CRUD réel.
-4. Ajouter les modèles et services métier élèves, inscriptions, présences, notes et finances.
-5. Remplacer les états vides du tableau de bord par des agrégats tenant-scoped et autorisés.
-6. Ajouter PWA, IndexedDB et synchronisation locale après stabilisation des API.
+## Configuration serveur obligatoire
+- `DATABASE_URL` : connexion du rôle runtime non privilégié.
+- `AUTH_DATABASE_URL` : connexion dédiée au rôle `klarysmart_auth_service`, distincte du rôle propriétaire des migrations.
+- `AUTH_ALLOWED_ORIGINS` : origines exactes autorisées, sans chemin ni slash final.
+
+Le runtime est initialisé à la première requête et échoue explicitement si une variable obligatoire manque. En production, HTTPS est obligatoire car le cookie utilise le préfixe `__Host-` et l'attribut `Secure`.
+
+## Limites
+- Les permissions du catalogue doivent être attribuées explicitement aux rôles avant que les opérations Campus soient autorisées.
+- Les modules élèves, présences, notes et finances restent à construire.
+- Les clés de limitation expirées doivent faire l'objet d'une tâche de purge planifiée avant un déploiement à grande échelle.
+- Aucun déploiement ni migration de production n'est effectué.
