@@ -44,8 +44,9 @@ export function requirePermissions(
     context: TenantRequestContext,
     transaction: TenantTransaction,
   ): Promise<Response> => {
+    let rows: Array<{ grantedCount: number }>;
     try {
-      const rows = await transaction.$queryRaw<Array<{ grantedCount: number }>>`
+      rows = await transaction.$queryRaw<Array<{ grantedCount: number }>>`
         SELECT COUNT(DISTINCT permission."key")::int AS "grantedCount"
         FROM public."MembershipRole" AS membership_role
         INNER JOIN public."Role" AS role
@@ -62,11 +63,11 @@ export function requirePermissions(
       if (rows.length !== 1 || rows[0].grantedCount !== required.length) {
         return permissionResponse(403, "Permission insuffisante.");
       }
-      return await route(request, context, transaction);
     } catch {
-      // Authorization data errors fail closed; the enclosing tenant transaction
-      // is rejected so no route-side write can commit after a failed check.
+      // Authorization data errors fail closed; do not invoke the route.
       return permissionResponse(503, "Service temporairement indisponible.");
     }
+    // Route failures must propagate to the tenant middleware and roll back.
+    return route(request, context, transaction);
   };
 }
