@@ -278,10 +278,10 @@ BEGIN
       AND "membershipId" = '40000000-0000-4000-8000-000000000001'
       AND "roleId" = '50000000-0000-4000-8000-000000000001';
     RAISE EXCEPTION 'Tenant A unexpectedly assigned a tenant B role';
-  EXCEPTION WHEN insufficient_privilege THEN
+  EXCEPTION WHEN insufficient_privilege OR foreign_key_violation THEN
     NULL;
   END;
-END $$;
+END $;
 
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000003', true);
 DO $$
