@@ -124,6 +124,7 @@ $function$;
 
 -- A non-login BYPASSRLS role owns only these narrow SECURITY DEFINER functions.
 -- It is not granted to any login role and has no general schema-creation rights.
+GRANT USAGE ON SCHEMA public TO klarysmart_auth_definer;
 GRANT SELECT ON public."User", public."Membership", public."Organization",
   public."AuthCredential", public."AuthSession" TO klarysmart_auth_definer;
 GRANT INSERT, UPDATE ON public."AuthSession" TO klarysmart_auth_definer;

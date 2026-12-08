@@ -28,7 +28,7 @@ Le slug d'établissement est un sélecteur de connexion, pas une autorisation. I
 
 ## Contrat de l'adaptateur PostgreSQL à réaliser
 
-L'adaptateur `AuthRepository` doit implémenter les méthodes avec des requêtes paramétrées et une connexion dédiée au service d'authentification. Il faudra ajouter les tables persistantes de credentials et sessions, leurs index, les politiques RLS appropriées et des tests PostgreSQL. Le service d'authentification ne doit pas réutiliser un rôle privilégié d'onboarding ou d'administration plateforme.
+L'adaptateur `PrismaAuthRepository` implémente les méthodes avec des requêtes paramétrées et une connexion dédiée au rôle `klarysmart_auth_service`. Les tables `AuthCredential` et `AuthSession`, les fonctions SQL étroites et les tests PostgreSQL sont maintenant ajoutés dans la PR. Le rôle d'authentification ne possède aucun accès direct aux tables. Le service d'authentification ne doit pas réutiliser un rôle privilégié d'onboarding ou d'administration plateforme.
 
 Les opérations de lecture d'identité et d'adhésion doivent retourner uniquement les champs nécessaires au noyau. La création et la révocation des sessions doivent être atomiques. Les statuts de l'organisation et de l'adhésion doivent être relus à chaque authentification de session.
 
