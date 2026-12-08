@@ -177,6 +177,22 @@ BEGIN
   END;
 END $$;
 
+-- A tenant cannot assign a role owned by another tenant to its own membership.
+-- The role-scope trigger sees only roles visible under RLS; the composite FK
+-- then enforces the tenant/global scope at the database boundary.
+DO $tenant_role_scope$
+BEGIN
+  BEGIN
+    INSERT INTO "MembershipRole" ("organizationId", "membershipId", "roleId")
+    VALUES ('10000000-0000-4000-8000-000000000001',
+            '40000000-0000-4000-8000-000000000001',
+            '50000000-0000-4000-8000-000000000002');
+    RAISE EXCEPTION 'Tenant A unexpectedly assigned tenant B role to its membership';
+  EXCEPTION WHEN insufficient_privilege OR foreign_key_violation THEN
+    NULL;
+  END;
+END $tenant_role_scope$;
+
 -- A tenant runtime cannot grant itself platform-operator status.
 DO $$
 BEGIN
@@ -245,7 +261,7 @@ END $$;
 
 -- Tenant A cannot link its role to a permission through another tenant's role,
 -- nor reassign its membership to a role owned by tenant B.
-DO $$
+DO $tenant_role_reassign$
 BEGIN
   BEGIN
     INSERT INTO "RolePermission" ("roleId", "permissionId")
@@ -262,10 +278,10 @@ BEGIN
       AND "membershipId" = '40000000-0000-4000-8000-000000000001'
       AND "roleId" = '50000000-0000-4000-8000-000000000001';
     RAISE EXCEPTION 'Tenant A unexpectedly assigned a tenant B role';
-  EXCEPTION WHEN insufficient_privilege THEN
+  EXCEPTION WHEN insufficient_privilege OR foreign_key_violation THEN
     NULL;
   END;
-END $$;
+END $tenant_role_reassign$;
 
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000003', true);
 DO $$

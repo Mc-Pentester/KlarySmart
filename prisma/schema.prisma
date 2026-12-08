@@ -98,13 +98,15 @@ model Permission {
 }
 
 model Role {
-  id              String @id @default(uuid()) @db.Uuid
-  organizationId  String? @db.Uuid
-  key             String
+  id                  String @id @default(uuid()) @db.Uuid
+  organizationId      String? @db.Uuid
+  scopeOrganizationId String @db.Uuid
+  key                 String
   name            String
   rolePermissions RolePermission[]
   membershipRoles MembershipRole[]
   @@unique([organizationId, key])
+  @@unique([scopeOrganizationId, id])
 }
 
 model RolePermission {
@@ -116,10 +118,11 @@ model RolePermission {
 }
 
 model MembershipRole {
-  organizationId String @db.Uuid
-  membershipId   String @db.Uuid
-  roleId         String @db.Uuid
-  role           Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  organizationId          String @db.Uuid
+  membershipId            String @db.Uuid
+  roleId                  String @db.Uuid
+  roleScopeOrganizationId String @db.Uuid
+  role                    Role @relation(fields: [roleScopeOrganizationId, roleId], references: [scopeOrganizationId, id], onDelete: Cascade)
   membership     Membership @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
   @@id([organizationId, membershipId, roleId])
 }
