@@ -61,7 +61,7 @@ export interface AuthPrincipal {
 export interface LoginResult {
   token: string;
   expiresAt: Date;
-  principal: AuthPrincipal;
+  principal: Omit<AuthPrincipal, "sessionId">;
 }
 
 export class AuthenticationError extends Error {
@@ -159,7 +159,6 @@ export class AuthService {
         userId: identity.userId,
         organizationId: identity.organizationId,
         membershipId: identity.membershipId,
-        sessionId: "",
       },
     };
   }

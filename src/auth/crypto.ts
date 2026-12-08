@@ -52,7 +52,7 @@ export async function verifyPassword(password: string, encodedHash: string): Pro
   if (
     !Number.isInteger(cost) ||
     cost < 1 << 14 ||
-    cost > 1 << 18 ||
+    cost > 1 << 15 ||
     (cost & (cost - 1)) !== 0 ||
     blockSize !== SCRYPT_R ||
     parallelization !== SCRYPT_P
