@@ -22,9 +22,9 @@ BEGIN
      OR pg_has_role('klarysmart_auth_service','klarysmart_platform_admin','MEMBER') THEN
     RAISE EXCEPTION 'Authentication role must be isolated from other service roles';
   END IF;
-END $;
+END $$;
 
-DO $
+DO $$
 DECLARE r record;
 BEGIN
   SELECT rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls
@@ -33,7 +33,7 @@ BEGIN
      OR r.rolcreaterole OR r.rolreplication OR NOT r.rolbypassrls THEN
     RAISE EXCEPTION 'klarysmart_auth_definer must be NOLOGIN, NOINHERIT, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, BYPASSRLS';
   END IF;
-END $;
+END $$;
 
 CREATE TABLE public."AuthCredential" (
   "userId" uuid PRIMARY KEY REFERENCES public."User"("id") ON DELETE CASCADE,
