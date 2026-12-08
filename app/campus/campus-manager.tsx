@@ -1,0 +1,98 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+type Campus = { id: string; name: string; code: string; createdAt: string };
+type ApiError = { error?: string };
+
+export function CampusManager() {
+  const [campuses, setCampuses] = useState<Campus[]>([]);
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/school/campuses", { credentials: "same-origin", cache: "no-store" });
+      const result = await response.json() as { campuses?: Campus[] } & ApiError;
+      if (!response.ok) throw new Error(result.error ?? "Impossible de charger les campus.");
+      setCampuses(result.campuses ?? []);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Erreur de chargement.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function createCampus(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/school/campuses", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, code }),
+      });
+      const result = await response.json() as { campus?: Campus } & ApiError;
+      if (!response.ok) throw new Error(result.error ?? "Création impossible.");
+      setCampuses((current) => [...current, result.campus!].sort((a,b) => a.name.localeCompare(b.name)));
+      setName(""); setCode(""); setNotice("Campus créé.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Erreur de création.");
+    } finally { setSaving(false); }
+  }
+
+  async function renameCampus(id: string) {
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const response = await fetch(`/api/school/campuses/${id}`, {
+        method: "PATCH", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: editingName }),
+      });
+      const result = await response.json() as { campus?: Campus } & ApiError;
+      if (!response.ok) throw new Error(result.error ?? "Modification impossible.");
+      setCampuses((current) => current.map((campus) => campus.id === id ? result.campus! : campus).sort((a,b) => a.name.localeCompare(b.name)));
+      setEditingId(null); setNotice("Nom du campus mis à jour.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Erreur de modification.");
+    } finally { setSaving(false); }
+  }
+
+  return <div className="campus-layout">
+    <section className="campus-create panel">
+      <div className="panel-head"><h3>Ajouter un campus</h3><span>Nouvel emplacement</span></div>
+      <form className="campus-form" onSubmit={createCampus}>
+        <label htmlFor="campus-name">Nom du campus</label>
+        <input id="campus-name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex. Campus principal" />
+        <label htmlFor="campus-code">Code unique</label>
+        <input id="campus-code" required maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]*" value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} placeholder="Ex. PRINCIPAL" />
+        <button className="primary-button" type="submit" disabled={saving}>{saving ? "Enregistrement…" : "＋ Créer le campus"}</button>
+      </form>
+    </section>
+    <section className="campus-list panel">
+      <div className="panel-head"><h3>Campus de l’établissement</h3><span>{campuses.length} enregistré(s)</span></div>
+      {error ? <p className="campus-message error" role="alert">{error}</p> : null}
+      {notice ? <p className="campus-message success" role="status">{notice}</p> : null}
+      {loading ? <p className="campus-empty">Chargement des campus…</p> : campuses.length === 0 && !error ? <p className="campus-empty">Aucun campus n’a encore été créé.</p> : null}
+      {!loading && campuses.map((campus) => <article className="campus-row" key={campus.id}>
+        <div className="campus-symbol">⌂</div>
+        <div className="campus-details">
+          {editingId === campus.id ? <input aria-label="Nouveau nom du campus" maxLength={120} value={editingName} onChange={(event) => setEditingName(event.target.value)} /> : <strong>{campus.name}</strong>}
+          <small>Code : {campus.code}</small>
+        </div>
+        {editingId === campus.id ? <div className="campus-actions"><button type="button" disabled={saving} onClick={() => void renameCampus(campus.id)}>Enregistrer</button><button type="button" onClick={() => setEditingId(null)}>Annuler</button></div> : <button className="campus-edit" type="button" onClick={() => { setEditingId(campus.id); setEditingName(campus.name); }}>Modifier</button>}
+      </article>)}
+    </section>
+  </div>;
+}

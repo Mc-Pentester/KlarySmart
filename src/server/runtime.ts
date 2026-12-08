@@ -1,0 +1,61 @@
+import { PrismaClient } from "@prisma/client";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { AuthService } from "../auth/service.js";
+import { createAuthHttpHandler, readSessionCookie } from "../auth/http.js";
+import { PrismaAuthRepository } from "../auth/prisma-repository.js";
+import { PostgresLoginRateLimiter } from "../auth/postgres-rate-limiter.js";
+import { createCampusRouteHandlers } from "../school/campuses.js";
+
+function requiredEnv(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`Missing required server environment variable: ${name}`);
+  return value;
+}
+
+function createRuntime() {
+  const runtimeDatabaseUrl = requiredEnv("DATABASE_URL");
+  const authDatabaseUrl = requiredEnv("AUTH_DATABASE_URL");
+  const allowedOrigins = requiredEnv("AUTH_ALLOWED_ORIGINS").split(",").map((origin) => origin.trim()).filter(Boolean);
+  if (allowedOrigins.length === 0) throw new Error("AUTH_ALLOWED_ORIGINS must contain at least one exact origin.");
+
+  const runtimePrisma = new PrismaClient({ datasources: { db: { url: runtimeDatabaseUrl } } });
+  const authPrisma = new PrismaClient({ datasources: { db: { url: authDatabaseUrl } } });
+  const authService = new AuthService(new PrismaAuthRepository(authPrisma), new PostgresLoginRateLimiter(authPrisma));
+  return {
+    authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
+    campus: createCampusRouteHandlers(authService, runtimePrisma),
+    authService,
+  };
+}
+
+let runtime: ReturnType<typeof createRuntime> | undefined;
+function getRuntime() {
+  runtime ??= createRuntime();
+  return runtime;
+}
+
+export function handleAuthHttp(request: Request): Promise<Response> {
+  return getRuntime().authHttpHandler(request);
+}
+export function handleCampusList(request: Request): Promise<Response> {
+  return getRuntime().campus.list(request);
+}
+export function handleCampusCreate(request: Request): Promise<Response> {
+  return getRuntime().campus.create(request);
+}
+export function handleCampusRename(request: Request): Promise<Response> {
+  return getRuntime().campus.rename(request);
+}
+
+export async function requireServerSession(): Promise<void> {
+  const requestHeaders = await headers();
+  const token = readSessionCookie(requestHeaders.get("cookie"));
+  if (!token) redirect("/connexion");
+  try {
+    const principal = await getRuntime().authService.authenticate(token);
+    if (!principal) redirect("/connexion");
+  } catch {
+    redirect("/connexion");
+  }
+}

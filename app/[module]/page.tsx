@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { Sidebar } from "../components/sidebar";
+import { requireServerSession } from "@/src/server/runtime";
 
 const modules: Record<string, { title: string; description: string; icon: string }> = {
   eleves: { title: "Gestion des élèves", description: "Le registre des élèves, les dossiers individuels, les responsables légaux et les inscriptions seront gérés dans cet espace.", icon: "♙" },
@@ -15,6 +16,7 @@ export function generateStaticParams() {
 }
 
 export default async function ModulePage({ params }: { params: Promise<{ module: string }> }) {
+  await requireServerSession();
   const { module } = await params;
   const item = modules[module];
   if (!item) notFound();

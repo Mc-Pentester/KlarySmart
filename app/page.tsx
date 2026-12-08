@@ -1,4 +1,5 @@
 import { Sidebar } from "./components/sidebar";
+import { requireServerSession } from "@/src/server/runtime";
 
 const metrics = [
   { label: "Élèves inscrits", icon: "♙", note: "Effectif de l'établissement" },
@@ -12,7 +13,8 @@ const shortcuts = [
   { label: "Saisir des notes", icon: "▤", href: "/notes" },
   { label: "Consulter les finances", icon: "＄", href: "/finances" },
 ];
-export default function DashboardPage() {
+export default async function DashboardPage() {
+  await requireServerSession();
   return <div className="app-shell"><Sidebar /><main className="main-area">
     <header className="topbar"><div className="breadcrumb">Établissement <span aria-hidden="true">/</span> <strong>Vue d'ensemble</strong></div><div className="top-actions"><span className="date-label">Espace de pilotage scolaire</span></div></header>
     <div className="content">
