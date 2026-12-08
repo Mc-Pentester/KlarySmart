@@ -29,7 +29,7 @@ function cookie(token: string, maxAge: number): string {
   return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 }
 
-function readCookie(header: string | null): string | null {
+export function readSessionCookie(header: string | null): string | null {
   if (!header) return null;
   let found: string | null = null;
   for (const item of header.split(";")) {
@@ -152,7 +152,7 @@ export function createAuthHttpHandler(
 
     if (path === "/api/auth/session") {
       if (request.method !== "GET") return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
-      const token = readCookie(request.headers.get("Cookie"));
+      const token = readSessionCookie(request.headers.get("Cookie"));
       if (!token) return json({ error: "Non authentifié." }, 401);
       try {
         const principal = await auth.authenticate(token);
@@ -174,7 +174,7 @@ export function createAuthHttpHandler(
     if (path === "/api/auth/logout") {
       if (request.method !== "POST") return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
       if (!isAllowedOrigin(request, allowedOrigins)) return json({ error: "Origin not allowed." }, 403);
-      const token = readCookie(request.headers.get("Cookie"));
+      const token = readSessionCookie(request.headers.get("Cookie"));
       if (token) {
         try {
           await auth.logout(token);
