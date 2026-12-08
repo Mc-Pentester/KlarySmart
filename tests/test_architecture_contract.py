@@ -15,8 +15,11 @@ class ArchitectureContractTests(unittest.TestCase):
 
     def test_user_model_does_not_store_password_hash(self):
         schema = (ROOT / "prisma/schema.prisma").read_text(encoding="utf-8")
-        self.assertIn("model User", schema)
-        self.assertNotIn("passwordHash", schema)
+        user_model = schema.split("model User {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("passwordHash", user_model)
+        self.assertIn("model AuthCredential {", schema)
+        credential_model = schema.split("model AuthCredential {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("passwordHash", credential_model)
 
     def test_identity_rls_migration_exists(self):
         sql = (ROOT / "prisma/migrations/20261207000100_identity_rls_hardening/migration.sql").read_text(encoding="utf-8")

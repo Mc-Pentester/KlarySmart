@@ -62,3 +62,62 @@ Le script échoue si les comptes de service sont absents, ne sont pas LOGIN ou p
 Le test `tests/privileged_role_provisioning.sql` vérifie les droits minimaux et exécute une transaction de création d'école sous le rôle dédié d'onboarding. La transaction est annulée à la fin du test.
 
 La migration échoue volontairement si les deux rôles privilégiés sont absents ou ont des attributs plus permissifs. Ce script ne crée pas les comptes LOGIN, ne configure pas leurs mots de passe et ne déploie pas l'application; ces opérations restent sous le contrôle de l'administrateur de la base et du gestionnaire de secrets.
+
+
+## Middleware de contexte tenant
+
+`src/auth/tenant-context.ts` fournit un middleware portable fondé sur les API Web et l'interface transactionnelle Prisma. Une route protégée reçoit un contexte immuable et le client transactionnel déjà configuré. La transaction fixe les quatre paramètres PostgreSQL avec `set_config(..., true)`; le troisième argument rend les valeurs locales à la transaction et empêche leur fuite vers la prochaine requête du pool.
+
+Avant d'appeler la route, le middleware relit `Membership` et `Organization` sous le rôle runtime et sous le contexte RLS nouvellement établi. Une adhésion suspendue/sortie, une organisation suspendue/archivée ou une incohérence d'identifiants arrête la requête. Toute exception provoque le rejet de la transaction. Les réponses métier sont marquées `Cache-Control: no-store`.
+
+Exemple d'intégration:
+
+```ts
+const protectedStudentsRoute = createTenantContextMiddleware(
+  authService,
+  prisma,
+  async (request, context, tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string; name: string }>>`
+      SELECT "id", "name"
+      FROM public."Campus"
+      WHERE "organizationId" = ${context.organizationId}::uuid
+    `;
+    return Response.json({ campuses: rows });
+  },
+);
+```
+
+L'exemple de requête Prisma ci-dessus est illustratif: le modèle Student et le routeur HTTP correspondant ne sont pas encore présents dans ce socle. Le client Prisma transactionnel doit être utilisé pour toutes les lectures/écritures de la requête; ne pas utiliser le client global `prisma` depuis le callback, sinon les requêtes sortiraient de la transaction et perdraient le contexte.
+
+**Limite de sécurité à ne pas masquer:** le paramètre PostgreSQL personnalisé `app.current_organization_id` peut être modifié par toute requête SQL exécutée sous le rôle runtime. RLS basé uniquement sur ce GUC protège contre les oublis de filtre tenant dans le code applicatif, mais ne protège pas contre une injection SQL arbitraire qui peut appeler `set_config` elle-même. Le middleware réduit les erreurs de composition et assure le contexte transactionnel; il ne transforme pas le GUC en preuve cryptographique et ne remplace ni la prévention des injections SQL ni une future frontière DB vérifiant un contexte signé. PostgreSQL n'est jamais exposé au navigateur.
+
+
+## Autorisation centralisée des routes métier
+
+`src/auth/permissions.ts` expose `requirePermissions([...], route)`. À composer à l'intérieur de `createTenantContextMiddleware`: le contrôle s'exécute avec le contexte authentifié et le même client transactionnel PostgreSQL que la route.
+
+- Toutes les permissions demandées doivent être accordées (logique « toutes »).
+- Les droits sont recalculés depuis `MembershipRole → Role → RolePermission → Permission`; aucun rôle, identifiant de tenant ou droit transmis par le navigateur n'est pris en compte.
+- Les rôles globaux et les rôles du tenant courant sont admissibles; les rôles d'un autre tenant sont exclus, et RLS reste actif.
+- Une permission absente renvoie 403; une erreur de lecture des autorisations renvoie 503 et n'exécute pas la route.
+- Une erreur de la route est propagée au middleware tenant afin que la transaction complète soit annulée.
+- Les clés de permission sont validées à la configuration et les doublons sont éliminés.
+
+Exemple de composition:
+
+```ts
+const studentsRoute = createTenantContextMiddleware(
+  authService,
+  prisma,
+  requirePermissions(["student.read"], async (_request, context, tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string; name: string }>>`
+      SELECT "id", "name"
+      FROM public."Campus"
+      WHERE "organizationId" = ${context.organizationId}::uuid
+    `;
+    return Response.json({ campuses: rows });
+  }),
+);
+```
+
+Ce garde central ne confère aucun privilège plateforme. Les opérations opérateur doivent rester derrière le service et le rôle PostgreSQL plateforme séparés. Le contrôle applicatif complète RLS et les privilèges SQL; il ne les remplace pas.
