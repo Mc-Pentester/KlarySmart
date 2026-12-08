@@ -53,6 +53,8 @@ model Organization {
   syncOperations SyncOperation[]
   syncCursors SyncCursor[]
   auditEvents AuditEvent[]
+  students Student[]
+  guardians Guardian[]
 }
 
 model Campus {
@@ -65,6 +67,7 @@ model Campus {
   @@unique([organizationId, id])
   @@unique([organizationId, code])
   @@index([organizationId])
+  students Student[]
 }
 
 model User {
@@ -233,4 +236,60 @@ model AuditEvent {
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   @@index([organizationId, createdAt])
   @@index([organizationId, actorUserId])
+}
+
+
+enum StudentStatus {
+  ACTIVE
+  WITHDRAWN
+  GRADUATED
+  ARCHIVED
+}
+
+model Student {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  campusId       String?       @db.Uuid
+  admissionNumber String       @db.VarChar(40)
+  firstName      String        @db.VarChar(100)
+  lastName       String        @db.VarChar(100)
+  dateOfBirth    DateTime?     @db.Date
+  status         StudentStatus @default(ACTIVE)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campus         Campus?       @relation(fields: [organizationId, campusId], references: [organizationId, id], onDelete: Restrict)
+  guardians      StudentGuardian[]
+  @@unique([organizationId, id])
+  @@unique([organizationId, admissionNumber])
+  @@index([organizationId, lastName, firstName])
+  @@index([organizationId, campusId, status])
+}
+
+model Guardian {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  firstName      String   @db.VarChar(100)
+  lastName       String   @db.VarChar(100)
+  phone          String?  @db.VarChar(30)
+  email          String?  @db.VarChar(254)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  students       StudentGuardian[]
+  @@unique([organizationId, id])
+  @@index([organizationId, lastName, firstName])
+}
+
+model StudentGuardian {
+  organizationId String   @db.Uuid
+  studentId      String   @db.Uuid
+  guardianId     String   @db.Uuid
+  relationship   String   @db.VarChar(40)
+  isPrimary      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  student        Student  @relation(fields: [organizationId, studentId], references: [organizationId, id], onDelete: Cascade)
+  guardian       Guardian @relation(fields: [organizationId, guardianId], references: [organizationId, id], onDelete: Cascade)
+  @@id([organizationId, studentId, guardianId])
+  @@index([organizationId, guardianId])
 }

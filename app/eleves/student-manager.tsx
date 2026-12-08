@@ -1,0 +1,124 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+type Campus={id:string;name:string;code:string};
+type Student={id:string;admissionNumber:string;firstName:string;lastName:string;dateOfBirth:string|null;status:string;campusId:string|null;campusName?:string|null};
+type Guardian={id:string;firstName:string;lastName:string;phone:string|null;email:string|null;relationship:string;isPrimary:boolean};
+type ApiError={error?:string};
+
+export function StudentManager(){
+ const [students,setStudents]=useState<Student[]>([]);
+ const [campuses,setCampuses]=useState<Campus[]>([]);
+ const [guardians,setGuardians]=useState<Guardian[]>([]);
+ const [selected,setSelected]=useState<Student|null>(null);
+ const [editFirst,setEditFirst]=useState("");const [editLast,setEditLast]=useState("");const [editDob,setEditDob]=useState("");const [editCampus,setEditCampus]=useState("");
+ const [search,setSearch]=useState("");const [campusId,setCampusId]=useState("");const [status,setStatus]=useState("ACTIVE");
+ const [page,setPage]=useState(1);const [total,setTotal]=useState(0);const limit=20;
+ const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState("");const [notice,setNotice]=useState("");
+ const [admissionNumber,setAdmissionNumber]=useState("");const [firstName,setFirstName]=useState("");const [lastName,setLastName]=useState("");const [dateOfBirth,setDateOfBirth]=useState("");const [newCampus,setNewCampus]=useState("");
+ const [guardianFirst,setGuardianFirst]=useState("");const [guardianLast,setGuardianLast]=useState("");const [relationship,setRelationship]=useState("Parent");const [phone,setPhone]=useState("");const [email,setEmail]=useState("");const [primary,setPrimary]=useState(true);
+
+ const load=useCallback(async()=>{
+  setLoading(true);setError("");
+  try{
+   const query=new URLSearchParams({page:String(page),limit:String(limit),status});
+   if(search.trim())query.set("search",search.trim());if(campusId)query.set("campusId",campusId);
+   const response=await fetch("/api/school/students?"+query.toString(),{credentials:"same-origin",cache:"no-store"});
+   const result=await response.json() as {students?:Student[];total?:number}&ApiError;
+   if(!response.ok)throw new Error(result.error??"Chargement des élèves impossible.");
+   setStudents(result.students??[]);setTotal(result.total??0);
+  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de chargement.");}
+  finally{setLoading(false);}
+ },[page,search,campusId,status]);
+ useEffect(()=>{void load();},[load]);
+ useEffect(()=>{fetch("/api/school/campuses",{credentials:"same-origin",cache:"no-store"}).then(r=>r.ok?r.json():{campuses:[]}).then(v=>setCampuses(v.campuses??[])).catch(()=>setCampuses([]));},[]);
+ async function submitStudent(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();setSaving(true);setError("");setNotice("");
+  try{
+   const response=await fetch("/api/school/students",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({admissionNumber,firstName,lastName,dateOfBirth:dateOfBirth||null,campusId:newCampus||null})});
+   const result=await response.json() as {student?:Student}&ApiError;
+   if(!response.ok)throw new Error(result.error??"Création impossible.");
+   setAdmissionNumber("");setFirstName("");setLastName("");setDateOfBirth("");setNewCampus("");setPage(1);setStatus("ACTIVE");setNotice("Élève inscrit avec succès.");await load();
+  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de création.");}
+  finally{setSaving(false);}
+ }
+ async function openStudent(student:Student){
+  setSelected(student);setEditFirst(student.firstName);setEditLast(student.lastName);setEditDob(student.dateOfBirth?student.dateOfBirth.slice(0,10):"");setEditCampus(student.campusId??"");setGuardians([]);setError("");
+  try{const response=await fetch(`/api/school/students/${student.id}/guardians`,{credentials:"same-origin",cache:"no-store"});const result=await response.json() as {guardians?:Guardian[]}&ApiError;if(!response.ok)throw new Error(result.error??"Accès aux responsables refusé.");setGuardians(result.guardians??[]);}
+  catch(cause){setError(cause instanceof Error?cause.message:"Impossible de charger les responsables.");}
+ }
+ async function updateStudent(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();if(!selected)return;setSaving(true);setError("");setNotice("");
+  try{
+   const response=await fetch(`/api/school/students/${selected.id}`,{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({firstName:editFirst,lastName:editLast,dateOfBirth:editDob||null,campusId:editCampus||null})});
+   const result=await response.json() as {student?:Student}&ApiError;if(!response.ok)throw new Error(result.error??"Modification impossible.");
+   setSelected(result.student??selected);setNotice("Dossier élève mis à jour.");await load();
+  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de modification.");}
+  finally{setSaving(false);}
+ }
+ async function addGuardian(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();if(!selected)return;setSaving(true);setError("");setNotice("");
+  try{
+   const response=await fetch(`/api/school/students/${selected.id}/guardians`,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({firstName:guardianFirst,lastName:guardianLast,relationship,phone,email,isPrimary:primary})});
+   const result=await response.json() as {guardian?:Guardian}&ApiError;if(!response.ok)throw new Error(result.error??"Ajout du responsable impossible.");
+   setGuardians(current=>[...current,result.guardian!]);setGuardianFirst("");setGuardianLast("");setPhone("");setEmail("");setNotice("Responsable ajouté."); 
+  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur d’ajout.");}
+  finally{setSaving(false);}
+ }
+ const pages=Math.max(1,Math.ceil(total/limit));
+ return <div className="students-workspace">
+  <section className="students-toolbar panel">
+   <div className="student-search"><label htmlFor="student-search">Rechercher un élève</label><input id="student-search" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder="Nom, prénom ou numéro d’admission"/></div>
+   <div><label htmlFor="student-campus-filter">Campus</label><select id="student-campus-filter" value={campusId} onChange={e=>{setCampusId(e.target.value);setPage(1);}}><option value="">Tous les campus</option>{campuses.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+   <div><label htmlFor="student-status-filter">Statut</label><select id="student-status-filter" value={status} onChange={e=>{setStatus(e.target.value);setPage(1);}}><option value="ACTIVE">Actifs</option><option value="WITHDRAWN">Retirés</option><option value="GRADUATED">Diplômés</option><option value="ARCHIVED">Archivés</option></select></div>
+   <span className="students-total">{total} résultat(s)</span>
+  </section>
+  <div className="students-grid">
+   <section className="panel students-list-panel">
+    <div className="panel-head"><h3>Registre des élèves</h3><span>Page {page} / {pages}</span></div>
+    {error?<p className="campus-message error" role="alert">{error}</p>:null}{notice?<p className="campus-message success" role="status">{notice}</p>:null}
+    {loading?<p className="campus-empty">Chargement du registre…</p>:students.length===0?<p className="campus-empty">Aucun élève ne correspond à ces critères.</p>:students.map(student=><button type="button" className={selected?.id===student.id?"student-row selected":"student-row"} key={student.id} onClick={()=>void openStudent(student)}>
+      <span className="student-initials">{student.firstName.slice(0,1)}{student.lastName.slice(0,1)}</span>
+      <span className="student-row-main"><strong>{student.lastName}, {student.firstName}</strong><small>{student.admissionNumber} · {student.campusName??"Campus non défini"}</small></span>
+      <span className="student-status">{student.status==="ACTIVE"?"Actif":student.status==="WITHDRAWN"?"Retiré":student.status==="GRADUATED"?"Diplômé":"Archivé"}</span>
+    </button>)}
+    <div className="student-pagination"><button type="button" disabled={page<=1||loading} onClick={()=>setPage(p=>p-1)}>Précédent</button><span>{page} / {pages}</span><button type="button" disabled={page>=pages||loading} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>
+   </section>
+   <div className="students-side">
+    <section className="panel student-create-panel">
+     <div className="panel-head"><h3>Nouvelle inscription</h3><span>Dossier élève</span></div>
+     <form className="student-form" onSubmit={submitStudent}>
+      <label htmlFor="admission-number">Numéro d’admission</label><input id="admission-number" required maxLength={40} value={admissionNumber} onChange={e=>setAdmissionNumber(e.target.value.toUpperCase())} placeholder="Ex. 2026-001"/>
+      <div className="student-form-two"><div><label htmlFor="student-first">Prénom</label><input id="student-first" required maxLength={100} value={firstName} onChange={e=>setFirstName(e.target.value)} /></div><div><label htmlFor="student-last">Nom</label><input id="student-last" required maxLength={100} value={lastName} onChange={e=>setLastName(e.target.value)}/></div></div>
+      <div className="student-form-two"><div><label htmlFor="student-dob">Date de naissance (facultatif)</label><input id="student-dob" type="date" value={dateOfBirth} onChange={e=>setDateOfBirth(e.target.value)}/></div><div><label htmlFor="student-campus">Campus</label><select id="student-campus" value={newCampus} onChange={e=>setNewCampus(e.target.value)}><option value="">Non défini</option>{campuses.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div></div>
+      <button className="primary-button" type="submit" disabled={saving}>{saving?"Enregistrement…":"＋ Enregistrer l’élève"}</button>
+     </form>
+    </section>
+    {selected?<section className="panel student-create-panel">
+     <div className="panel-head"><h3>Modifier le dossier</h3><span>{selected.admissionNumber}</span></div>
+     <form className="student-form" onSubmit={updateStudent}>
+      <div className="student-form-two"><div><label htmlFor="edit-student-first">Prénom</label><input id="edit-student-first" required maxLength={100} value={editFirst} onChange={e=>setEditFirst(e.target.value)}/></div><div><label htmlFor="edit-student-last">Nom</label><input id="edit-student-last" required maxLength={100} value={editLast} onChange={e=>setEditLast(e.target.value)}/></div></div>
+      <div className="student-form-two"><div><label htmlFor="edit-student-dob">Date de naissance</label><input id="edit-student-dob" type="date" value={editDob} onChange={e=>setEditDob(e.target.value)}/></div><div><label htmlFor="edit-student-campus">Campus</label><select id="edit-student-campus" value={editCampus} onChange={e=>setEditCampus(e.target.value)}><option value="">Non défini</option>{campuses.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div></div>
+      <button className="primary-button" type="submit" disabled={saving}>{saving?"Enregistrement…":"Enregistrer les modifications"}</button>
+     </form>
+    </section>:null}
+    <section className="panel guardian-panel">
+     <div className="panel-head"><h3>Responsables légaux</h3><span>{selected?selected.firstName+" "+selected.lastName:"Sélectionnez un élève"}</span></div>
+     {!selected?<p className="campus-empty">Sélectionnez un élève dans le registre pour consulter ou ajouter ses responsables.</p>:<>
+      {guardians.length===0?<p className="campus-empty">Aucun responsable enregistré.</p>:guardians.map(g=><div className="guardian-row" key={g.id}><strong>{g.lastName}, {g.firstName}</strong><small>{g.relationship}{g.isPrimary?" · Principal":""}</small><small>{g.phone??g.email??"Aucun contact"}</small></div>)}
+      <form className="student-form guardian-form" onSubmit={addGuardian}>
+       <p className="guardian-form-title">Ajouter un responsable</p>
+       <div className="student-form-two"><div><label htmlFor="guardian-first">Prénom</label><input id="guardian-first" required maxLength={100} value={guardianFirst} onChange={e=>setGuardianFirst(e.target.value)}/></div><div><label htmlFor="guardian-last">Nom</label><input id="guardian-last" required maxLength={100} value={guardianLast} onChange={e=>setGuardianLast(e.target.value)}/></div></div>
+       <div><label htmlFor="guardian-relationship">Lien avec l’élève</label><select id="guardian-relationship" value={relationship} onChange={e=>setRelationship(e.target.value)}><option>Parent</option><option>Mère</option><option>Père</option><option>Tuteur légal</option><option>Autre responsable</option></select></div>
+       <div className="student-form-two"><div><label htmlFor="guardian-phone">Téléphone</label><input id="guardian-phone" type="tel" maxLength={30} value={phone} onChange={e=>setPhone(e.target.value)}/></div><div><label htmlFor="guardian-email">E-mail</label><input id="guardian-email" type="email" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></div></div>
+       <label className="guardian-primary"><input type="checkbox" checked={primary} onChange={e=>setPrimary(e.target.checked)}/> Responsable principal</label>
+       <button className="primary-button" type="submit" disabled={saving}>{saving?"Enregistrement…":"＋ Ajouter le responsable"}</button>
+      </form>
+     </>}
+    </section>
+   </div>
+  </div>
+ </div>;
+}
