@@ -77,10 +77,12 @@ const protectedStudentsRoute = createTenantContextMiddleware(
   authService,
   prisma,
   async (request, context, tx) => {
-    const students = await tx.student.findMany({
-      where: { organizationId: context.organizationId },
-    });
-    return Response.json({ students });
+    const rows = await tx.$queryRaw<Array<{ id: string; name: string }>>`
+      SELECT "id", "name"
+      FROM public."Campus"
+      WHERE "organizationId" = ${context.organizationId}::uuid
+    `;
+    return Response.json({ campuses: rows });
   },
 );
 ```
