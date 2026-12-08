@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createCampusRouteHandlers } from "../src/school/campuses.js";
+import type { AuthPrincipal } from "../src/auth/service.js";
+import type { TenantDatabase, TenantTransaction } from "../src/auth/tenant-context.js";
+
+const principal: AuthPrincipal = {
+  userId: "30000000-0000-4000-8000-000000000001",
+  organizationId: "10000000-0000-4000-8000-000000000001",
+  membershipId: "40000000-0000-4000-8000-000000000001",
+  sessionId: "90000000-0000-4000-8000-000000000001",
+};
+const campus = {
+  id: "20000000-0000-4000-8000-000000000001",
+  name: "Campus Central",
+  code: "CENTRAL",
+  createdAt: "2026-12-08T00:00:00.000Z",
+};
+
+function fixture(options: { allowed?: boolean; duplicate?: boolean } = {}) {
+  const queries: string[] = [];
+  const values: unknown[][] = [];
+  const auth = { async authenticate(): Promise<AuthPrincipal> { return principal; } };
+  const tx: TenantTransaction = {
+    async $queryRaw<T>(strings: TemplateStringsArray, ...params: unknown[]): Promise<T> {
+      const sql = strings.join("?");
+      queries.push(sql);
+      values.push(params);
+      if (sql.includes("set_config")) return [{ organizationId: principal.organizationId }] as T;
+      if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
+      if (sql.includes('FROM public."MembershipRole"')) {
+        return [{ grantedCount: options.allowed === false ? 0 : 1 }] as T;
+      }
+      if (sql.includes('FROM public."Campus"')) return [campus] as T;
+      if (sql.includes('INSERT INTO public."Campus"')) return (options.duplicate ? [] : [campus]) as T;
+      if (sql.includes('UPDATE public."Campus"')) return [campus] as T;
+      throw new Error("Unexpected SQL in test: " + sql);
+    },
+  };
+  const database: TenantDatabase = {
+    async $transaction<T>(callback: (transaction: TenantTransaction) => Promise<T>): Promise<T> {
+      return callback(tx);
+    },
+  };
+  return { handlers: createCampusRouteHandlers(auth, database), queries, values };
+}
+
+function request(method: string, url = "https://school.example.test/api/school/campuses", body?: unknown): Request {
+  return new Request(url, {
+    method,
+    headers: {
+      Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+test("campus list is authenticated, permission-guarded and tenant-scoped", async () => {
+  const f = fixture();
+  const response = await f.handlers.list(request("GET"));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { campuses: [campus] });
+  const query = f.queries.find((sql) => sql.includes('FROM public."Campus"'));
+  assert.match(query ?? "", /"organizationId" = \?::uuid/);
+  assert.ok(f.values.some((params) => params.includes(principal.organizationId)));
+});
+
+test("campus creation normalizes code and uses authenticated organization", async () => {
+  const f = fixture();
+  const response = await f.handlers.create(request("POST", undefined, { name: " Campus Central ", code: "central" }));
+  assert.equal(response.status, 201);
+  const insertValues = f.values.find((params, index) => f.queries[index]?.includes('INSERT INTO public."Campus"'));
+  assert.ok(insertValues?.includes(principal.organizationId));
+  assert.ok(insertValues?.includes("CENTRAL"));
+});
+
+test("duplicate campus code returns conflict without leaking database details", async () => {
+  const f = fixture({ duplicate: true });
+  const response = await f.handlers.create(request("POST", undefined, { name: "Autre campus", code: "central" }));
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: "Ce code de campus existe déjà." });
+});
+
+test("missing campus permission prevents the school query", async () => {
+  const f = fixture({ allowed: false });
+  const response = await f.handlers.list(request("GET"));
+  assert.equal(response.status, 403);
+  assert.equal(f.queries.some((sql) => sql.includes('FROM public."Campus"')), false);
+});
+
+test("campus creation rejects malformed or oversized domain values", async () => {
+  const f = fixture();
+  const response = await f.handlers.create(request("POST", undefined, { name: " ", code: "bad code" }));
+  assert.equal(response.status, 400);
+  assert.equal(f.queries.some((sql) => sql.includes('INSERT INTO public."Campus"')), false);
+});
+
+test("campus rename scopes the update to the authenticated organization", async () => {
+  const f = fixture();
+  const url = `https://school.example.test/api/school/campuses/${campus.id}`;
+  const response = await f.handlers.rename(request("PATCH", url, { name: "Campus Nord" }));
+  assert.equal(response.status, 200);
+  const updateValues = f.values.find((params, index) => f.queries[index]?.includes('UPDATE public."Campus"'));
+  assert.ok(updateValues?.includes(principal.organizationId));
+  assert.ok(updateValues?.includes(campus.id));
+});
