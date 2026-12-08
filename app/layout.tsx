@@ -3,8 +3,9 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "KlarySmart | Gestion scolaire",
-  description: "Plateforme de gestion et de pilotage des établissements scolaires.",
+  description: "La gestion scolaire, intelligemment simplifiée.",
   applicationName: "KlarySmart",
+  icons: { icon: "/icon.svg", shortcut: "/icon.svg" },
 };
 
 export const viewport: Viewport = {
