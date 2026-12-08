@@ -26,7 +26,10 @@ function fixture(options: { authenticated?: boolean; activeMembership?: boolean;
     },
   };
   const database: TenantDatabase = {
-    async $transaction<T>(callback: (tx: TenantTransaction) => Promise<T>, opts): Promise<T> {
+    async $transaction<T>(
+      callback: (tx: TenantTransaction) => Promise<T>,
+      opts?: { maxWait?: number; timeout?: number; isolationLevel?: "ReadCommitted" | "RepeatableRead" | "Serializable" },
+    ): Promise<T> {
       transactionOptions = opts;
       return callback(transaction);
     },
