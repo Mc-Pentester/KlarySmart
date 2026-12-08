@@ -38,7 +38,7 @@ ALTER TABLE "MembershipRole"
   ADD CONSTRAINT "MembershipRole_roleScopeOrganizationId_roleId_fkey"
   FOREIGN KEY ("roleScopeOrganizationId", "roleId")
   REFERENCES "Role" ("scopeOrganizationId", "id")
-  ON DELETE CASCADE ON UPDATE CASCADE;
+  ON DELETE CASCADE ON UPDATE RESTRICT;
 CREATE INDEX "MembershipRole_roleScopeOrganizationId_roleId_idx"
   ON "MembershipRole" ("roleScopeOrganizationId", "roleId");
 

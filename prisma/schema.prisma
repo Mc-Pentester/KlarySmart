@@ -122,7 +122,7 @@ model MembershipRole {
   membershipId            String @db.Uuid
   roleId                  String @db.Uuid
   roleScopeOrganizationId String @db.Uuid
-  role                    Role @relation(fields: [roleScopeOrganizationId, roleId], references: [scopeOrganizationId, id], onDelete: Cascade)
+  role                    Role @relation(fields: [roleScopeOrganizationId, roleId], references: [scopeOrganizationId, id], onDelete: Cascade, onUpdate: Restrict)
   membership     Membership @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
   @@id([organizationId, membershipId, roleId])
 }
