@@ -261,7 +261,7 @@ END $$;
 
 -- Tenant A cannot link its role to a permission through another tenant's role,
 -- nor reassign its membership to a role owned by tenant B.
-DO $$
+DO $tenant_role_reassign$
 BEGIN
   BEGIN
     INSERT INTO "RolePermission" ("roleId", "permissionId")
@@ -281,7 +281,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege OR foreign_key_violation THEN
     NULL;
   END;
-END $;
+END $tenant_role_reassign$;
 
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000003', true);
 DO $$
