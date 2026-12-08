@@ -31,14 +31,16 @@ function cookie(token: string, maxAge: number): string {
 
 function readCookie(header: string | null): string | null {
   if (!header) return null;
+  let found: string | null = null;
   for (const item of header.split(";")) {
     const separator = item.indexOf("=");
-    if (separator < 0) continue;
-    if (item.slice(0, separator).trim() !== SESSION_COOKIE) continue;
+    if (separator < 0 || item.slice(0, separator).trim() !== SESSION_COOKIE) continue;
+    if (found !== null) return null;
     const value = item.slice(separator + 1).trim();
-    return /^[A-Za-z0-9_-]{40,50}$/.test(value) ? value : null;
+    if (!/^[A-Za-z0-9_-]{40,50}$/.test(value)) return null;
+    found = value;
   }
-  return null;
+  return found;
 }
 
 function isAllowedOrigin(request: Request, allowedOrigins: ReadonlySet<string>): boolean {
@@ -56,7 +58,7 @@ async function readJsonBody(request: Request): Promise<
   | { ok: true; value: unknown }
   | { ok: false; status: 400 | 413 | 415 }
 > {
-  if (!request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase().includes("application/json")) {
+  if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
     return { ok: false, status: 415 };
   }
   const declaredLength = Number(request.headers.get("content-length") ?? "0");

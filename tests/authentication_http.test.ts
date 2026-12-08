@@ -124,3 +124,22 @@ test("authentication failures stay generic at the HTTP boundary", async () => {
   assert.equal(response.status, 401);
   assert.match((await response.json()).error, /Identifiants invalides/);
 });
+
+test("session rejects ambiguous duplicate session cookies", async () => {
+  const { handler, calls } = fixture();
+  const response = await handler(request("/api/auth/session", "GET", undefined, {
+    Cookie: `__Host-klarysmart_session=${validToken}; __Host-klarysmart_session=${validToken}`,
+  }));
+  assert.equal(response.status, 401);
+  assert.deepEqual(calls, []);
+});
+
+test("JSON-like but non-JSON media types are rejected", async () => {
+  const { handler } = fixture();
+  const response = await handler(new Request("https://api.klarysmart.example/api/auth/login", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/jsonp" },
+    body: "{}",
+  }));
+  assert.equal(response.status, 415);
+});
