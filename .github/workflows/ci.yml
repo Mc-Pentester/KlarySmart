@@ -70,6 +70,8 @@ jobs:
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f scripts/postgres/grant-runtime-privileges.sql
       - name: Verify privileged role boundaries and onboarding flow
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/privileged_role_provisioning.sql
+      - name: Verify authentication database boundary
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/authentication_persistence.sql
       - name: Typecheck authentication engine
         run: npm run typecheck
       - name: Run authentication unit tests

@@ -46,9 +46,7 @@ CREATE INDEX "AuthSession_user_revoked_idx" ON public."AuthSession" ("userId","r
 CREATE INDEX "AuthSession_tenant_membership_idx" ON public."AuthSession" ("organizationId","membershipId");
 CREATE INDEX "AuthSession_expiry_idx" ON public."AuthSession" ("expiresAt");
 ALTER TABLE public."AuthCredential" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public."AuthCredential" FORCE ROW LEVEL SECURITY;
 ALTER TABLE public."AuthSession" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public."AuthSession" FORCE ROW LEVEL SECURITY;
 
 CREATE OR REPLACE FUNCTION public.auth_find_login_identity(p_email text,p_organization_slug text)
 RETURNS TABLE ("userId" uuid,email text,"passwordHash" text,"organizationId" uuid,

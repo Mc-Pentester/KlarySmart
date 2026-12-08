@@ -44,7 +44,7 @@ Les opérations de lecture d'identité et d'adhésion doivent retourner uniqueme
 
 ## Étapes restantes
 
-1. Adaptateur Prisma/PostgreSQL et migrations des credentials/sessions.
+1. Terminer l'intégration de l'adaptateur Prisma/PostgreSQL et valider la migration d'authentification en CI.
 2. Routes HTTP login/logout/session et middleware de contexte tenant transactionnel.
 3. Limiteur distribué, cookies sécurisés et protection CSRF.
 4. Récupération de compte, changement de mot de passe, vérification d'adresse e-mail et révocation globale.
