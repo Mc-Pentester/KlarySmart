@@ -73,11 +73,9 @@ BEGIN
   END;
 END $global_role_key$;
 
-INSERT INTO "Permission" ("id", "key", "description")
-VALUES ('60000000-0000-4000-8000-000000000001', 'student.read', 'Read students');
 INSERT INTO "RolePermission" ("roleId", "permissionId")
-VALUES ('50000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000001'),
-       ('50000000-0000-4000-8000-000000000002', '60000000-0000-4000-8000-000000000001');
+VALUES ('50000000-0000-4000-8000-000000000001', '61000000-0000-4000-8000-000000000006'),
+       ('50000000-0000-4000-8000-000000000002', '61000000-0000-4000-8000-000000000006');
 INSERT INTO "MembershipRole" ("organizationId", "membershipId", "roleId")
 VALUES ('10000000-0000-4000-8000-000000000001',
         '40000000-0000-4000-8000-000000000001',
@@ -127,8 +125,11 @@ BEGIN
   IF (SELECT count(*) FROM "MembershipRole") <> 1 THEN
     RAISE EXCEPTION 'Tenant A can see another tenant membership-role link';
   END IF;
-  IF (SELECT count(*) FROM "Permission") <> 1 THEN
-    RAISE EXCEPTION 'Global permission catalog should be readable';
+  IF (SELECT count(*) FROM "Permission") <> 65
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'campus.read')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'student.read')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'grade.publish') THEN
+    RAISE EXCEPTION 'Global permission catalog should be complete and readable';
   END IF;
   IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
     RAISE EXCEPTION 'SyncChange RLS leaked or hid tenant A';
@@ -240,7 +241,7 @@ BEGIN
   END;
   BEGIN
     UPDATE "Permission" SET "description" = 'Tampered'
-    WHERE "id" = '60000000-0000-4000-8000-000000000001';
+    WHERE "id" = '61000000-0000-4000-8000-000000000006';
     GET DIAGNOSTICS affected = ROW_COUNT;
     IF affected <> 0 THEN
       RAISE EXCEPTION 'Tenant runtime modified the permission catalogue';
@@ -249,7 +250,7 @@ BEGIN
     NULL;
   END;
   BEGIN
-    DELETE FROM "Permission" WHERE "id" = '60000000-0000-4000-8000-000000000001';
+    DELETE FROM "Permission" WHERE "id" = '61000000-0000-4000-8000-000000000006';
     GET DIAGNOSTICS affected = ROW_COUNT;
     IF affected <> 0 THEN
       RAISE EXCEPTION 'Tenant runtime deleted from the permission catalogue';
@@ -266,7 +267,7 @@ BEGIN
   BEGIN
     INSERT INTO "RolePermission" ("roleId", "permissionId")
     VALUES ('50000000-0000-4000-8000-000000000002',
-            '60000000-0000-4000-8000-000000000001');
+            '61000000-0000-4000-8000-000000000006');
     RAISE EXCEPTION 'Tenant A unexpectedly changed tenant B role permissions';
   EXCEPTION WHEN insufficient_privilege THEN
     NULL;

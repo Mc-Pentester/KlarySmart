@@ -121,3 +121,22 @@ const studentsRoute = createTenantContextMiddleware(
 ```
 
 Ce garde central ne confère aucun privilège plateforme. Les opérations opérateur doivent rester derrière le service et le rôle PostgreSQL plateforme séparés. Le contrôle applicatif complète RLS et les privilèges SQL; il ne les remplace pas.
+
+
+## Catalogue de permissions métier
+
+La migration `20261208000300_school_permission_catalogue` initialise un catalogue global de 65 clés stables et descriptives. Il couvre l'établissement et les campus, les élèves, parents, personnel, classes, matières, inscriptions, présences, évaluations, notes, emplois du temps, années scolaires, frais, paiements, rapports, utilisateurs, rôles, audit et synchronisation.
+
+Le catalogue est global et en lecture seule pour le runtime; il ne crée pas automatiquement de rôles ni d'affectations. Les administrateurs doivent attribuer les permissions à des rôles par un flux d'administration autorisé. Les opérations de plateforme ne font pas partie de ce catalogue.
+
+## Premières routes scolaires : campus
+
+`src/school/campuses.ts` fournit des handlers portables à monter par le serveur HTTP :
+
+- `GET /api/school/campuses` — permission `campus.read`.
+- `POST /api/school/campuses` — permission `campus.create`, corps JSON strict `{ "name": "...", "code": "..." }`.
+- `PATCH /api/school/campuses/:campusId` — permission `campus.update`, corps JSON strict `{ "name": "..." }`.
+
+Chaque handler compose l'authentification, le contexte RLS transactionnel et `requirePermissions`. Les requêtes SQL sont paramétrées et incluent explicitement l'organisation issue de la session; l'identifiant d'organisation fourni par le client n'est jamais accepté. Les mutations POST/PATCH exigent un en-tête Origin strictement identique à l'origine de la requête (protection CSRF), les codes sont normalisés en majuscules, les doublons renvoient 409 et les corps sont limités à 8 Kio. La suppression de campus n'est volontairement pas exposée tant qu'une politique d'archivage et de conservation des données liées n'est pas définie.
+
+Ces handlers restent à monter dans le serveur applicatif : le dépôt ne contient pas encore de serveur HTTP/Next.js déployable. Le catalogue de permissions est initialisé par migration, mais aucun rôle métier n'est automatiquement doté de ces permissions.
