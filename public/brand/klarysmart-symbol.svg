@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+<title id="title">Symbole KlarySmart</title>
+<defs>
+ <linearGradient id="book" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#12a8ed"/><stop offset=".58" stop-color="#0874d9"/><stop offset="1" stop-color="#102d50"/></linearGradient>
+ <linearGradient id="bar" x1="0" y1="1" x2="0" y2="0"><stop stop-color="#11a88e"/><stop offset=".48" stop-color="#1689e8"/><stop offset="1" stop-color="#f2b51e"/></linearGradient>
+</defs>
+<path fill="#0b2e63" d="M62 111 256 28l194 83-48 25-146-62-146 62z"/>
+<path fill="#0b2e63" d="M112 129c0-27 64-49 144-49s144 22 144 49v28H112z"/>
+<path fill="none" stroke="#0b2e63" stroke-width="9" stroke-linecap="round" d="M450 111v107"/>
+<path fill="#0b2e63" d="M438 217h25l-7 45h-11z"/><circle cx="450" cy="214" r="11" fill="#0b2e63"/>
+<path d="M91 167q0-25 25-25h280q25 0 25 25v164H91z" fill="#fff" stroke="#0b2e63" stroke-width="15" stroke-linejoin="round"/>
+<path d="M142 300v-52q0-11 11-11h20q11 0 11 11v82M204 330V214q0-11 11-11h20q11 0 11 11v143M266 370V174q0-11 11-11h20q11 0 11 11v225" fill="none" stroke="url(#bar)" stroke-width="30" stroke-linecap="round"/>
+<g fill="#0b2e63"><circle cx="350" cy="193" r="14"/><circle cx="350" cy="246" r="14"/><circle cx="350" cy="299" r="14"/></g>
+<g stroke="#425466" stroke-width="13" stroke-linecap="round"><path d="M382 193h57M382 246h57M382 299h57"/></g>
+<path d="M40 327c79 0 154 30 216 91 62-61 137-91 216-91v105c-82-4-154 18-216 67-62-49-134-71-216-67z" fill="url(#book)"/>
+<path d="M40 432c84-6 157 17 216 67 59-50 132-73 216-67" fill="none" stroke="#0b2e63" stroke-width="17" stroke-linecap="round"/>
+<path d="M256 418v81" stroke="#fff" stroke-width="7" opacity=".9"/>
+</svg>

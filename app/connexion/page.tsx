@@ -40,7 +40,7 @@ export default function SignInPage() {
 
   return <main className="login-shell">
     <section className="login-brand">
-      <div className="login-brand-mark">K</div>
+      <img className="login-logo" src="/brand/klarysmart-logo.svg" alt="KlarySmart — La gestion scolaire, intelligemment simplifiée." />
       <p className="login-kicker">GESTION SCOLAIRE INTELLIGENTE</p>
       <h1>Une école mieux organisée commence ici.</h1>
       <p className="login-intro">KlarySmart réunit les opérations scolaires dans un espace sécurisé, clair et accessible sur tous vos appareils.</p>

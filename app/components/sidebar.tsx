@@ -13,8 +13,7 @@ export function Sidebar() {
   return (
     <aside className="sidebar">
       <a className="brand" href="/" aria-label="KlarySmart accueil">
-        <span className="brand-mark">K</span>
-        <span><strong>KlarySmart</strong><small>GESTION SCOLAIRE</small></span>
+        <img className="brand-logo" src="/brand/klarysmart-logo.svg" alt="KlarySmart — La gestion scolaire, intelligemment simplifiée." />
       </a>
       <div className="school-switcher">
         <span className="school-avatar">É</span>
