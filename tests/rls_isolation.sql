@@ -139,7 +139,7 @@ BEGIN
   IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
     RAISE EXCEPTION 'SyncChange RLS leaked or hid tenant A';
   END IF;
-END $;
+END $$;
 
 -- Audit events are append-only for the runtime. The database also rejects
 -- attribution to a user who is not a member of the event's organization.
