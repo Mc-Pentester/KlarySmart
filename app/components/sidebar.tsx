@@ -1,3 +1,5 @@
+import { LogoutButton } from "./logout-button";
+
 const navigation = [
   { title: "Vue d'ensemble", href: "/", icon: "⌂" },
   { title: "Élèves", href: "/eleves", icon: "♙" },
@@ -32,7 +34,7 @@ export function Sidebar() {
       <div className="sidebar-bottom">
         <div className="connection"><span className="connection-dot" /><span><strong>Mode local</strong><small>Synchronisation cloud facultative</small></span></div>
         <a className="nav-link settings-link" href="/parametres"><span className="nav-icon">⚙</span><span>Paramètres</span></a>
-        <div className="profile"><span className="profile-avatar">AD</span><span><strong>Compte connecté</strong><small>Session active</small></span><span className="profile-menu">•••</span></div>
+        <div className="profile"><span className="profile-avatar">AD</span><span><strong>Compte connecté</strong><small>Session active</small></span><span className="profile-menu">•••</span><LogoutButton /></div>
       </div>
     </aside>
   );

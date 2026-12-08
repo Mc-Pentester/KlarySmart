@@ -33,3 +33,17 @@ BEGIN
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
 END $$;
+
+-- Opportunistic cleanup removes expired records in bounded batches.
+INSERT INTO public."AuthLoginRateLimit" ("keyHash", "windowStartedAt", "attemptCount")
+VALUES (repeat('b', 64), now() - interval '48 hours', 1)
+ON CONFLICT ("keyHash") DO UPDATE
+SET "windowStartedAt" = EXCLUDED."windowStartedAt", "attemptCount" = 1;
+SELECT public.auth_consume_login_attempt(repeat('c', 64), now());
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public."AuthLoginRateLimit" WHERE "keyHash" = repeat('b', 64)) THEN
+    RAISE EXCEPTION 'Expired rate-limit entry was not cleaned up';
+  END IF;
+  DELETE FROM public."AuthLoginRateLimit" WHERE "keyHash" = repeat('c', 64);
+END $$;
