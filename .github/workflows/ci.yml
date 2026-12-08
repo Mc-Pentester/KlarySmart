@@ -75,6 +75,8 @@ jobs:
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/authentication_persistence.sql
       - name: Typecheck authentication engine
         run: npm run typecheck
+      - name: Build Next.js application
+        run: npm run build
       - name: Run authentication unit tests
         run: npm run test:auth
       - name: Run architecture contract tests
