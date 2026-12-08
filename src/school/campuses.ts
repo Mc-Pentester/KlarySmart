@@ -70,12 +70,12 @@ function campusIdFromUrl(request: Request): string | null {
 function listCampusRoute(): TenantRoute {
   return async (request, context, tx) => {
     if (request.method !== "GET") return json(405, { error: "Méthode non autorisée." }, { Allow: "GET" });
-    const rows = await tx.$queryRaw<CampusRow[]>\`
+    const rows = await tx.$queryRaw<CampusRow[]>`
       SELECT "id", "name", "code", "createdAt"
       FROM public."Campus"
       WHERE "organizationId" = ${context.organizationId}::uuid
       ORDER BY "name" ASC, "code" ASC
-    \`;
+    `;
     return json(200, { campuses: rows });
   };
 }
@@ -94,12 +94,12 @@ function createCampusRoute(): TenantRoute {
       return json(400, { error: "Nom ou code de campus invalide." });
     }
 
-    const rows = await tx.$queryRaw<CampusRow[]>\`
+    const rows = await tx.$queryRaw<CampusRow[]>`
       INSERT INTO public."Campus" ("id", "organizationId", "name", "code")
       VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${name}, ${code})
       ON CONFLICT ("organizationId", "code") DO NOTHING
       RETURNING "id", "name", "code", "createdAt"
-    \`;
+    `;
     if (rows.length === 0) return json(409, { error: "Ce code de campus existe déjà." });
     return json(201, { campus: rows[0] });
   };
@@ -116,13 +116,13 @@ function renameCampusRoute(): TenantRoute {
     const name = typeof body.name === "string" ? body.name.trim() : "";
     if (name.length < 1 || name.length > 120) return json(400, { error: "Nom de campus invalide." });
 
-    const rows = await tx.$queryRaw<CampusRow[]>\`
+    const rows = await tx.$queryRaw<CampusRow[]>`
       UPDATE public."Campus"
       SET "name" = ${name}
       WHERE "id" = ${id}::uuid
         AND "organizationId" = ${context.organizationId}::uuid
       RETURNING "id", "name", "code", "createdAt"
-    \`;
+    `;
     if (rows.length === 0) return json(404, { error: "Campus introuvable." });
     return json(200, { campus: rows[0] });
   };
