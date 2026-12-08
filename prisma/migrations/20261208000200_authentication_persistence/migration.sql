@@ -3,6 +3,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'klarysmart_auth_service') THEN
     RAISE EXCEPTION 'Missing required LOGIN role: klarysmart_auth_service';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'klarysmart_auth_definer') THEN
+    RAISE EXCEPTION 'Missing required NOLOGIN BYPASSRLS role: klarysmart_auth_definer';
+  END IF;
 END $$;
 
 DO $$
@@ -19,7 +22,18 @@ BEGIN
      OR pg_has_role('klarysmart_auth_service','klarysmart_platform_admin','MEMBER') THEN
     RAISE EXCEPTION 'Authentication role must be isolated from other service roles';
   END IF;
-END $$;
+END $;
+
+DO $
+DECLARE r record;
+BEGIN
+  SELECT rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls
+    INTO r FROM pg_roles WHERE rolname = 'klarysmart_auth_definer';
+  IF NOT FOUND OR r.rolcanlogin OR r.rolinherit OR r.rolsuper OR r.rolcreatedb
+     OR r.rolcreaterole OR r.rolreplication OR NOT r.rolbypassrls THEN
+    RAISE EXCEPTION 'klarysmart_auth_definer must be NOLOGIN, NOINHERIT, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, BYPASSRLS';
+  END IF;
+END $;
 
 CREATE TABLE public."AuthCredential" (
   "userId" uuid PRIMARY KEY REFERENCES public."User"("id") ON DELETE CASCADE,
@@ -107,6 +121,19 @@ AS $function$
  UPDATE public."AuthSession" SET "revokedAt"=COALESCE("revokedAt",p_at)
  WHERE "tokenHash"=p_token_hash
 $function$;
+
+-- A non-login BYPASSRLS role owns only these narrow SECURITY DEFINER functions.
+-- It is not granted to any login role and has no general schema-creation rights.
+GRANT SELECT ON public."User", public."Membership", public."Organization",
+  public."AuthCredential", public."AuthSession" TO klarysmart_auth_definer;
+GRANT INSERT, UPDATE ON public."AuthSession" TO klarysmart_auth_definer;
+GRANT CREATE ON SCHEMA public TO klarysmart_auth_definer;
+ALTER FUNCTION public.auth_find_login_identity(text,text) OWNER TO klarysmart_auth_definer;
+ALTER FUNCTION public.auth_create_session(text,uuid,uuid,uuid,timestamptz,timestamptz,timestamptz) OWNER TO klarysmart_auth_definer;
+ALTER FUNCTION public.auth_find_session(text) OWNER TO klarysmart_auth_definer;
+ALTER FUNCTION public.auth_touch_session(uuid,timestamptz) OWNER TO klarysmart_auth_definer;
+ALTER FUNCTION public.auth_revoke_session(text,timestamptz) OWNER TO klarysmart_auth_definer;
+REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer;
 
 REVOKE ALL ON public."AuthCredential",public."AuthSession" FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_find_login_identity(text,text) FROM PUBLIC;

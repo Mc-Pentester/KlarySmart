@@ -49,3 +49,8 @@ Les opérations de lecture d'identité et d'adhésion doivent retourner uniqueme
 3. Limiteur distribué, cookies sécurisés et protection CSRF.
 4. Récupération de compte, changement de mot de passe, vérification d'adresse e-mail et révocation globale.
 5. Tests d'intégration PostgreSQL et tests adversariaux multi-écoles.
+
+
+## PostgreSQL trust boundary
+
+The authentication login role (`klarysmart_auth_service`) has no direct table privileges. It can only execute the small authentication function set. Those SECURITY DEFINER functions are owned by `klarysmart_auth_definer`, a dedicated `NOLOGIN`, `NOINHERIT`, non-superuser role with BYPASSRLS. That owner has only the table privileges required by these functions and no schema CREATE privilege after ownership transfer. It must never be granted to an application login or reused by other services. Provision and audit this role as part of database bootstrap; do not connect the application with the migration owner.

@@ -27,6 +27,10 @@ BEGIN
     CREATE ROLE klarysmart_platform_admin
       NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'klarysmart_auth_definer') THEN
+    CREATE ROLE klarysmart_auth_definer
+      NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS;
+  END IF;
 END
 $$;
 
@@ -39,10 +43,12 @@ BEGIN
     SELECT rolname, rolcanlogin, rolinherit, rolsuper, rolcreatedb,
            rolcreaterole, rolreplication, rolbypassrls
     FROM pg_roles
-    WHERE rolname IN ('klarysmart_provisioner', 'klarysmart_platform_admin')
+    WHERE rolname IN ('klarysmart_provisioner', 'klarysmart_platform_admin', 'klarysmart_auth_definer')
   LOOP
     IF r.rolcanlogin OR r.rolinherit OR r.rolsuper OR r.rolcreatedb
-       OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls THEN
+       OR r.rolcreaterole OR r.rolreplication
+       OR (r.rolname <> 'klarysmart_auth_definer' AND r.rolbypassrls)
+       OR (r.rolname = 'klarysmart_auth_definer' AND NOT r.rolbypassrls) THEN
       RAISE EXCEPTION 'Unsafe attributes on privileged role %', r.rolname;
     END IF;
   END LOOP;

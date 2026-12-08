@@ -25,8 +25,10 @@ DECLARE
   direct_read_denied boolean := false;
   wrong_membership_denied boolean := false;
 BEGIN
-  SELECT count(*), min("userId"), min("organizationId"), min("membershipId")
-    INTO identity_count, returned_user, returned_org, returned_membership
+  SELECT count(*) INTO identity_count
+  FROM public.auth_find_login_identity('AUTH-TEST@example.ht','auth-test-school');
+  SELECT "userId", "organizationId", "membershipId"
+    INTO returned_user, returned_org, returned_membership
   FROM public.auth_find_login_identity('AUTH-TEST@example.ht','auth-test-school');
 
   IF identity_count <> 1
@@ -53,7 +55,9 @@ BEGIN
     now(), now() + interval '1 hour', now()
   );
 
-  SELECT count(*), min(id) INTO session_count, returned_session
+  SELECT count(*) INTO session_count
+  FROM public.auth_find_session(repeat('a',64));
+  SELECT id INTO returned_session
   FROM public.auth_find_session(repeat('a',64));
   IF session_count <> 1 OR returned_session IS NULL THEN
     RAISE EXCEPTION 'Auth session lookup failed';
