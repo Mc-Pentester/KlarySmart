@@ -14,6 +14,8 @@
 - La page de connexion utilise le cookie de session HttpOnly; le jeton brut n'est jamais remis au navigateur.
 - Le tableau de bord et les pages modules exigent une session serveur valide.
 
+- La barre latérale propose une déconnexion same-origin qui révoque la session côté serveur et expire le cookie.
+
 ## Configuration serveur obligatoire
 - `DATABASE_URL` : connexion du rôle runtime non privilégié.
 - `AUTH_DATABASE_URL` : connexion dédiée au rôle `klarysmart_auth_service`, distincte du rôle propriétaire des migrations.
@@ -24,5 +26,5 @@ Le runtime est initialisé à la première requête et échoue explicitement si 
 ## Limites
 - Les permissions du catalogue doivent être attribuées explicitement aux rôles avant que les opérations Campus soient autorisées.
 - Les modules élèves, présences, notes et finances restent à construire.
-- Les clés de limitation expirées doivent faire l'objet d'une tâche de purge planifiée avant un déploiement à grande échelle.
+- Le limiteur supprime opportunément jusqu'à 1 000 clés inactives depuis 24 heures à l'occasion des connexions, avec verrou consultatif PostgreSQL pour éviter les nettoyages concurrents; aucun ordonnanceur externe n'est requis.
 - Aucun déploiement ni migration de production n'est effectué.
