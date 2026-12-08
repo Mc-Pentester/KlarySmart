@@ -58,11 +58,12 @@ function campusIdFromUrl(request: Request): string | null {
 }
 
 function listCampusRoute(): TenantRoute {
-  return async (request, _context, tx) => {
+  return async (request, context, tx) => {
     if (request.method !== "GET") return json(405, { error: "Méthode non autorisée." }, { Allow: "GET" });
     const rows = await tx.$queryRaw<CampusRow[]>\`
       SELECT "id", "name", "code", "createdAt"
       FROM public."Campus"
+      WHERE "organizationId" = ${context.organizationId}::uuid
       ORDER BY "name" ASC, "code" ASC
     \`;
     return json(200, { campuses: rows });
@@ -94,7 +95,7 @@ function createCampusRoute(): TenantRoute {
 }
 
 function renameCampusRoute(): TenantRoute {
-  return async (request, _context, tx) => {
+  return async (request, context, tx) => {
     if (request.method !== "PATCH") return json(405, { error: "Méthode non autorisée." }, { Allow: "PATCH" });
     const id = campusIdFromUrl(request);
     if (!id) return json(400, { error: "Identifiant de campus invalide." });
@@ -107,6 +108,7 @@ function renameCampusRoute(): TenantRoute {
       UPDATE public."Campus"
       SET "name" = ${name}
       WHERE "id" = ${id}::uuid
+        AND "organizationId" = ${context.organizationId}::uuid
       RETURNING "id", "name", "code", "createdAt"
     \`;
     if (rows.length === 0) return json(404, { error: "Campus introuvable." });
