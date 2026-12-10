@@ -17,7 +17,7 @@ function fixture() {
     if (query.includes('FROM public."SchoolClass" cl')) return [{ id: classId, academicYearId: "60000000-0000-4000-8000-000000000001", startsOn: "2026-09-01", endsOn: "2027-06-30" }] as T;
     if (query.includes('FROM public."StudentEnrollment" e')) return [{ id: enrollmentId }] as T;
     if (query.includes('FROM public."AttendanceRecord"')) return (saved ? [{ enrollmentId, status: currentStatus, reason: null }] : []) as T;
-    if (query.includes('INSERT INTO public."AttendanceRecord"')) { saved = true; currentStatus = String(params[3]); return [] as T; }
+    if (query.includes('INSERT INTO public."AttendanceRecord"')) { saved = true; currentStatus = String(params[4]); return [] as T; }
     if (query.includes('UPDATE public."AttendanceRecord"')) { currentStatus = String(params[0]); return [] as T; }
     return [] as T;
   }};
@@ -32,7 +32,7 @@ test("attendance sheet is tenant-protected and records an initial roll call with
   const response = await f.handlers.create(request("POST", "https://school.example.test/api/school/attendance", { classId, date, records: [{ enrollmentId, status: "PRESENT" }] }));
   assert.equal(response.status, 200);
   assert.ok(f.queries.some(query => query.includes('INSERT INTO public."AttendanceRecord"')));
-  assert.ok(f.queries.some(query => query.includes("'attendance.record'")));
+  assert.ok(f.queries.some(query => query.includes('INSERT INTO public."AuditEvent"')));
   const insert = f.queries.findIndex(query => query.includes('INSERT INTO public."AttendanceRecord"'));
   assert.ok(f.values[insert].includes(principal.organizationId));
 });
@@ -42,7 +42,7 @@ test("attendance corrections require an existing complete sheet and create audit
   const response = await f.handlers.update(request("PATCH", "https://school.example.test/api/school/attendance", { classId, date, records: [{ enrollmentId, status: "LATE", reason: "Arrivée tardive" }] }));
   assert.equal(response.status, 200);
   assert.ok(f.queries.some(query => query.includes('UPDATE public."AttendanceRecord"')));
-  assert.ok(f.queries.some(query => query.includes("'attendance.correct'")));
+  assert.ok(f.queries.some(query => query.includes('INSERT INTO public."AuditEvent"')));
 });
 test("attendance rejects a duplicate student in the same submitted sheet", async () => {
   const f = fixture();
