@@ -1,3 +1,5 @@
+ALTER TABLE public."StudentEnrollment" ADD CONSTRAINT "StudentEnrollment_organizationId_id_academicYearId_key" UNIQUE ("organizationId", "id", "academicYearId");
+
 CREATE TYPE public."ReportCardStatus" AS ENUM ('ISSUED', 'VOIDED');
 
 CREATE TABLE public."ReportCard" (
