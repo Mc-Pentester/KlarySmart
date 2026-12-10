@@ -14,8 +14,8 @@ CREATE TABLE public."ReportCard" (
   "voidReason" varchar(500),
   CONSTRAINT "ReportCard_tenant_id_key" UNIQUE ("organizationId", "id"),
   CONSTRAINT "ReportCard_enrollment_period_key" UNIQUE ("organizationId", "enrollmentId", "academicYearId", "period"),
-  CONSTRAINT "ReportCard_enrollment_fkey" FOREIGN KEY ("organizationId", "enrollmentId")
-    REFERENCES public."StudentEnrollment"("organizationId", "id") ON DELETE RESTRICT,
+  CONSTRAINT "ReportCard_enrollment_fkey" FOREIGN KEY ("organizationId", "enrollmentId", "academicYearId")
+    REFERENCES public."StudentEnrollment"("organizationId", "id", "academicYearId") ON DELETE RESTRICT,
   CONSTRAINT "ReportCard_organization_fkey" FOREIGN KEY ("organizationId")
     REFERENCES public."Organization"("id") ON DELETE CASCADE,
   CONSTRAINT "ReportCard_period_check" CHECK (length(trim("period")) BETWEEN 1 AND 40),
