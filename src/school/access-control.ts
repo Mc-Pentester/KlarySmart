@@ -196,20 +196,27 @@ const memberStatusRoute: TenantRoute = async (request, context, tx) => {
   if (id === context.membershipId && body.status === "SUSPENDED") return json(409, { error: "Vous ne pouvez pas suspendre votre propre accès." });
   if (rows[0].status === "ACTIVE" && body.status === "SUSPENDED") {
     const activeAdmins = await tx.$queryRaw<Array<{ count: number }>>`
-      SELECT COUNT(DISTINCT m."id")::int AS count FROM public."Membership" m
-      JOIN public."MembershipRole" mr ON mr."organizationId"=m."organizationId" AND mr."membershipId"=m."id"
-      JOIN public."Role" r ON r."id"=mr."roleId"
-      JOIN public."RolePermission" rp ON rp."roleId"=r."id"
+      SELECT COUNT(*)::int AS count FROM (
+        SELECT m."id"
+        FROM public."Membership" m
+        JOIN public."MembershipRole" mr ON mr."organizationId"=m."organizationId" AND mr."membershipId"=m."id"
+        JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId"
+        JOIN public."Permission" p ON p."id"=rp."permissionId"
+        WHERE m."organizationId"=${context.organizationId}::uuid AND m."status"='ACTIVE'
+        GROUP BY m."id"
+        HAVING COUNT(DISTINCT p."key") FILTER (WHERE p."key" IN ('user.read','role.assign'))=2
+      ) active_admins
+    `;
+    const targetAdmin = await tx.$queryRaw<Array<{ permissionCount: number }>>`
+      SELECT COUNT(DISTINCT p."key")::int AS "permissionCount"
+      FROM public."MembershipRole" mr
+      JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId"
       JOIN public."Permission" p ON p."id"=rp."permissionId"
-      WHERE m."organizationId"=${context.organizationId}::uuid AND m."status"='ACTIVE'
+      WHERE mr."organizationId"=${context.organizationId}::uuid
+        AND mr."membershipId"=${id}::uuid
         AND p."key" IN ('user.read','role.assign')
     `;
-    const targetAdmin = await tx.$queryRaw<Array<{ admin: boolean }>>`
-      SELECT EXISTS(SELECT 1 FROM public."MembershipRole" mr JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId"
-      JOIN public."Permission" p ON p."id"=rp."permissionId" WHERE mr."organizationId"=${context.organizationId}::uuid
-      AND mr."membershipId"=${id}::uuid AND p."key" IN ('user.read','role.assign')) AS admin
-    `;
-    if (targetAdmin[0]?.admin && (activeAdmins[0]?.count ?? 0) <= 1) return json(409, { error: "Impossible de suspendre le dernier administrateur actif." });
+    if (targetAdmin[0]?.permissionCount === 2 && (activeAdmins[0]?.count ?? 0) <= 1) return json(409, { error: "Impossible de suspendre le dernier administrateur actif." });
   }
   await tx.$queryRaw`UPDATE public."Membership" SET "status"=${body.status}::"MembershipStatus" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
   await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.status_changed','Membership',${id},jsonb_build_object('status',${body.status}))`;
