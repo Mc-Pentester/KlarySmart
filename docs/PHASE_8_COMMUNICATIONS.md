@@ -22,7 +22,7 @@ Permettre à l’établissement de communiquer de façon fiable avec les famille
 - Authentification serveur, contexte tenant issu de la session, permissions persistées et Cache-Control: no-store.
 - Les destinataires sont déterminés côté serveur à partir des rattachements actifs de la phase 7, jamais depuis une liste d’identifiants fournie par le navigateur.
 - La boîte de notifications applique `notification.read` et `notification.update`; la RLS impose en plus que le compte SQL de la session ne lise ou ne modifie que ses propres notifications. L'insertion reste réservée au contexte tenant pour permettre la publication aux destinataires vérifiés.
-- Le rôle initial `Direction` reçoit les cinq permissions de communication; l'administrateur peut ensuite créer des rôles parent/élève limités à `notification.read` et `notification.update` puis les attribuer aux comptes des portails.
+- Le rôle initial `Direction` reçoit les cinq permissions de communication. Dans les portails, l'accès aux annonces et à la boîte personnelle est également protégé par un rattachement parent/élève actif et vérifié côté serveur; la lecture et le marquage comme lu restent strictement limités à l'utilisateur connecté.
 - Les brouillons ne peuvent être modifiés que par leur auteur et tant qu'ils restent au statut `DRAFT`; création, modification, publication et archivage sont audités.
 - Les parents ne reçoivent que les informations de leurs enfants liés; les élèves uniquement leur propre dossier.
 - Aucun contenu scolaire sensible dans les notifications externes; les messages externes éventuels doivent inviter à ouvrir l’espace sécurisé.
@@ -32,13 +32,13 @@ Permettre à l’établissement de communiquer de façon fiable avec les famille
 ## Ordre de réalisation
 1. Fondations SQL, permissions, RLS et documentation (cette livraison).
 2. API d’annonces : création de brouillon, modification, publication/archivage, ciblage sécurisé et génération idempotente des notifications.
-3. Boîte de réception et centre de notifications dans le back-office et les portails parent/élève.
+3. Boîte de réception et centre de notifications dans les portails parent/élève : livrés dans les composants `PortalCommunications` et `/api/portal/communications`; l'API filtre les annonces publiées non expirées selon l'audience et le type de rattachement actif.
 4. Événements automatiques : absences, notes publiées, bulletins émis, avis financiers.
 5. Messagerie parent–établissement avec conversations privées, contrôle des participants et audit.
 6. Préférences de notification et adaptateurs email/SMS/push optionnels.
 7. Tests métier, tests d’isolation multi-tenant/familles, revue sécurité et CI.
 
-## Hors périmètre de cette première livraison
+## Parcours portail livré dans cette itération\n- Les portails parent et élève affichent les annonces publiées non expirées compatibles avec leur rattachement actif.\n- La boîte de notifications est propre au compte connecté; le compteur non lu est calculé côté serveur et l'action « marquer comme lue » est protégée par l'origine, le tenant et le destinataire.\n- Sans rattachement parent/élève actif, l'API de communication du portail refuse l'accès.\n\n## Hors périmètre de cette première livraison
 - Aucun fournisseur email/SMS/push n’est activé ou simulé.
 - Aucune notification ne doit être envoyée à des destinataires non vérifiés.
 - Aucune migration de production ni déploiement n’est exécuté sans autorisation.
