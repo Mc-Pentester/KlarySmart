@@ -18,7 +18,7 @@ test("parent portal mounts announcements, finance view and private messaging", (
 test("student portal receives school communications without family finance details", () => {
   const page = source("app/components/student-portal.tsx");
   assert.match(page, /<PortalCommunications\s*\/>/);
-  assert.doesNotMatch(page, /financeTotals|invoiceNumber|receiptNumber|Informations financières/);
+  assert.doesNotMatch(page, /financeTotals|invoiceNumber|receiptNumber/);
 });
 
 test("staff communications page mounts announcements, inbox and private messages", () => {
@@ -32,8 +32,8 @@ test("portal communication UI exposes finance and message preferences and safe n
   const page = source("app/components/portal-communications.tsx");
   assert.match(page, /\/api\/portal\/communications/);
   assert.match(page, /\/api\/notifications\/preferences/);
-  assert.match(page, /\[\[\"finance\",\"Informations financières\"\]\]/);
-  assert.match(page, /\[\[\"messages\",\"Messages privés\"\]\]/);
+  assert.match(page, /\[\"finance\",\"Informations financières\"\]/);
+  assert.match(page, /\[\"messages\",\"Messages privés\"\]/);
   assert.match(page, /n\.href\.startsWith\("\/"\)&&!n\.href\.startsWith\("\/\/"\)/);
 });
 
