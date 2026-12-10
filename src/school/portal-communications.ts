@@ -5,7 +5,7 @@ import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } 
 const json=(status:number,body:unknown)=>new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
 const uuid=(value:unknown):value is string=>typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const sameOrigin=(request:Request)=>{const origin=request.headers.get("Origin");try{return !!origin&&origin===new URL(origin).origin&&origin===new URL(request.url).origin;}catch{return false;}};
-async function readBody(request:Request):Promise<Record<string,unknown>|null>{if(!/^application\\/json(?:\\s*;|\\s*$)/i.test(request.headers.get("content-type")??"")||!request.body)return null;try{const raw=await request.text();if(raw.length>4096)return null;const value:unknown=JSON.parse(raw);return value!==null&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;}catch{return null;}}
+async function readBody(request:Request):Promise<Record<string,unknown>|null>{if(!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("content-type")??"")||!request.body)return null;try{const raw=await request.text();if(raw.length>4096)return null;const value:unknown=JSON.parse(raw);return value!==null&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;}catch{return null;}}
 const portalCommunications:TenantRoute=async(request,context,tx)=>{
  const links=await tx.$queryRaw<Array<{parent:boolean;student:boolean}>>`
   SELECT EXISTS(SELECT 1 FROM public."ParentPortalLink" WHERE "organizationId"=${context.organizationId}::uuid AND "userId"=${context.userId}::uuid AND "status"='ACTIVE') AS parent,

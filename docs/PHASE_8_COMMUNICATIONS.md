@@ -38,7 +38,12 @@ Permettre à l’établissement de communiquer de façon fiable avec les famille
 6. Préférences de notification et adaptateurs email/SMS/push optionnels.
 7. Tests métier, tests d’isolation multi-tenant/familles, revue sécurité et CI.
 
-## Parcours portail livré dans cette itération\n- Les portails parent et élève affichent les annonces publiées non expirées compatibles avec leur rattachement actif.\n- La boîte de notifications est propre au compte connecté; le compteur non lu est calculé côté serveur et l'action « marquer comme lue » est protégée par l'origine, le tenant et le destinataire.\n- Sans rattachement parent/élève actif, l'API de communication du portail refuse l'accès.\n\n## Hors périmètre de cette première livraison
+## Parcours portail livré dans cette itération
+- Les portails parent et élève affichent les annonces publiées non expirées compatibles avec leur rattachement actif.
+- La boîte de notifications est propre au compte connecté; le compteur non lu est calculé côté serveur et l'action « marquer comme lue » est protégée par l'origine, le tenant et le destinataire.
+- Sans rattachement parent/élève actif, l'API de communication du portail refuse l'accès.
+
+## Hors périmètre de cette première livraison
 - Aucun fournisseur email/SMS/push n’est activé ou simulé.
 - Aucune notification ne doit être envoyée à des destinataires non vérifiés.
 - Aucune migration de production ni déploiement n’est exécuté sans autorisation.
