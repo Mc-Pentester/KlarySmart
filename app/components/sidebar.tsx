@@ -11,6 +11,7 @@ const navigation=[
  {title:"Bulletins scolaires",href:"/bulletins",icon:"▧"},
  {title:"Emploi du temps",href:"/timetable",icon:"◷"},
  {title:"Finances",href:"/finances",icon:"＄"},
+ {title:"Communications",href:"/communications",icon:"✉"},
  {title:"Campus",href:"/campus",icon:"⌂"},
  {title:"Classes & affectations",href:"/classes",icon:"▦"},
  {title:"Utilisateurs & accès",href:"/utilisateurs",icon:"♧"},
