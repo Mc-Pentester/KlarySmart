@@ -94,7 +94,24 @@ const publish:TenantRoute=async(r,c,tx)=>{
  await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'grade.publish','Assessment',${id},'{}'::jsonb)`;
  return json(200,{assessment:rows[0]});
 };
+
+const classSubjectsList:TenantRoute=async(r,c,tx)=>{
+ const p=new URL(r.url).searchParams, classId=p.get("classId"), yearId=p.get("academicYearId");
+ if(!classId||!UUID.test(classId)||!yearId||!UUID.test(yearId))return json(400,{error:"Classe et année scolaire obligatoires."});
+ const rows=await tx.$queryRaw<unknown[]> `SELECT s."id",s."code",s."name" FROM public."ClassSubject" cs JOIN public."Subject" s ON s."organizationId"=cs."organizationId" AND s."id"=cs."subjectId" WHERE cs."organizationId"=${c.organizationId}::uuid AND cs."schoolClassId"=${classId}::uuid AND cs."academicYearId"=${yearId}::uuid ORDER BY s."name"`;
+ return json(200,{subjects:rows});
+};
+const classSubjectAssign:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const b=await body(r);if(!b||Object.keys(b).sort().join(",")!=="academicYearId,classId,subjectId"||typeof b.classId!=="string"||!UUID.test(b.classId)||typeof b.academicYearId!=="string"||!UUID.test(b.academicYearId)||typeof b.subjectId!=="string"||!UUID.test(b.subjectId))return json(400,{error:"Affectation de matière invalide."});
+ const cls=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."SchoolClass" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid`;
+ const subject=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Subject" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.subjectId}::uuid`;
+ if(!cls.length||!subject.length)return json(404,{error:"Classe, année ou matière introuvable dans cet établissement."});
+ const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."ClassSubject" ("organizationId","schoolClassId","academicYearId","subjectId") VALUES (${c.organizationId}::uuid,${b.classId}::uuid,${b.academicYearId}::uuid,${b.subjectId}::uuid) ON CONFLICT DO NOTHING RETURNING "subjectId"`;
+ return json(rows.length?201:200,{assigned:true,created:rows.length===1});
+};
+
 export function createGradeRouteHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){
  const protect=(permission:string,route:TenantRoute)=>createTenantContextMiddleware(auth,database,requirePermissions([permission],route));
- return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),assessmentsList:protect("assessment.read",assessmentList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:protect("grade.create",gradesSave),publish:protect("grade.publish",publish)};
+ return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),classSubjectsList:protect("subject.read",classSubjectsList),classSubjectAssign:protect("subject.update",classSubjectAssign),assessmentsList:protect("assessment.read",assessmentList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:protect("grade.create",gradesSave),publish:protect("grade.publish",publish)};
 }
