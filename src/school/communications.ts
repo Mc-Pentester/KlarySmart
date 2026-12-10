@@ -104,7 +104,7 @@ const publish: TenantRoute = async (request, context, tx) => {
   const announcement = rows[0];
   if (announcement.status !== "DRAFT") return json(409, { error: "Seul un brouillon peut être publié." });
   if (announcement.expiresAt && announcement.expiresAt.getTime() <= Date.now()) return json(400, { error: "Date d’expiration dépassée." });
-  const recipients = await tx.$queryRaw<Array<{ userId: string }>>`
+  const recipients = await tx.$queryRaw<Array<{ userId: string; href: string }>>`
     SELECT DISTINCT ON (targets."userId") targets."userId", targets."href" FROM (
       SELECT "userId", '/portail/parents'::text AS "href", 1 AS priority
       FROM public."ParentPortalLink"
