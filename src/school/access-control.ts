@@ -29,6 +29,7 @@ const DIRECTION_PERMISSIONS = [
   "role.read", "role.create", "role.update", "role.assign", "audit.read",
   "announcement.read", "announcement.create", "announcement.publish",
   "notification.read", "notification.update",
+  "message.read", "message.reply",
   "sync.read", "sync.push", "sync.pull",
 ] as const;
 

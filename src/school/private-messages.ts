@@ -12,6 +12,11 @@ const parentRoute:TenantRoute=async(r,c,tx)=>{
  if(r.method==="GET"){
   const links=await tx.$queryRaw<Array<{active:boolean}>>`SELECT EXISTS(SELECT 1 FROM public."ParentPortalLink" WHERE "organizationId"=${c.organizationId}::uuid AND "userId"=${c.userId}::uuid AND "status"='ACTIVE') AS active`;
   if(links[0]?.active!==true)return json(403,{error:"Un rattachement parent actif est requis."});
+  await tx.$queryRaw`UPDATE public."SchoolMessage" m SET "readAt"=now()
+    FROM public."SchoolMessageThread" t
+    WHERE t."organizationId"=m."organizationId" AND t."id"=m."threadId"
+      AND t."organizationId"=${c.organizationId}::uuid AND t."parentUserId"=${c.userId}::uuid
+      AND m."senderType"='STAFF' AND m."readAt" IS NULL`;
   const threads=await tx.$queryRaw<Array<Record<string,unknown>>>`SELECT t."id",t."subject",t."status",t."createdAt",t."updatedAt",
     COALESCE(json_agg(json_build_object('id',m."id",'senderType',m."senderType",'body',m."body",'createdAt',m."createdAt",'readAt',m."readAt") ORDER BY m."createdAt") FILTER (WHERE m."id" IS NOT NULL),'[]'::json) AS messages
     FROM public."SchoolMessageThread" t LEFT JOIN public."SchoolMessage" m ON m."organizationId"=t."organizationId" AND m."threadId"=t."id"
@@ -44,6 +49,11 @@ const parentRoute:TenantRoute=async(r,c,tx)=>{
 };
 const staffRoute:TenantRoute=async(r,c,tx)=>{
  if(r.method==="GET"){
+  await tx.$queryRaw`UPDATE public."SchoolMessage" m SET "readAt"=now()
+   FROM public."SchoolMessageThread" t
+   WHERE t."organizationId"=m."organizationId" AND t."id"=m."threadId"
+     AND t."organizationId"=${c.organizationId}::uuid
+     AND m."senderType"='PARENT' AND m."readAt" IS NULL`;
   const threads=await tx.$queryRaw<Array<Record<string,unknown>>>`SELECT t."id",t."parentUserId",u."displayName" AS "parentName",t."subject",t."status",t."createdAt",t."updatedAt",
    COALESCE(json_agg(json_build_object('id',m."id",'senderType',m."senderType",'body',m."body",'createdAt',m."createdAt",'readAt',m."readAt") ORDER BY m."createdAt") FILTER (WHERE m."id" IS NOT NULL),'[]'::json) AS messages
    FROM public."SchoolMessageThread" t JOIN public."User" u ON u."id"=t."parentUserId"
@@ -58,7 +68,7 @@ const staffRoute:TenantRoute=async(r,c,tx)=>{
   if(!thread.length)return json(404,{error:"Conversation introuvable ou fermée."});
   const id=randomUUID();await tx.$queryRaw`INSERT INTO public."SchoolMessage"("id","organizationId","threadId","senderUserId","senderType","body") VALUES (${id}::uuid,${c.organizationId}::uuid,${b.threadId}::uuid,${c.userId}::uuid,'STAFF',${b.body.trim()})`;
   await tx.$queryRaw`UPDATE public."SchoolMessageThread" SET "updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.threadId}::uuid`;
-  await tx.$queryRaw`INSERT INTO public."Notification"("id","organizationId","userId","category","title","body","href","dedupeKey") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${thread[0].parentUserId}::uuid,'MESSAGE','Nouvelle réponse de l’établissement',${String(b.body).trim().slice(0,500)},'/portail-parent',${"message:"+id})`;
+  await tx.$queryRaw`INSERT INTO public."Notification"("id","organizationId","userId","category","title","body","href","dedupeKey") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${thread[0].parentUserId}::uuid,'MESSAGE','Nouvelle réponse de l’établissement',${String(b.body).trim().slice(0,500)},'/portail/parents',${"message:"+id})`;
   await tx.$queryRaw`INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'message.staff_reply','SchoolMessageThread',${b.threadId}::uuid,'{}'::jsonb)`;
   return json(201,{messageId:id});
  }
@@ -68,6 +78,6 @@ export function createPrivateMessageHandlers(auth:Pick<AuthHttpService,"authenti
  return {
   parent:createTenantContextMiddleware(auth,db,parentRoute),
   staffList:createTenantContextMiddleware(auth,db,requirePermissions(["message.read"],staffRoute)),
-  staffReply:createTenantContextMiddleware(auth,db,requirePermissions(["message.reply"],staffRoute)),
+  staffReply:createTenantContextMiddleware(auth,db,requirePermissions(["message.read","message.reply"],staffRoute)),
  };
 }
