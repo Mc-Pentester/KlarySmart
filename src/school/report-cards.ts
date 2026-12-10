@@ -10,9 +10,10 @@ function validBody(x:unknown):x is Body { if(!x||typeof x!=="object"||Array.isAr
 async function readBody(r:Request):Promise<unknown>{if(!/^application\/json(?:\s*;|\s*$)/i.test(r.headers.get("Content-Type")??"")||!r.body)return null;const reader=r.body.getReader();const chunks:Uint8Array[]=[];let size=0;try{while(true){const x=await reader.read();if(x.done)break;size+=x.value.byteLength;if(size>8192){await reader.cancel();return null;}chunks.push(x.value);}}catch{return null;}finally{reader.releaseLock();}try{const b=new Uint8Array(size);let o=0;for(const x of chunks){b.set(x,o);o+=x.length;}return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(b));}catch{return null;}}
 function sameOrigin(r:Request){const o=r.headers.get("Origin");try{return !!o&&o===new URL(r.url).origin;}catch{return false;}}
 async function preview(tx:Parameters<TenantRoute>[2],org:string,b:Body){
- const classes=await tx.$queryRaw<Array<{id:string;name:string;code:string;yearName:string}>> `
- SELECT cl."id",cl."name",cl."code",ay."name" AS "yearName"
+ const classes=await tx.$queryRaw<Array<{id:string;name:string;code:string;yearName:string;organizationName:string}>> `
+ SELECT cl."id",cl."name",cl."code",ay."name" AS "yearName",org."name" AS "organizationName"
  FROM public."SchoolClass" cl JOIN public."AcademicYear" ay ON ay."organizationId"=cl."organizationId" AND ay."id"=cl."academicYearId"
+ JOIN public."Organization" org ON org."id"=cl."organizationId"
  WHERE cl."organizationId"=${org}::uuid AND cl."id"=${b.classId}::uuid AND cl."academicYearId"=${b.academicYearId}::uuid`;
  if(!classes.length)return null;
  const rows=await tx.$queryRaw<Array<{enrollmentId:string;studentId:string;admissionNumber:string;firstName:string;lastName:string;subjects:unknown;overallAverageOn20:string|null;assessmentsCount:number;absenceCount:number}>> `
