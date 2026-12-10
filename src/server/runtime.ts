@@ -14,6 +14,8 @@ import { createGradeRouteHandlers } from "../school/grades.js";
 import { createReportCardHandlers } from "../school/report-cards.js";
 import { createTimetableHandlers } from "../school/timetable.js";
 import { createFinanceHandlers } from "../school/finance.js";
+import { createParentPortalHandlers } from "../school/parent-portal.js";
+import { createStudentPortalHandlers } from "../school/student-portal.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -38,6 +40,8 @@ function createRuntime() {
   const reportCards = createReportCardHandlers(authService, runtimePrisma);
   const timetable = createTimetableHandlers(authService, runtimePrisma);
   const finance = createFinanceHandlers(authService, runtimePrisma);
+  const parentPortal = createParentPortalHandlers(authService, runtimePrisma);
+  const studentPortal = createStudentPortalHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -49,6 +53,8 @@ function createRuntime() {
     reportCards,
     timetable,
     finance,
+    parentPortal,
+    studentPortal,
     authService,
   };
 }
@@ -146,3 +152,11 @@ export function handleFinanceFeeCreate(request: Request): Promise<Response> { re
 export function handleFinanceInvoiceCreate(request: Request): Promise<Response> { return getRuntime().finance.invoiceCreate(request); }
 export function handleFinancePaymentCreate(request: Request): Promise<Response> { return getRuntime().finance.paymentCreate(request); }
 export function handleFinanceExpenseCreate(request: Request): Promise<Response> { return getRuntime().finance.expenseCreate(request); }
+
+export function handleParentPortalSummary(request: Request): Promise<Response> { return getRuntime().parentPortal.summary(request); }
+export function handleParentPortalLink(request: Request): Promise<Response> { return getRuntime().parentPortal.link(request); }
+export function handleParentPortalUnlink(request: Request): Promise<Response> { return getRuntime().parentPortal.unlink(request); }
+
+export function handleStudentPortalSummary(request: Request): Promise<Response> { return getRuntime().studentPortal.summary(request); }
+export function handleStudentPortalLink(request: Request): Promise<Response> { return getRuntime().studentPortal.link(request); }
+export function handleStudentPortalUnlink(request: Request): Promise<Response> { return getRuntime().studentPortal.unlink(request); }
