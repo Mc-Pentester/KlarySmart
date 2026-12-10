@@ -7,7 +7,7 @@ const principal: AuthPrincipal = { userId: "30000000-0000-4000-8000-000000000001
 const classId = "70000000-0000-4000-8000-000000000001";
 const enrollmentId = "a0000000-0000-4000-8000-000000000001";
 const date = "2026-12-10";
-function fixture() {
+function fixture(rosterIds: string[] = [enrollmentId]) {
   const queries: string[] = []; const values: unknown[][] = []; let saved = false; let currentStatus = "PRESENT";
   const tx: TenantTransaction = { $queryRaw: async <T>(strings: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
     const query = strings.join("?"); queries.push(query); values.push(params);
@@ -15,9 +15,9 @@ function fixture() {
     if (query.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
     if (query.includes('FROM public."MembershipRole"')) return [{ grantedCount: 1 }] as T;
     if (query.includes('FROM public."SchoolClass" cl')) return [{ id: classId, academicYearId: "60000000-0000-4000-8000-000000000001", startsOn: "2026-09-01", endsOn: "2027-06-30" }] as T;
-    if (query.includes('FROM public."StudentEnrollment" e')) return [{ id: enrollmentId }] as T;
-    if (query.includes('FROM public."AttendanceRecord"')) return (saved ? [{ enrollmentId, status: currentStatus, reason: null }] : []) as T;
-    if (query.includes('INSERT INTO public."AttendanceRecord"')) { saved = true; currentStatus = String(params[4]); return [] as T; }
+    if (query.includes('FROM public."StudentEnrollment" e')) return rosterIds.map(id => ({ id })) as T;
+    if (query.includes('FROM public."AttendanceRecord"')) return (saved ? [{ id: "d0000000-0000-4000-8000-000000000001", enrollmentId, status: currentStatus, reason: null }] : []) as T;
+    if (query.includes('INSERT INTO public."AttendanceRecord"')) { saved = true; currentStatus = String(params[4]); return [{ id: "d0000000-0000-4000-8000-000000000001" }] as T; }
     if (query.includes('UPDATE public."AttendanceRecord"')) { currentStatus = String(params[0]); return [] as T; }
     return [] as T;
   }};
@@ -54,4 +54,12 @@ test("attendance writes reject a foreign origin", async () => {
   const f = fixture();
   const response = await f.handlers.create(request("POST", "https://school.example.test/api/school/attendance", { classId, date, records: [{ enrollmentId, status: "PRESENT" }] }, "https://attacker.example"));
   assert.equal(response.status, 403);
+});
+
+test("attendance rejects an incomplete class roster on initial recording", async () => {
+  const secondEnrollment = "a0000000-0000-4000-8000-000000000002";
+  const f = fixture([enrollmentId, secondEnrollment]);
+  const response = await f.handlers.create(request("POST", "https://school.example.test/api/school/attendance", { classId, date, records: [{ enrollmentId, status: "PRESENT" }] }));
+  assert.equal(response.status, 400);
+  assert.equal(f.queries.some(query => query.includes('INSERT INTO public."AttendanceRecord"')), false);
 });
