@@ -8,6 +8,7 @@ const navigation=[
  {title:"Élèves",href:"/eleves",icon:"♙"},
  {title:"Présences",href:"/presences",icon:"◷"},
  {title:"Notes & évaluations",href:"/notes",icon:"▤"},
+ {title:"Bulletins scolaires",href:"/bulletins",icon:"▧"},
  {title:"Finances",href:"/finances",icon:"＄"},
  {title:"Campus",href:"/campus",icon:"⌂"},
  {title:"Classes & affectations",href:"/classes",icon:"▦"},

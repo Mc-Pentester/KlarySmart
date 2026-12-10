@@ -58,6 +58,7 @@ model Organization {
   academicYears AcademicYear[]
   schoolClasses SchoolClass[]
   studentEnrollments StudentEnrollment[]
+  reportCards ReportCard[]
   attendanceRecords AttendanceRecord[]
 }
 
@@ -366,9 +367,11 @@ model StudentEnrollment {
   student        Student @relation(fields: [organizationId, studentId], references: [organizationId, id], onDelete: Restrict)
   academicYear   AcademicYear @relation(fields: [organizationId, academicYearId], references: [organizationId, id], onDelete: Restrict)
   schoolClass    SchoolClass @relation(fields: [organizationId, schoolClassId, academicYearId], references: [organizationId, id, academicYearId], onDelete: Restrict)
+  reportCards ReportCard[]
   attendanceRecords AttendanceRecord[]
   @@unique([organizationId, id])
   @@unique([organizationId, id, schoolClassId, academicYearId])
+  @@unique([organizationId, id, academicYearId])
   @@index([organizationId, academicYearId, schoolClassId, status])
   @@index([organizationId, studentId, academicYearId, status])
 }
@@ -466,4 +469,29 @@ model Grade {
   @@unique([organizationId, assessmentId, enrollmentId])
   @@index([organizationId, enrollmentId, academicYearId])
   @@index([organizationId, assessmentId])
+}
+
+
+enum ReportCardStatus {
+  ISSUED
+  VOIDED
+}
+
+model ReportCard {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  enrollmentId   String @db.Uuid
+  academicYearId String @db.Uuid
+  period         String @db.VarChar(40)
+  status         ReportCardStatus @default(ISSUED)
+  snapshot       Json
+  issuedByUserId String @db.Uuid
+  issuedAt       DateTime @default(now())
+  voidedAt       DateTime?
+  voidReason     String? @db.VarChar(500)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  enrollment     StudentEnrollment @relation(fields: [organizationId, enrollmentId, academicYearId], references: [organizationId, id, academicYearId], onDelete: Restrict)
+  @@unique([organizationId, id])
+  @@unique([organizationId, enrollmentId, academicYearId, period])
+  @@index([organizationId, academicYearId, period, status])
 }
