@@ -92,9 +92,8 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
   if (correction && existing.length === 0) return json(409, { error: "Aucune feuille existante à corriger pour cette classe et cette date." });
   const before = new Map(existing.map((record) => [record.enrollmentId, record]));
   for (const record of body.records) {
-    if (correction) {
-      const old = before.get(record.enrollmentId);
-      if (!old) return json(409, { error: "Enregistrement de présence introuvable." });
+    const old = before.get(record.enrollmentId);
+    if (correction && old) {
       await tx.$queryRaw<unknown[]> `
         UPDATE public."AttendanceRecord" SET "status" = ${record.status}::public."AttendanceStatus", "reason" = ${record.reason?.trim() || null},
           "updatedByUserId" = ${context.userId}::uuid, "updatedAt" = now()
