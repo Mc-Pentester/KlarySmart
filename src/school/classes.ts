@@ -73,7 +73,7 @@ const listClasses:TenantRoute=async(r,c,tx)=>{
  return json(200,{classes:rows,total:totals[0]?.count??0,page,limit});};
 const createClass:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
- const b=await body(r);if(!b||Object.keys(b).some(k=>!["academicYearId","campusId","name","code","gradeLevel","capacity"].includes(k))||!["academicYearId","name","code","gradeLevel"].every(k=>Object.hasOwn(b,k)))return json(400,{error:"Données de classe invalides."});
+ const b=await body(r);if(!b||Object.keys(b).some(k=>!["academicYearId","campusId","name","code","educationStage","gradeLevel","capacity"].includes(k))||!["academicYearId","name","code","educationStage","gradeLevel"].every(k=>Object.hasOwn(b,k)))return json(400,{error:"Données de classe invalides."});
  const year=b.academicYearId;const campus=b.campusId===undefined||b.campusId===null||b.campusId===""?null:b.campusId;
  const stage=typeof b.educationStage==="string"?b.educationStage:"";
  const name=typeof b.name==="string"?b.name.trim():"";const code=typeof b.code==="string"?b.code.trim().toUpperCase():"";const grade=typeof b.gradeLevel==="string"?b.gradeLevel.trim():"";const cap=b.capacity===undefined||b.capacity===null||b.capacity===""?null:b.capacity;
