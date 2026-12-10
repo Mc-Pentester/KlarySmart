@@ -18,6 +18,7 @@ import { createParentPortalHandlers } from "../school/parent-portal.js";
 import { createStudentPortalHandlers } from "../school/student-portal.js";
 import { createCommunicationsHandlers } from "../school/communications.js";
 import { createPortalCommunicationsHandler } from "../school/portal-communications.js";
+import { createNotificationPreferenceHandlers } from "../school/notification-preferences.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -46,6 +47,7 @@ function createRuntime() {
   const studentPortal = createStudentPortalHandlers(authService, runtimePrisma);
   const communications = createCommunicationsHandlers(authService, runtimePrisma);
   const portalCommunications = createPortalCommunicationsHandler(authService, runtimePrisma);
+  const notificationPreferences = createNotificationPreferenceHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -61,6 +63,7 @@ function createRuntime() {
     studentPortal,
     communications,
     portalCommunications,
+    notificationPreferences,
     authService,
   };
 }
@@ -175,3 +178,6 @@ export function handleAnnouncementArchive(request: Request): Promise<Response> {
 export function handleNotificationsInbox(request: Request): Promise<Response> { return getRuntime().communications.inbox(request); }
 export function handleNotificationRead(request: Request): Promise<Response> { return getRuntime().communications.markRead(request); }
 export function handlePortalCommunications(request: Request): Promise<Response> { return getRuntime().portalCommunications(request); }
+
+export function handleNotificationPreferencesGet(request: Request): Promise<Response> { return getRuntime().notificationPreferences.get(request); }
+export function handleNotificationPreferencesUpdate(request: Request): Promise<Response> { return getRuntime().notificationPreferences.update(request); }
