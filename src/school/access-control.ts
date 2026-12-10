@@ -23,6 +23,7 @@ const DIRECTION_PERMISSIONS = [
   "academic_year.read", "academic_year.create", "academic_year.update", "academic_year.close",
   "fee.read", "fee.create", "fee.update",
   "payment.read", "payment.create", "payment.refund",
+  "finance.read", "finance.account.manage", "invoice.read", "invoice.create", "expense.read", "expense.create",
   "report.academic.read", "report.academic.create", "report.academic.publish", "report.attendance.read", "report.financial.read", "report.export",
   "user.read", "user.invite", "user.update", "user.suspend",
   "role.read", "role.create", "role.update", "role.assign", "audit.read",
