@@ -56,7 +56,7 @@ const closeYear:TenantRoute=async(r,c,tx)=>{
 const listClasses:TenantRoute=async(r,c,tx)=>{
  const params=new URL(r.url).searchParams;const year=params.get("academicYearId");if(year&&!UUID.test(year))return json(400,{error:"Année scolaire invalide."});
  const pageRaw=Number(params.get("page")??"1"),limitRaw=Number(params.get("limit")??"20");
- const page=Number.isInteger(pageRaw)?Math.max(1,Math.min(100000,pageRaw)):1,limit=Number.isInteger(limitRaw)?Math.max(1,Math.min(100,limitRaw)):20;
+ const page=Number.isInteger(pageRaw)?Math.max(1,Math.min(100000,pageRaw)):1,limit=Number.isInteger(limitRaw)?Math.max(1,Math.min(1000,limitRaw)):20;
  const search=(params.get("search")??"").trim().slice(0,100),stage=params.get("educationStage");
  if(stage&&!EDUCATION_STAGES.includes(stage as typeof EDUCATION_STAGES[number]))return json(400,{error:"Niveau scolaire invalide."});
  const rows=await tx.$queryRaw<unknown[]> `
