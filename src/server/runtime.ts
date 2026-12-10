@@ -12,6 +12,7 @@ import { createAccessControlHandlers } from "../school/access-control.js";
 import { createAttendanceRouteHandlers } from "../school/attendance.js";
 import { createGradeRouteHandlers } from "../school/grades.js";
 import { createReportCardHandlers } from "../school/report-cards.js";
+import { createTimetableHandlers } from "../school/timetable.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -34,6 +35,7 @@ function createRuntime() {
   const attendance = createAttendanceRouteHandlers(authService, runtimePrisma);
   const grades = createGradeRouteHandlers(authService, runtimePrisma);
   const reportCards = createReportCardHandlers(authService, runtimePrisma);
+  const timetable = createTimetableHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -43,6 +45,7 @@ function createRuntime() {
     attendance,
     grades,
     reportCards,
+    timetable,
     authService,
   };
 }
@@ -124,3 +127,11 @@ export function handleGradeAveragesList(request: Request): Promise<Response> { r
 export function handleReportCardsPreview(request: Request): Promise<Response> { return getRuntime().reportCards.preview(request); }
 export function handleReportCardsIssue(request: Request): Promise<Response> { return getRuntime().reportCards.issue(request); }
 export function handleReportCardsHistory(request: Request): Promise<Response> { return getRuntime().reportCards.history(request); }
+
+export function handleTimetableList(request: Request): Promise<Response> { return getRuntime().timetable.list(request); }
+export function handleTimetableCreate(request: Request): Promise<Response> { return getRuntime().timetable.create(request); }
+export function handleTimetableUpdate(request: Request): Promise<Response> { return getRuntime().timetable.update(request); }
+export function handleTeachersList(request: Request): Promise<Response> { return getRuntime().timetable.teachersList(request); }
+export function handleTeacherCreate(request: Request): Promise<Response> { return getRuntime().timetable.teacherCreate(request); }
+export function handleRoomsList(request: Request): Promise<Response> { return getRuntime().timetable.roomsList(request); }
+export function handleRoomCreate(request: Request): Promise<Response> { return getRuntime().timetable.roomCreate(request); }
