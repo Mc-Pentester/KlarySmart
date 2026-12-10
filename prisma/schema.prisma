@@ -489,7 +489,7 @@ model ReportCard {
   issuedAt       DateTime @default(now())
   voidedAt       DateTime?
   voidReason     String? @db.VarChar(500)
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   enrollment     StudentEnrollment @relation(fields: [organizationId, enrollmentId, academicYearId], references: [organizationId, id, academicYearId], onDelete: Restrict)
   @@unique([organizationId, id])
   @@unique([organizationId, enrollmentId, academicYearId, period])
