@@ -1,0 +1,10 @@
+"use client";
+import {useCallback,useEffect,useState} from "react";
+type Notice={id:string;category:string;title:string;body:string;href:string|null;readAt:string|null;createdAt:string};
+export function StaffNotificationsCenter(){
+ const [items,setItems]=useState<Notice[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState("");
+ const load=useCallback(async()=>{try{const r=await fetch("/api/notifications",{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw new Error(r.status===403?"Votre rôle ne possède pas la permission notification.read.":"Impossible de charger les notifications.");const d=await r.json();setItems(Array.isArray(d.notifications)?d.notifications:[]);setError("");}catch(e){setError(e instanceof Error?e.message:"Service indisponible.");}},[]);
+ useEffect(()=>{void load();},[load]);
+ async function markRead(id:string){setBusy(id);try{const r=await fetch("/api/notifications/read",{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({notificationId:id})});const d=await r.json();if(!r.ok)throw new Error(d.error??"Mise à jour impossible.");await load();}catch(e){setError(e instanceof Error?e.message:"Service indisponible.");}finally{setBusy("");}}
+ return <section className="panel"><div className="panel-head"><h2>Centre de notifications</h2><span>{items.filter(n=>!n.readAt).length} non lue(s)</span></div>{error?<p className="parent-error" role="alert">{error}</p>:null}{items.length===0&&!error?<p className="parent-muted">Aucune notification personnelle.</p>:null}<div className="parent-record-list">{items.map(n=><article key={n.id}><div><strong>{n.title}</strong><small>{new Intl.DateTimeFormat("fr-FR",{dateStyle:"medium",timeStyle:"short"}).format(new Date(n.createdAt))} · {n.category}</small><p>{n.body}</p>{n.href&&n.href.startsWith("/")&&!n.href.startsWith("//")?<a href={n.href}>Ouvrir</a>:null}</div>{!n.readAt?<button type="button" disabled={busy===n.id} onClick={()=>void markRead(n.id)}>{busy===n.id?"…":"Marquer comme lue"}</button>:<span className="parent-status is-good">Lue</span>}</article>)}</div></section>;
+}
