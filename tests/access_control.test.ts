@@ -144,6 +144,7 @@ function accessHarness(query: (sql: string) => unknown[] = () => []) {
       statements.push(sql);
       if (sql.includes('FROM public."Membership" AS m')) return [{ id: principal.membershipId }] as T;
       if (sql.includes('COUNT(DISTINCT permission."key")')) return [{ grantedCount: 1 }] as T;
+      if (sql.includes('INSERT INTO public."MembershipRole"') && sql.includes("RETURNING")) return query(sql) as T;
       return query(sql) as T;
     },
   };
@@ -199,6 +200,7 @@ test("role assignment records a tenant-scoped membership grant and audit event",
   const f = accessHarness(sql => {
     if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
     if (sql.includes('SELECT "id" FROM public."Role"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    if (sql.includes('INSERT INTO public."MembershipRole"') && sql.includes("RETURNING")) return [{ roleId: "50000000-0000-4000-8000-000000000001" }];
     return [];
   });
   const response = await f.handlers.assignRole(accessRequest(
@@ -245,4 +247,48 @@ test("role removal deletes only an existing assignment and writes an audit event
   assert.equal(response.status, 200);
   assert.ok(f.statements.some(sql => sql.includes('DELETE FROM public."MembershipRole"')));
   assert.ok(f.statements.some(sql => sql.includes("'membership.role_removed'")));
+});
+
+
+test("a LEFT member cannot be reactivated through the member update route", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "id","status" FROM public."Membership"')) return [{ id: "40000000-0000-4000-8000-000000000002", status: "LEFT" }];
+    return [];
+  });
+  const response = await f.handlers.updateMember(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002", "PATCH", { status: "ACTIVE" },
+  ));
+  assert.equal(response.status, 409);
+  assert.equal(f.statements.some(sql => sql.includes('UPDATE public."Membership"')), false);
+});
+
+test("a SUSPENDED member can be reactivated", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "id","status" FROM public."Membership"')) return [{ id: "40000000-0000-4000-8000-000000000002", status: "SUSPENDED" }];
+    return [];
+  });
+  const response = await f.handlers.updateMember(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002", "PATCH", { status: "ACTIVE" },
+  ));
+  assert.equal(response.status, 200);
+  assert.ok(f.statements.some(sql => sql.includes('UPDATE public."Membership"')));
+});
+
+test("repeated role assignment does not create a duplicate audit event", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
+    if (sql.includes('SELECT "id" FROM public."Role"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    if (sql.includes('INSERT INTO public."MembershipRole"') && sql.includes("RETURNING")) return [];
+    return [];
+  });
+  const response = await f.handlers.assignRole(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002/roles",
+    "POST",
+    { roleId: "50000000-0000-4000-8000-000000000001" },
+  ));
+  const payload = await response.json() as { assigned: boolean; unchanged: boolean };
+  assert.equal(response.status, 200);
+  assert.equal(payload.assigned, false);
+  assert.equal(payload.unchanged, true);
+  assert.equal(f.statements.some(sql => sql.includes("'membership.role_assigned'")), false);
 });
