@@ -10,10 +10,10 @@ test("parent creates a thread without choosing a recipient",async()=>{const f=se
 test("parent thread creation rejects cross-origin requests",async()=>{const f=setup();const r=await f.handlers.parent(new Request("https://school.test/api/portal/messages",{method:"POST",headers:{cookie,origin:"https://evil.test","content-type":"application/json"},body:JSON.stringify({subject:"Question",body:"Bonjour"})}));assert.equal(r.status,403);});
 test("parent message validates subject and body",async()=>{const f=setup();const r=await f.handlers.parent(req("POST","/api/portal/messages",{subject:"",body:""}));assert.equal(r.status,400);});
 
-test("parent inbox marks incoming staff messages as read",async()=>{
+test("parent inbox does not mark every thread as read on list load",async()=>{
  const f=setup();const r=await f.handlers.parent(req("GET","/api/portal/messages"));
  assert.equal(r.status,200);
- assert.ok(f.seen.some(q=>q.includes('UPDATE public."SchoolMessage"')&&q.includes('"senderType"=\'STAFF\'')));
+ assert.ok(!f.seen.some(q=>q.includes('UPDATE public."SchoolMessage"')));
 });
 
 test("staff closes a conversation with an audit event",async()=>{
