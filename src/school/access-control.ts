@@ -27,6 +27,8 @@ const DIRECTION_PERMISSIONS = [
   "report.academic.read", "report.academic.create", "report.academic.publish", "report.attendance.read", "report.financial.read", "report.export",
   "user.read", "user.invite", "user.update", "user.suspend",
   "role.read", "role.create", "role.update", "role.assign", "audit.read",
+  "announcement.read", "announcement.create", "announcement.publish",
+  "notification.read", "notification.update",
   "sync.read", "sync.push", "sync.pull",
 ] as const;
 
