@@ -16,7 +16,7 @@ const sameOrigin = (request: Request): boolean => {
   } catch { return false; }
 };
 async function readInput(request: Request): Promise<Record<string, unknown> | null> {
-  if (!/^application\\/json(?:\\s*;|\\s*$)/i.test(request.headers.get("content-type") ?? "") || !request.body) return null;
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("content-type") ?? "") || !request.body) return null;
   try {
     const raw = await request.text();
     if (new TextEncoder().encode(raw).byteLength > 16_384) return null;
@@ -30,11 +30,11 @@ function validExpiry(value: unknown): boolean {
 }
 const list: TenantRoute = async (request, context, tx) => {
   if (request.method !== "GET") return json(405, { error: "Méthode non autorisée." });
-  const rows = await tx.$queryRaw<Array<Record<string, unknown>>>\`
+  const rows = await tx.$queryRaw<Array<Record<string, unknown>>>`
     SELECT "id","title","body","audience","status","publishedAt","expiresAt","createdAt"
-    FROM public."Announcement" WHERE "organizationId" = \u0024{context.organizationId}::uuid
+    FROM public."Announcement" WHERE "organizationId" = ${context.organizationId}::uuid
     ORDER BY "createdAt" DESC LIMIT 100
-  \`;
+  `;
   return json(200, { announcements: rows });
 };
 const create: TenantRoute = async (request, context, tx) => {
@@ -47,18 +47,18 @@ const create: TenantRoute = async (request, context, tx) => {
     return json(400, { error: "Contenu ou audience invalide." });
   }
   const id = randomUUID();
-  const rows = await tx.$queryRaw<Array<Record<string, unknown>>>\`
+  const rows = await tx.$queryRaw<Array<Record<string, unknown>>>`
     INSERT INTO public."Announcement"("id","organizationId","authorUserId","title","body","audience","status","expiresAt")
-    VALUES (\u0024{id}::uuid,\u0024{context.organizationId}::uuid,\u0024{context.userId}::uuid,
-      \u0024{body.title.trim()},\u0024{body.body.trim()},\u0024{body.audience},'DRAFT',
-      \u0024{body.expiresAt ? new Date(String(body.expiresAt)) : null})
+    VALUES (${id}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,
+      ${body.title.trim()},${body.body.trim()},${body.audience},'DRAFT',
+      ${body.expiresAt ? new Date(String(body.expiresAt)) : null})
     RETURNING "id","title","body","audience","status"
-  \`;
-  await tx.$queryRaw\`
+  `;
+  await tx.$queryRaw`
     INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata")
-    VALUES (\u0024{randomUUID()}::uuid,\u0024{context.organizationId}::uuid,\u0024{context.userId}::uuid,
-      'announcement.created','Announcement',\u0024{id}::uuid,jsonb_build_object('audience',\u0024{String(body.audience)}))
-  \`;
+    VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,
+      'announcement.created','Announcement',${id}::uuid,jsonb_build_object('audience',${String(body.audience)}))
+  `;
   return json(201, { announcement: rows[0] });
 };
 const updateDraft: TenantRoute = async (request, context, tx) => {
@@ -73,101 +73,101 @@ const updateDraft: TenantRoute = async (request, context, tx) => {
   if (body.title === undefined && body.body === undefined && body.audience === undefined && body.expiresAt === undefined) {
     return json(400, { error: "Aucune modification fournie." });
   }
-  const rows = await tx.$queryRaw<Array<{ id: string }>>\`
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
     UPDATE public."Announcement"
-    SET "title" = COALESCE(\u0024{typeof body.title === "string" ? body.title.trim() : null}, "title"),
-        "body" = COALESCE(\u0024{typeof body.body === "string" ? body.body.trim() : null}, "body"),
-        "audience" = COALESCE(\u0024{typeof body.audience === "string" ? body.audience : null}, "audience"),
-        "expiresAt" = CASE WHEN \u0024{"expiresAt" in body} THEN \u0024{body.expiresAt ? new Date(String(body.expiresAt)) : null} ELSE "expiresAt" END,
+    SET "title" = COALESCE(${typeof body.title === "string" ? body.title.trim() : null}, "title"),
+        "body" = COALESCE(${typeof body.body === "string" ? body.body.trim() : null}, "body"),
+        "audience" = COALESCE(${typeof body.audience === "string" ? body.audience : null}, "audience"),
+        "expiresAt" = CASE WHEN ${"expiresAt" in body} THEN ${body.expiresAt ? new Date(String(body.expiresAt)) : null} ELSE "expiresAt" END,
         "updatedAt" = now()
-    WHERE "organizationId" = \u0024{context.organizationId}::uuid AND "id" = \u0024{body.announcementId}::uuid
-      AND "authorUserId" = \u0024{context.userId}::uuid AND "status" = 'DRAFT'
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "id" = ${body.announcementId}::uuid
+      AND "authorUserId" = ${context.userId}::uuid AND "status" = 'DRAFT'
     RETURNING "id"
-  \`;
+  `;
   if (!rows.length) return json(404, { error: "Brouillon introuvable ou non modifiable." });
-  await tx.$queryRaw\`
+  await tx.$queryRaw`
     INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata")
-    VALUES (\u0024{randomUUID()}::uuid,\u0024{context.organizationId}::uuid,\u0024{context.userId}::uuid,
-      'announcement.updated','Announcement',\u0024{body.announcementId}::uuid,'{}'::jsonb)
-  \`;
+    VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,
+      'announcement.updated','Announcement',${body.announcementId}::uuid,'{}'::jsonb)
+  `;
   return json(200, { updated: true });
 };
 const publish: TenantRoute = async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
   const body = await readInput(request);
   if (!body || Object.keys(body).join(",") !== "announcementId" || !uuid(body.announcementId)) return json(400, { error: "Identifiant invalide." });
-  const rows = await tx.$queryRaw<Array<{ id: string; title: string; body: string; audience: string; status: string; expiresAt: Date | null }>>\`
+  const rows = await tx.$queryRaw<Array<{ id: string; title: string; body: string; audience: string; status: string; expiresAt: Date | null }>>`
     SELECT "id","title","body","audience","status","expiresAt" FROM public."Announcement"
-    WHERE "organizationId" = \u0024{context.organizationId}::uuid AND "id" = \u0024{body.announcementId}::uuid FOR UPDATE
-  \`;
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "id" = ${body.announcementId}::uuid FOR UPDATE
+  `;
   if (!rows.length) return json(404, { error: "Annonce introuvable." });
   const announcement = rows[0];
   if (announcement.status !== "DRAFT") return json(409, { error: "Seul un brouillon peut être publié." });
   if (announcement.expiresAt && announcement.expiresAt.getTime() <= Date.now()) return json(400, { error: "Date d’expiration dépassée." });
-  const recipients = await tx.$queryRaw<Array<{ userId: string }>>\`
+  const recipients = await tx.$queryRaw<Array<{ userId: string }>>`
     SELECT DISTINCT targets."userId" FROM (
       SELECT "userId" FROM public."ParentPortalLink"
-      WHERE "organizationId" = \u0024{context.organizationId}::uuid AND "status" = 'ACTIVE'
-        AND \u0024{announcement.audience} IN ('ALL_FAMILIES','PARENTS')
+      WHERE "organizationId" = ${context.organizationId}::uuid AND "status" = 'ACTIVE'
+        AND ${announcement.audience} IN ('ALL_FAMILIES','PARENTS')
       UNION
       SELECT "userId" FROM public."StudentPortalLink"
-      WHERE "organizationId" = \u0024{context.organizationId}::uuid AND "status" = 'ACTIVE'
-        AND \u0024{announcement.audience} IN ('ALL_FAMILIES','STUDENTS')
+      WHERE "organizationId" = ${context.organizationId}::uuid AND "status" = 'ACTIVE'
+        AND ${announcement.audience} IN ('ALL_FAMILIES','STUDENTS')
     ) targets
-    JOIN public."Membership" membership ON membership."organizationId" = \u0024{context.organizationId}::uuid
+    JOIN public."Membership" membership ON membership."organizationId" = ${context.organizationId}::uuid
       AND membership."userId" = targets."userId" AND membership."status" = 'ACTIVE'
     ORDER BY targets."userId"
-  \`;
-  await tx.$queryRaw\`
+  `;
+  await tx.$queryRaw`
     UPDATE public."Announcement" SET "status" = 'PUBLISHED',"publishedAt" = now(),"updatedAt" = now()
-    WHERE "organizationId" = \u0024{context.organizationId}::uuid AND "id" = \u0024{announcement.id}::uuid
-  \`;
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "id" = ${announcement.id}::uuid
+  `;
   for (const recipient of recipients) {
-    await tx.$queryRaw\`
+    await tx.$queryRaw`
       INSERT INTO public."Notification"("id","organizationId","userId","announcementId","category","title","body","href","dedupeKey")
-      VALUES (\u0024{randomUUID()}::uuid,\u0024{context.organizationId}::uuid,\u0024{recipient.userId}::uuid,
-        \u0024{announcement.id}::uuid,'ANNOUNCEMENT',\u0024{announcement.title},\u0024{announcement.body.slice(0, 500)},
-        '/portal/annonces',\u0024{'announcement:' + announcement.id + ':' + recipient.userId})
+      VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${recipient.userId}::uuid,
+        ${announcement.id}::uuid,'ANNOUNCEMENT',${announcement.title},${announcement.body.slice(0, 500)},
+        '/portal/annonces',${'announcement:' + announcement.id + ':' + recipient.userId})
       ON CONFLICT ("organizationId","userId","dedupeKey") WHERE "dedupeKey" IS NOT NULL DO NOTHING
-    \`;
+    `;
   }
-  await tx.$queryRaw\`
+  await tx.$queryRaw`
     INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata")
-    VALUES (\u0024{randomUUID()}::uuid,\u0024{context.organizationId}::uuid,\u0024{context.userId}::uuid,
-      'announcement.published','Announcement',\u0024{announcement.id}::uuid,
-      jsonb_build_object('recipientCount',\u0024{recipients.length},'audience',\u0024{announcement.audience}))
-  \`;
+    VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,
+      'announcement.published','Announcement',${announcement.id}::uuid,
+      jsonb_build_object('recipientCount',${recipients.length},'audience',${announcement.audience}))
+  `;
   return json(200, { published: true, notificationCount: recipients.length });
 };
 const archive: TenantRoute = async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
   const body = await readInput(request);
   if (!body || Object.keys(body).join(",") !== "announcementId" || !uuid(body.announcementId)) return json(400, { error: "Identifiant invalide." });
-  const rows = await tx.$queryRaw<Array<{ id: string }>>\`
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
     UPDATE public."Announcement" SET "status" = 'ARCHIVED',"updatedAt" = now()
-    WHERE "organizationId" = \u0024{context.organizationId}::uuid AND "id" = \u0024{body.announcementId}::uuid
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "id" = ${body.announcementId}::uuid
       AND "status" = 'PUBLISHED' RETURNING "id"
-  \`;
+  `;
   if (!rows.length) return json(404, { error: "Annonce publiée introuvable." });
-  await tx.$queryRaw\`
+  await tx.$queryRaw`
     INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata")
-    VALUES (\u0024{randomUUID()}::uuid,\u0024{context.organizationId}::uuid,\u0024{context.userId}::uuid,
-      'announcement.archived','Announcement',\u0024{body.announcementId}::uuid,'{}'::jsonb)
-  \`;
+    VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,
+      'announcement.archived','Announcement',${body.announcementId}::uuid,'{}'::jsonb)
+  `;
   return json(200, { archived: true });
 };
 const inbox: TenantRoute = async (request, context, tx) => {
   if (request.method !== "GET") return json(405, { error: "Méthode non autorisée." });
   const [notifications, unread] = await Promise.all([
-    tx.$queryRaw<Array<Record<string, unknown>>>\`
+    tx.$queryRaw<Array<Record<string, unknown>>>`
       SELECT "id","category","title","body","href","readAt","createdAt" FROM public."Notification"
-      WHERE "organizationId" = \u0024{context.organizationId}::uuid AND "userId" = \u0024{context.userId}::uuid
+      WHERE "organizationId" = ${context.organizationId}::uuid AND "userId" = ${context.userId}::uuid
       ORDER BY "createdAt" DESC LIMIT 100
-    \`,
-    tx.$queryRaw<Array<{ count: number }>>\`
+    `,
+    tx.$queryRaw<Array<{ count: number }>>`
       SELECT count(*)::int AS "count" FROM public."Notification"
-      WHERE "organizationId" = \u0024{context.organizationId}::uuid AND "userId" = \u0024{context.userId}::uuid AND "readAt" IS NULL
-    \`,
+      WHERE "organizationId" = ${context.organizationId}::uuid AND "userId" = ${context.userId}::uuid AND "readAt" IS NULL
+    `,
   ]);
   return json(200, { notifications, unreadCount: unread[0]?.count ?? 0 });
 };
@@ -175,11 +175,11 @@ const markRead: TenantRoute = async (request, context, tx) => {
   if (request.method !== "PATCH" || !sameOrigin(request)) return json(request.method !== "PATCH" ? 405 : 403, { error: "Requête non autorisée." });
   const body = await readInput(request);
   if (!body || Object.keys(body).join(",") !== "notificationId" || !uuid(body.notificationId)) return json(400, { error: "Identifiant invalide." });
-  const rows = await tx.$queryRaw<Array<{ id: string }>>\`
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
     UPDATE public."Notification" SET "readAt" = COALESCE("readAt", now())
-    WHERE "organizationId" = \u0024{context.organizationId}::uuid AND "userId" = \u0024{context.userId}::uuid
-      AND "id" = \u0024{body.notificationId}::uuid RETURNING "id"
-  \`;
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "userId" = ${context.userId}::uuid
+      AND "id" = ${body.notificationId}::uuid RETURNING "id"
+  `;
   return rows.length ? json(200, { read: true }) : json(404, { error: "Notification introuvable." });
 };
 export function createCommunicationsHandlers(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase) {
