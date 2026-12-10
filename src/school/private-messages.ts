@@ -37,6 +37,7 @@ const parentRoute:TenantRoute=async(r,c,tx)=>{
   if(!thread.length)return json(404,{error:"Conversation introuvable ou fermée."});
   const id=randomUUID();await tx.$queryRaw`INSERT INTO public."SchoolMessage"("id","organizationId","threadId","senderUserId","senderType","body") VALUES (${id}::uuid,${c.organizationId}::uuid,${b.threadId}::uuid,${c.userId}::uuid,'PARENT',${b.body.trim()})`;
   await tx.$queryRaw`UPDATE public."SchoolMessageThread" SET "updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.threadId}::uuid`;
+  await tx.$queryRaw`INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'message.parent_reply','SchoolMessageThread',${b.threadId}::uuid,'{}'::jsonb)`;
   return json(201,{messageId:id});
  }
  return json(405,{error:"Méthode non autorisée."});

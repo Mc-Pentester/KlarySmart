@@ -38,6 +38,9 @@ CREATE POLICY "SchoolMessageThread_staff_or_parent" ON public."SchoolMessageThre
   FOR SELECT USING (
     "organizationId"=app_current_organization_id()
     AND ("parentUserId"=NULLIF(current_setting('app.current_user_id',true),'')::uuid
+        AND EXISTS (SELECT 1 FROM public."ParentPortalLink" pl
+          WHERE pl."organizationId"="SchoolMessageThread"."organizationId"
+            AND pl."userId"="SchoolMessageThread"."parentUserId" AND pl."status"='ACTIVE')
       OR EXISTS (
         SELECT 1 FROM public."MembershipRole" mr
         JOIN public."Role" r ON r."id"=mr."roleId" AND (r."organizationId" IS NULL OR r."organizationId"=mr."organizationId")
