@@ -8,12 +8,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 function json(status: number, body: unknown) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" } }); }
 function sameOrigin(r: Request) { const o=r.headers.get("Origin"); try { return !!o && o===new URL(r.url).origin; } catch { return false; } }
 async function body(r: Request): Promise<Obj|null> {
- if (!/^application\\/json(?:\\s*;|\\s*$)/i.test(r.headers.get("Content-Type")??"") || !r.body) return null;
+ if (!/^application\/json(?:\s*;|\s*$)/i.test(r.headers.get("Content-Type")??"") || !r.body) return null;
  const reader=r.body.getReader(); const chunks:Uint8Array[]=[]; let size=0;
  try { while(true) { const {done,value}=await reader.read(); if(done) break; size+=value.byteLength; if(size>16384){await reader.cancel();return null;} chunks.push(value); } } catch { return null; } finally { reader.releaseLock(); }
  try { const bytes=new Uint8Array(size); let p=0; for(const c of chunks){bytes.set(c,p);p+=c.byteLength;} const x:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)); return x!==null&&typeof x==="object"&&!Array.isArray(x)?x as Obj:null; } catch { return null; }
 }
-function date(v:unknown):v is string { if(typeof v!=="string"||!/^\\d{4}-\\d{2}-\\d{2}$/.test(v))return false; const d=new Date(v+"T00:00:00Z");return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v; }
+function date(v:unknown):v is string { if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false; const d=new Date(v+"T00:00:00Z");return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v; }
 function pathId(r:Request, segment:string):string|null { const m=new URL(r.url).pathname.match(new RegExp("/"+segment+"/("+UUID.source.slice(1,-1)+")")); return m?.[1]??null; }
 
 const subjectsList:TenantRoute=async(_r,c,tx)=>{
