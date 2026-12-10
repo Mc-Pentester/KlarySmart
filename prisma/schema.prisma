@@ -345,6 +345,7 @@ model SchoolClass {
   campus         Campus? @relation(fields: [organizationId, campusId], references: [organizationId, id], onDelete: Restrict)
   enrollments    StudentEnrollment[]
   @@unique([organizationId, id])
+  @@unique([organizationId, id, academicYearId])
   @@unique([organizationId, academicYearId, code])
   @@index([organizationId, academicYearId, campusId])
 }
@@ -363,7 +364,7 @@ model StudentEnrollment {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   student        Student @relation(fields: [organizationId, studentId], references: [organizationId, id], onDelete: Restrict)
   academicYear   AcademicYear @relation(fields: [organizationId, academicYearId], references: [organizationId, id], onDelete: Restrict)
-  schoolClass    SchoolClass @relation(fields: [organizationId, schoolClassId], references: [organizationId, id], onDelete: Restrict)
+  schoolClass    SchoolClass @relation(fields: [organizationId, schoolClassId, academicYearId], references: [organizationId, id, academicYearId], onDelete: Restrict)
   @@unique([organizationId, id])
   @@index([organizationId, academicYearId, schoolClassId, status])
   @@index([organizationId, studentId, academicYearId, status])
