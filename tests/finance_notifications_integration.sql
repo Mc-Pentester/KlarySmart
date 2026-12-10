@@ -44,12 +44,16 @@ VALUES ('91000000-0000-4000-8000-000000000001','92000000-0000-4000-8000-00000000
 
 SELECT set_config('app.current_user_id','92000000-0000-4000-8000-000000000003',true),
        set_config('app.current_membership_id','93000000-0000-4000-8000-000000000003',true);
+-- Finance ledger tables are intentionally not granted to the generic runtime role.
+-- Execute finance fixture writes as the migration owner; keep recipient checks under runtime RLS.
+RESET ROLE;
 INSERT INTO public."FinanceAccount" ("id","organizationId","name","type","currency","openingBalance")
 VALUES ('a1000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','Caisse test','CASH','HTG',0);
 INSERT INTO public."SchoolFee" ("id","organizationId","academicYearId","name","amount","currency","dueDate","createdByUserId")
 VALUES ('a2000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','97000000-0000-4000-8000-000000000001','Frais test',1000,'HTG',CURRENT_DATE+7,'92000000-0000-4000-8000-000000000003');
 INSERT INTO public."StudentInvoice" ("id","organizationId","enrollmentId","feeId","invoiceNumber","amount","currency","dueDate","createdByUserId")
 VALUES ('a3000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','99000000-0000-4000-8000-000000000001','a2000000-0000-4000-8000-000000000001','FAC-TEST-001',1000,'HTG',CURRENT_DATE+7,'92000000-0000-4000-8000-000000000003');
+SET LOCAL ROLE klarysmart_runtime;
 
 -- Notification SELECT is recipient-only, so inspect as each parent.
 SELECT set_config('app.current_user_id','92000000-0000-4000-8000-000000000001',true),
@@ -73,8 +77,11 @@ END $invoice_opt_out$;
 -- Staff records a partial payment; the trigger computes the remaining balance.
 SELECT set_config('app.current_user_id','92000000-0000-4000-8000-000000000003',true),
        set_config('app.current_membership_id','93000000-0000-4000-8000-000000000003',true);
+RESET ROLE;
+RESET ROLE;
 INSERT INTO public."SchoolPayment" ("id","organizationId","invoiceId","accountId","receiptNumber","amount","currency","method","receivedByUserId")
 VALUES ('a4000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','REC-TEST-001',250,'HTG','CASH','92000000-0000-4000-8000-000000000003');
+SET LOCAL ROLE klarysmart_runtime;
 SELECT set_config('app.current_user_id','92000000-0000-4000-8000-000000000001',true),
        set_config('app.current_membership_id','93000000-0000-4000-8000-000000000001',true);
 DO $partial_payment_notification$ BEGIN
@@ -91,6 +98,7 @@ SELECT set_config('app.current_user_id','92000000-0000-4000-8000-000000000003',t
        set_config('app.current_membership_id','93000000-0000-4000-8000-000000000003',true);
 INSERT INTO public."SchoolPayment" ("id","organizationId","invoiceId","accountId","receiptNumber","amount","currency","method","receivedByUserId")
 VALUES ('a4000000-0000-4000-8000-000000000002','91000000-0000-4000-8000-000000000001','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','REC-TEST-002',750,'HTG','CASH','92000000-0000-4000-8000-000000000003');
+SET LOCAL ROLE klarysmart_runtime;
 SELECT set_config('app.current_user_id','92000000-0000-4000-8000-000000000001',true),
        set_config('app.current_membership_id','93000000-0000-4000-8000-000000000001',true);
 DO $paid_notification$ BEGIN
