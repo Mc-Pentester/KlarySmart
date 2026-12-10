@@ -11,7 +11,7 @@ Produire un bulletin individuel par élève et période à partir des seules év
 - Le classement est calculé dans la classe et la même période, avec rang ex æquo pour les moyennes identiques. Il ne sera affiché que si l'établissement le décide dans une évolution ultérieure; aucun classement implicite dans la première version.
 - Les appréciations par matière proviennent des commentaires déjà enregistrés sur les notes; une appréciation générale sera saisie par l'administration au moment de l'émission.
 - L'émission fige identité, classe, année, période, matières, moyennes, moyenne générale, absences disponibles et appréciation dans un instantané JSON.
-- Un bulletin émis n'est jamais recalculé silencieusement. Son instantané ne peut pas être modifié; une annulation doit être explicite, motivée et auditée.
+- Un bulletin émis n'est jamais recalculé silencieusement. Son instantané ne peut pas être modifié ni supprimé. L'annulation motivée et auditée sera ajoutée dans une évolution dédiée.
 - Isolation stricte par établissement, permissions dédiées et validation des inscriptions actives.
 
 ## Livrables
