@@ -186,10 +186,11 @@ const unassignRoleRoute: TenantRoute = async (request, context, tx) => {
   return json(200, { removed: true });
 };
 
-const memberStatusRoute: TenantRoute = async (request, context, tx) => {
+function memberStatusRoute(allowedStatus: "ACTIVE" | "SUSPENDED"): TenantRoute {
+  return async (request, context, tx) => {
   if (request.method !== "PATCH" || !sameOrigin(request)) return json(request.method !== "PATCH" ? 405 : 403, { error: "Requête non autorisée." });
   const id = memberId(request); const body = await readBody(request);
-  if (!id || !body || Object.keys(body).sort().join(",") !== "status" || !["ACTIVE", "SUSPENDED"].includes(String(body.status))) return json(400, { error: "Statut invalide." });
+  if (!id || !body || Object.keys(body).sort().join(",") !== "status" || body.status !== allowedStatus) return json(400, { error: "Statut invalide." });
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
   const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>`SELECT "id","status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   if (!rows.length) return json(404, { error: "Membre introuvable." });
@@ -221,7 +222,8 @@ const memberStatusRoute: TenantRoute = async (request, context, tx) => {
   await tx.$queryRaw`UPDATE public."Membership" SET "status"=${body.status}::"MembershipStatus" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
   await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.status_changed','Membership',${id},jsonb_build_object('status',${body.status}))`;
   return json(200, { membershipId: id, status: body.status });
-};
+  };
+}
 
 const bootstrapRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
@@ -248,8 +250,8 @@ export function createAccessControlHandlers(auth: Pick<AuthHttpService, "authent
     updateRole: protect("role.update", updateRoleRoute),
     assignRole: protect("role.assign", assignRoleRoute),
     unassignRole: protect("role.assign", unassignRoleRoute),
-    updateMember: protect("user.update", memberStatusRoute),
-    suspendMember: protect("user.suspend", memberStatusRoute),
+    updateMember: protect("user.update", memberStatusRoute("ACTIVE")),
+    suspendMember: protect("user.suspend", memberStatusRoute("SUSPENDED")),
     bootstrap: createTenantContextMiddleware(auth, database, bootstrapRoute),
   };
 }
