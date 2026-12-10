@@ -1,3 +1,23 @@
+-- Read only the requested preference bit for a recipient. SECURITY DEFINER is required
+-- because NotificationPreference RLS intentionally hides every other user's row.
+CREATE OR REPLACE FUNCTION public.notification_preference_enabled(
+  p_organization_id uuid, p_user_id uuid, p_category text
+) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+  SELECT CASE p_category
+    WHEN 'ANNOUNCEMENT' THEN COALESCE((SELECT np."announcements" FROM public."NotificationPreference" np WHERE np."organizationId"=p_organization_id AND np."userId"=p_user_id),true)
+    WHEN 'ATTENDANCE' THEN COALESCE((SELECT np."attendance" FROM public."NotificationPreference" np WHERE np."organizationId"=p_organization_id AND np."userId"=p_user_id),true)
+    WHEN 'GRADE' THEN COALESCE((SELECT np."grades" FROM public."NotificationPreference" np WHERE np."organizationId"=p_organization_id AND np."userId"=p_user_id),true)
+    WHEN 'FINANCE' THEN COALESCE((SELECT np."finance" FROM public."NotificationPreference" np WHERE np."organizationId"=p_organization_id AND np."userId"=p_user_id),true)
+    ELSE COALESCE((SELECT np."system" FROM public."NotificationPreference" np WHERE np."organizationId"=p_organization_id AND np."userId"=p_user_id),true)
+  END;
+$$;
+ALTER FUNCTION public.notification_preference_enabled(uuid,uuid,text) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) TO klarysmart_runtime;
+
 -- Phase 8 functional hardening: honor notification preferences for event-generated notifications.
 CREATE OR REPLACE FUNCTION public.notify_student_portal_event(
   p_organization_id uuid, p_student_id uuid, p_category varchar,
@@ -22,14 +42,7 @@ BEGIN
     ) targets ORDER BY targets."userId",targets.priority
   ) recipients
   JOIN public."Membership" m ON m."organizationId"=p_organization_id AND m."userId"=recipients."userId" AND m."status"='ACTIVE'
-  LEFT JOIN public."NotificationPreference" pref ON pref."organizationId"=m."organizationId" AND pref."userId"=m."userId"
-  WHERE CASE p_category
-    WHEN 'ATTENDANCE' THEN COALESCE(pref."attendance",true)
-    WHEN 'GRADE' THEN COALESCE(pref."grades",true)
-    WHEN 'FINANCE' THEN COALESCE(pref."finance",true)
-    WHEN 'ANNOUNCEMENT' THEN COALESCE(pref."announcements",true)
-    ELSE COALESCE(pref."system",true)
-  END
+  WHERE public.notification_preference_enabled(p_organization_id,recipients."userId",p_category)
   ON CONFLICT ("organizationId","userId","dedupeKey") WHERE "dedupeKey" IS NOT NULL DO NOTHING;
 END;
 $$;

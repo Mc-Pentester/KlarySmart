@@ -118,8 +118,7 @@ const publish: TenantRoute = async (request, context, tx) => {
     ) targets
     JOIN public."Membership" membership ON membership."organizationId" = ${context.organizationId}::uuid
       AND membership."userId" = targets."userId" AND membership."status" = 'ACTIVE'
-    LEFT JOIN public."NotificationPreference" preference ON preference."organizationId"=membership."organizationId" AND preference."userId"=membership."userId"
-    WHERE COALESCE(preference."announcements",true)=true
+    WHERE public.notification_preference_enabled(${context.organizationId}::uuid,targets."userId",'ANNOUNCEMENT')
     ORDER BY targets."userId", targets.priority
   `;
   await tx.$queryRaw`
