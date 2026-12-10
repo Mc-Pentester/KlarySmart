@@ -92,3 +92,5 @@ export function handleAccessRoleAssign(request: Request): Promise<Response> { re
 export function handleAccessMemberUpdate(request: Request): Promise<Response> { return getRuntime().access.updateMember(request); }
 export function handleAccessMemberSuspend(request: Request): Promise<Response> { return getRuntime().access.suspendMember(request); }
 export function handleAccessBootstrap(request: Request): Promise<Response> { return getRuntime().access.bootstrap(request); }
+
+export function handleAccessRoleUnassign(request: Request): Promise<Response> { return getRuntime().access.unassignRole(request); }
