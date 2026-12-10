@@ -166,6 +166,7 @@ export function handleStudentPortalUnlink(request: Request): Promise<Response> {
 
 export function handleAnnouncementsList(request: Request): Promise<Response> { return getRuntime().communications.list(request); }
 export function handleAnnouncementCreate(request: Request): Promise<Response> { return getRuntime().communications.create(request); }
+export function handleAnnouncementDraftUpdate(request: Request): Promise<Response> { return getRuntime().communications.updateDraft(request); }
 export function handleAnnouncementPublish(request: Request): Promise<Response> { return getRuntime().communications.publish(request); }
 export function handleAnnouncementArchive(request: Request): Promise<Response> { return getRuntime().communications.archive(request); }
 export function handleNotificationsInbox(request: Request): Promise<Response> { return getRuntime().communications.inbox(request); }

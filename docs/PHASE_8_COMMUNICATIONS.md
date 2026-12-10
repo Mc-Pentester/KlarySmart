@@ -20,7 +20,9 @@ Permettre à l’établissement de communiquer de façon fiable avec les famille
 
 ## Sécurité et confidentialité
 - Authentification serveur, contexte tenant issu de la session, permissions persistées et Cache-Control: no-store.
-- Les destinataires sont déterminés côté serveur à partir des rattachements validés de la phase 7, jamais depuis une liste d’identifiants fournie par le navigateur.
+- Les destinataires sont déterminés côté serveur à partir des rattachements actifs de la phase 7, jamais depuis une liste d’identifiants fournie par le navigateur.
+- La boîte de notifications applique `notification.read` et `notification.update`; la RLS impose en plus que le compte SQL de la session ne lise ou ne modifie que ses propres notifications. L'insertion reste réservée au contexte tenant pour permettre la publication aux destinataires vérifiés.
+- Les brouillons ne peuvent être modifiés que par leur auteur et tant qu'ils restent au statut `DRAFT`; création, modification, publication et archivage sont audités.
 - Les parents ne reçoivent que les informations de leurs enfants liés; les élèves uniquement leur propre dossier.
 - Aucun contenu scolaire sensible dans les notifications externes; les messages externes éventuels doivent inviter à ouvrir l’espace sécurisé.
 - Audit des publications, révocations et actions de communication.
