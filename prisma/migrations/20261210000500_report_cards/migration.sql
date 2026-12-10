@@ -37,6 +37,9 @@ CREATE POLICY "ReportCard_tenant_isolation" ON public."ReportCard"
 CREATE OR REPLACE FUNCTION public.prevent_report_card_snapshot_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'Issued report cards cannot be deleted';
+  END IF;
   IF OLD."snapshot" IS DISTINCT FROM NEW."snapshot"
      OR OLD."organizationId" IS DISTINCT FROM NEW."organizationId"
      OR OLD."enrollmentId" IS DISTINCT FROM NEW."enrollmentId"
@@ -52,5 +55,5 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER "ReportCard_snapshot_immutable"
-  BEFORE UPDATE ON public."ReportCard"
+  BEFORE UPDATE OR DELETE ON public."ReportCard"
   FOR EACH ROW EXECUTE FUNCTION public.prevent_report_card_snapshot_mutation();
