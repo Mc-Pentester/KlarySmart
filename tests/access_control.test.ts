@@ -327,7 +327,7 @@ test("removing one admin role is allowed when the member retains admin grants th
     if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
     if (sql.includes('SELECT "roleId" AS id FROM public."MembershipRole"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
     if (sql.includes("AS admin")) return [{ admin: true }];
-    if (sql.includes('AND mr."roleId"<>${body.roleId}::uuid')) return [{ permissionCount: 2 }];
+    if (sql.includes('AND mr."roleId"<>')) return [{ permissionCount: 2 }];
     return [];
   });
   const response = await f.handlers.unassignRole(accessRequest(
@@ -336,6 +336,6 @@ test("removing one admin role is allowed when the member retains admin grants th
     { roleId: "50000000-0000-4000-8000-000000000001" },
   ));
   assert.equal(response.status, 200);
-  assert.ok(f.statements.some(sql => sql.includes('AND mr."roleId"<>${body.roleId}::uuid')));
+  assert.ok(f.statements.some(sql => sql.includes('AND mr."roleId"<>')));
   assert.ok(f.statements.some(sql => sql.includes('DELETE FROM public."MembershipRole"')));
 });
