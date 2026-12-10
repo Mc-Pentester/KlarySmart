@@ -16,17 +16,32 @@ INSERT INTO public."StudentGuardian" ("organizationId","studentId","guardianId",
  ('b1000000-0000-4000-8000-000000000001','b2000000-0000-4000-8000-000000000001','b3000000-0000-4000-8000-000000000001','Parent'),
  ('b1000000-0000-4000-8000-000000000002','b2000000-0000-4000-8000-000000000002','b3000000-0000-4000-8000-000000000002','Parent');
 
+
+INSERT INTO public."AcademicYear" ("id","organizationId","name","startsOn","endsOn","status") VALUES
+ ('b4000000-0000-4000-8000-000000000001','b1000000-0000-4000-8000-000000000001','2026-2027','2026-09-01','2027-06-30','ACTIVE'),
+ ('b4000000-0000-4000-8000-000000000002','b1000000-0000-4000-8000-000000000002','2026-2027','2026-09-01','2027-06-30','ACTIVE');
+INSERT INTO public."SchoolClass" ("id","organizationId","academicYearId","name","code","educationStage","gradeLevel") VALUES
+ ('b5000000-0000-4000-8000-000000000001','b1000000-0000-4000-8000-000000000001','b4000000-0000-4000-8000-000000000001','Classe A','A1','FUNDAMENTAL_1','1ère AF'),
+ ('b5000000-0000-4000-8000-000000000002','b1000000-0000-4000-8000-000000000002','b4000000-0000-4000-8000-000000000002','Classe B','B1','FUNDAMENTAL_1','1ère AF');
+INSERT INTO public."StudentEnrollment" ("id","organizationId","studentId","academicYearId","schoolClassId") VALUES
+ ('b6000000-0000-4000-8000-000000000001','b1000000-0000-4000-8000-000000000001','b2000000-0000-4000-8000-000000000001','b4000000-0000-4000-8000-000000000001','b5000000-0000-4000-8000-000000000001'),
+ ('b6000000-0000-4000-8000-000000000002','b1000000-0000-4000-8000-000000000002','b2000000-0000-4000-8000-000000000002','b4000000-0000-4000-8000-000000000002','b5000000-0000-4000-8000-000000000002');
+INSERT INTO public."AttendanceRecord" ("id","organizationId","enrollmentId","attendanceDate","status","recordedByUserId") VALUES
+ ('b7000000-0000-4000-8000-000000000001','b1000000-0000-4000-8000-000000000001','b6000000-0000-4000-8000-000000000001','2026-12-10','PRESENT','30000000-0000-4000-8000-000000000001'),
+ ('b7000000-0000-4000-8000-000000000002','b1000000-0000-4000-8000-000000000002','b6000000-0000-4000-8000-000000000002','2026-12-10','ABSENT','30000000-0000-4000-8000-000000000002');
+
 SET LOCAL ROLE klarysmart_runtime;
 SELECT set_config('app.current_organization_id','b1000000-0000-4000-8000-000000000001',true);
 
 DO $student_rls$
-DECLARE student_count integer; guardian_count integer; link_count integer; denied boolean := false;
+DECLARE student_count integer; guardian_count integer; link_count integer; attendance_count integer; denied boolean := false;
 BEGIN
  SELECT count(*) INTO student_count FROM public."Student";
  SELECT count(*) INTO guardian_count FROM public."Guardian";
  SELECT count(*) INTO link_count FROM public."StudentGuardian";
- IF student_count<>1 OR guardian_count<>1 OR link_count<>1 THEN
-  RAISE EXCEPTION 'Student/guardian RLS leaked rows across organizations';
+ SELECT count(*) INTO attendance_count FROM public."AttendanceRecord";
+ IF student_count<>1 OR guardian_count<>1 OR link_count<>1 OR attendance_count<>1 THEN
+  RAISE EXCEPTION 'Student/guardian/attendance RLS leaked rows across organizations';
  END IF;
 
  BEGIN
@@ -43,6 +58,14 @@ BEGIN
  EXCEPTION WHEN foreign_key_violation OR insufficient_privilege THEN denied:=true;
  END;
  IF NOT denied THEN RAISE EXCEPTION 'Cross-tenant guardian link unexpectedly succeeded'; END IF;
+
+ denied:=false;
+ BEGIN
+  INSERT INTO public."AttendanceRecord" ("id","organizationId","enrollmentId","attendanceDate","status","recordedByUserId")
+  VALUES ('b7000000-0000-4000-8000-000000000003','b1000000-0000-4000-8000-000000000002','b6000000-0000-4000-8000-000000000002','2026-12-11','PRESENT','30000000-0000-4000-8000-000000000001');
+ EXCEPTION WHEN insufficient_privilege THEN denied:=true;
+ END;
+ IF NOT denied THEN RAISE EXCEPTION 'Runtime inserted an attendance record into another tenant'; END IF;
 END
 $student_rls$;
 

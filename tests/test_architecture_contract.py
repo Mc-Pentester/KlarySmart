@@ -27,6 +27,15 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertIn('"User_tenant_select"', sql)
         self.assertIn('"User_server_insert"', sql)
 
+    def test_attendance_records_are_tenant_scoped_and_auditable(self):
+        schema = (ROOT / "prisma/schema.prisma").read_text(encoding="utf-8")
+        migration = (ROOT / "prisma/migrations/20261210000200_attendance_records/migration.sql").read_text(encoding="utf-8")
+        self.assertIn("model AttendanceRecord", schema)
+        self.assertIn("attendanceRecords AttendanceRecord[]", schema)
+        self.assertIn('ALTER TABLE public."AttendanceRecord" ENABLE ROW LEVEL SECURITY', migration)
+        self.assertIn('ALTER TABLE public."AttendanceRecord" FORCE ROW LEVEL SECURITY', migration)
+        self.assertIn('"AttendanceRecord_tenant_isolation"', migration)
+
     def test_rls_integration_test_exists(self):
         sql = (ROOT / "tests/rls_isolation.sql").read_text(encoding="utf-8")
         self.assertIn("SET LOCAL ROLE klarysmart_runtime", sql)

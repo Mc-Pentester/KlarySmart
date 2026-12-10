@@ -9,6 +9,7 @@ import { createCampusRouteHandlers } from "../school/campuses.js";
 import { createStudentRouteHandlers } from "../school/students.js";
 import { createClassRouteHandlers } from "../school/classes.js";
 import { createAccessControlHandlers } from "../school/access-control.js";
+import { createAttendanceRouteHandlers } from "../school/attendance.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -28,12 +29,14 @@ function createRuntime() {
   const students = createStudentRouteHandlers(authService, runtimePrisma);
   const classes = createClassRouteHandlers(authService, runtimePrisma);
   const access = createAccessControlHandlers(authService, runtimePrisma);
+  const attendance = createAttendanceRouteHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
     students,
     classes,
     access,
+    attendance,
     authService,
   };
 }
@@ -94,3 +97,7 @@ export function handleAccessMemberSuspend(request: Request): Promise<Response> {
 export function handleAccessBootstrap(request: Request): Promise<Response> { return getRuntime().access.bootstrap(request); }
 
 export function handleAccessRoleUnassign(request: Request): Promise<Response> { return getRuntime().access.unassignRole(request); }
+
+export function handleAttendanceList(request: Request): Promise<Response> { return getRuntime().attendance.list(request); }
+export function handleAttendanceCreate(request: Request): Promise<Response> { return getRuntime().attendance.create(request); }
+export function handleAttendanceUpdate(request: Request): Promise<Response> { return getRuntime().attendance.update(request); }
