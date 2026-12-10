@@ -172,17 +172,30 @@ const unassignRoleRoute: TenantRoute = async (request, context, tx) => {
     WHERE rp."roleId"=${body.roleId}::uuid AND p."key" IN ('user.read','role.assign')) AS admin
   `;
   if (role[0]?.admin && member[0].status === "ACTIVE") {
-    const admins = await tx.$queryRaw<Array<{ count: number }>>`
-      SELECT COUNT(*)::int AS count FROM (
-        SELECT m."id" FROM public."Membership" m
-        JOIN public."MembershipRole" mr ON mr."organizationId"=m."organizationId" AND mr."membershipId"=m."id"
-        JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId"
-        JOIN public."Permission" p ON p."id"=rp."permissionId"
-        WHERE m."organizationId"=${context.organizationId}::uuid AND m."status"='ACTIVE'
-        GROUP BY m."id" HAVING COUNT(DISTINCT p."key") FILTER (WHERE p."key" IN ('user.read','role.assign'))=2
-      ) active_admins
+    const remainingAdmin = await tx.$queryRaw<Array<{ permissionCount: number }>>`
+      SELECT COUNT(DISTINCT p."key")::int AS "permissionCount"
+      FROM public."MembershipRole" mr
+      JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId"
+      JOIN public."Permission" p ON p."id"=rp."permissionId"
+      WHERE mr."organizationId"=${context.organizationId}::uuid
+        AND mr."membershipId"=${id}::uuid
+        AND mr."roleId"<>${body.roleId}::uuid
+        AND p."key" IN ('user.read','role.assign')
     `;
-    if ((admins[0]?.count ?? 0) <= 1) return json(409, { error: "Impossible de retirer le dernier rôle administrateur actif." });
+    const retainsAdmin = remainingAdmin[0]?.permissionCount === 2;
+    if (!retainsAdmin) {
+      const admins = await tx.$queryRaw<Array<{ count: number }>>`
+        SELECT COUNT(*)::int AS count FROM (
+          SELECT m."id" FROM public."Membership" m
+          JOIN public."MembershipRole" mr ON mr."organizationId"=m."organizationId" AND mr."membershipId"=m."id"
+          JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId"
+          JOIN public."Permission" p ON p."id"=rp."permissionId"
+          WHERE m."organizationId"=${context.organizationId}::uuid AND m."status"='ACTIVE'
+          GROUP BY m."id" HAVING COUNT(DISTINCT p."key") FILTER (WHERE p."key" IN ('user.read','role.assign'))=2
+        ) active_admins
+      `;
+      if ((admins[0]?.count ?? 0) <= 1) return json(409, { error: "Impossible de retirer le dernier accès administrateur actif." });
+    }
   }
   await tx.$queryRaw`DELETE FROM public."MembershipRole" WHERE "organizationId"=${context.organizationId}::uuid AND "membershipId"=${id}::uuid AND "roleId"=${body.roleId}::uuid`;
   await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_removed','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
@@ -198,10 +211,14 @@ function memberStatusRoute(allowedStatus: "ACTIVE" | "SUSPENDED"): TenantRoute {
   const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>`SELECT "id","status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   if (!rows.length) return json(404, { error: "Membre introuvable." });
   if (id === context.membershipId && body.status === "SUSPENDED") return json(409, { error: "Vous ne pouvez pas suspendre votre propre accès." });
-  if (body.status === "ACTIVE" && rows[0].status !== "SUSPENDED") {
-    return json(409, { error: "Seuls les membres suspendus peuvent être réactivés. Un membre ayant quitté l’établissement doit suivre un nouveau processus d’adhésion." });
+  const currentStatus = rows[0].status;
+  const validTransition =
+    (currentStatus === "ACTIVE" && body.status === "SUSPENDED") ||
+    (currentStatus === "SUSPENDED" && body.status === "ACTIVE");
+  if (!validTransition) {
+    return json(409, { error: "Transition de statut interdite. Seules les transitions ACTIVE → SUSPENDED et SUSPENDED → ACTIVE sont autorisées." });
   }
-  if (rows[0].status === "ACTIVE" && body.status === "SUSPENDED") {
+  if (currentStatus === "ACTIVE" && body.status === "SUSPENDED") {
     const activeAdmins = await tx.$queryRaw<Array<{ count: number }>>`
       SELECT COUNT(*)::int AS count FROM (
         SELECT m."id"
