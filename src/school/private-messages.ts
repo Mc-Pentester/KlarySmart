@@ -103,6 +103,8 @@ const staffRoute:TenantRoute=async(r,c,tx)=>{
   const b=await input(r);if(!b||Object.keys(b).sort().join(",")!=="body,threadId"||!uuid(b.threadId)||!validText(b.body,5000))return json(400,{error:"Conversation ou message invalide."});
   const thread=await tx.$queryRaw<Array<{id:string;parentUserId:string}>>`SELECT "id","parentUserId" FROM public."SchoolMessageThread" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.threadId}::uuid AND "status"='OPEN' FOR UPDATE`;
   if(!thread.length)return json(404,{error:"Conversation introuvable ou fermée."});
+  const parentLink=await tx.$queryRaw<Array<{active:boolean}>>`SELECT EXISTS(SELECT 1 FROM public."ParentPortalLink" WHERE "organizationId"=${c.organizationId}::uuid AND "userId"=${thread[0].parentUserId}::uuid AND "status"='ACTIVE') AS active`;
+  if(parentLink[0]?.active!==true)return json(409,{error:"Le rattachement parent est inactif. La réponse n’a pas été envoyée."});
   const id=randomUUID();await tx.$queryRaw`INSERT INTO public."SchoolMessage"("id","organizationId","threadId","senderUserId","senderType","body") VALUES (${id}::uuid,${c.organizationId}::uuid,${b.threadId}::uuid,${c.userId}::uuid,'STAFF',${b.body.trim()})`;
   await tx.$queryRaw`UPDATE public."SchoolMessageThread" SET "updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.threadId}::uuid`;
   await tx.$queryRaw`INSERT INTO public."Notification"("id","organizationId","userId","category","title","body","href","dedupeKey")
