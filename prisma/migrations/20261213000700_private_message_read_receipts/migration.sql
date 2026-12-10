@@ -1,4 +1,12 @@
 -- Phase 8: allow recipients to mark incoming private messages as read, without granting access to other columns.
+-- Existing Direction roles also receive the new communication permissions.
+INSERT INTO public."RolePermission" ("roleId","permissionId")
+SELECT r."id", p."id"
+FROM public."Role" r
+CROSS JOIN public."Permission" p
+WHERE r."key"='direction' AND p."key" IN ('message.read','message.reply')
+ON CONFLICT DO NOTHING;
+
 GRANT UPDATE ("readAt") ON public."SchoolMessage" TO klarysmart_runtime;
 
 CREATE POLICY "SchoolMessage_recipient_mark_read" ON public."SchoolMessage"
