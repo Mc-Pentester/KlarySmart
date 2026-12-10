@@ -16,6 +16,7 @@ import { createTimetableHandlers } from "../school/timetable.js";
 import { createFinanceHandlers } from "../school/finance.js";
 import { createParentPortalHandlers } from "../school/parent-portal.js";
 import { createStudentPortalHandlers } from "../school/student-portal.js";
+import { createCommunicationsHandlers } from "../school/communications.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -42,6 +43,7 @@ function createRuntime() {
   const finance = createFinanceHandlers(authService, runtimePrisma);
   const parentPortal = createParentPortalHandlers(authService, runtimePrisma);
   const studentPortal = createStudentPortalHandlers(authService, runtimePrisma);
+  const communications = createCommunicationsHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -55,6 +57,7 @@ function createRuntime() {
     finance,
     parentPortal,
     studentPortal,
+    communications,
     authService,
   };
 }
@@ -160,3 +163,10 @@ export function handleParentPortalUnlink(request: Request): Promise<Response> { 
 export function handleStudentPortalSummary(request: Request): Promise<Response> { return getRuntime().studentPortal.summary(request); }
 export function handleStudentPortalLink(request: Request): Promise<Response> { return getRuntime().studentPortal.link(request); }
 export function handleStudentPortalUnlink(request: Request): Promise<Response> { return getRuntime().studentPortal.unlink(request); }
+
+export function handleAnnouncementsList(request: Request): Promise<Response> { return getRuntime().communications.list(request); }
+export function handleAnnouncementCreate(request: Request): Promise<Response> { return getRuntime().communications.create(request); }
+export function handleAnnouncementPublish(request: Request): Promise<Response> { return getRuntime().communications.publish(request); }
+export function handleAnnouncementArchive(request: Request): Promise<Response> { return getRuntime().communications.archive(request); }
+export function handleNotificationsInbox(request: Request): Promise<Response> { return getRuntime().communications.inbox(request); }
+export function handleNotificationRead(request: Request): Promise<Response> { return getRuntime().communications.markRead(request); }
