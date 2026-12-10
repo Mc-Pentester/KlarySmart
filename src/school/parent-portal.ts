@@ -72,7 +72,7 @@ const summaryRoute: TenantRoute = async (request, context, tx) => {
   `;
   const result = [];
   for (const child of children) {
-    const [attendance, reportCards, timetable, invoices, payments, financeTotals] = await Promise.all([
+    const [attendance, reportCards, grades, timetable, invoices, payments, financeTotals] = await Promise.all([
       child.enrollmentId ? tx.$queryRaw<Array<{ date: string; status: string; reason: string | null }>>`
         SELECT "attendanceDate"::text AS "date","status","reason" FROM public."AttendanceRecord"
         WHERE "organizationId"=${context.organizationId}::uuid AND "enrollmentId"=${child.enrollmentId}::uuid
@@ -82,6 +82,16 @@ const summaryRoute: TenantRoute = async (request, context, tx) => {
         SELECT "id","period","issuedAt" FROM public."ReportCard"
         WHERE "organizationId"=${context.organizationId}::uuid AND "enrollmentId"=${child.enrollmentId}::uuid AND "status"='ISSUED'
         ORDER BY "issuedAt" DESC
+      ` : Promise.resolve([]),
+      child.enrollmentId ? tx.$queryRaw<Array<{ assessmentTitle: string; subjectName: string; period: string; heldOn: string; points: string; maxPoints: string; coefficient: string }>>`
+        SELECT a."title" AS "assessmentTitle",s."name" AS "subjectName",a."period",a."heldOn"::text AS "heldOn",
+          g."points"::text AS "points",a."maxPoints"::text AS "maxPoints",a."coefficient"::text AS "coefficient"
+        FROM public."Grade" g
+        JOIN public."Assessment" a ON a."organizationId"=g."organizationId" AND a."id"=g."assessmentId"
+        JOIN public."Subject" s ON s."organizationId"=a."organizationId" AND s."id"=a."subjectId"
+        WHERE g."organizationId"=${context.organizationId}::uuid
+          AND g."enrollmentId"=${child.enrollmentId}::uuid AND a."status"='PUBLISHED'
+        ORDER BY a."heldOn" DESC,a."title" LIMIT 100
       ` : Promise.resolve([]),
       child.enrollmentId && child.schoolClassId && child.academicYearId ? tx.$queryRaw<Array<{ id: string; weekday: number; startsAt: string; endsAt: string; subjectName: string; teacherName: string; roomName: string }>>`
         SELECT t."id",t."weekday",to_char(t."startsAt",'HH24:MI') AS "startsAt",to_char(t."endsAt",'HH24:MI') AS "endsAt",
@@ -123,7 +133,7 @@ const summaryRoute: TenantRoute = async (request, context, tx) => {
         GROUP BY i."currency" ORDER BY i."currency"
       ` : Promise.resolve([]),
     ]);
-    result.push({ ...child, attendance, reportCards, timetable, invoices, payments, financeTotals });
+    result.push({ ...child, attendance, reportCards, grades, timetable, invoices, payments, financeTotals });
   }
   return json(200, { children: result });
 };
