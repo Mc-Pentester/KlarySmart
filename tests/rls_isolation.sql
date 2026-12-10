@@ -102,7 +102,7 @@ BEGIN
   END IF;
 END $runtime$;
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
-DO $$
+DO $tenant_validation$
 BEGIN
   IF (SELECT count(*) FROM "Organization") <> 1 THEN
     RAISE EXCEPTION 'Organization RLS leaked or hid tenant A';
@@ -143,7 +143,7 @@ BEGIN
   IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
     RAISE EXCEPTION 'SyncChange RLS leaked or hid tenant A';
   END IF;
-END $;
+END $tenant_validation$;
 
 -- Notification rows can be inserted for verified tenant recipients, but each
 -- session can read and update only the notification rows addressed to its user.
