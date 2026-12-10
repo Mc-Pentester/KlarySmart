@@ -20,7 +20,7 @@ export function GradesManager(){
  useEffect(()=>{void loadClass().catch(e=>setError(e.message));},[loadClass]);
  useEffect(()=>{void loadGrades().catch(e=>setError(e.message));},[loadGrades]);
  useEffect(()=>{void loadAverages().catch(e=>setError(e.message));},[loadAverages]);
- const weightedAverage=useMemo(()=>{const valid=students.filter(x=>x.points!==null&&x.points!=="");if(!valid.length||!current)return null;const total=valid.reduce((n,x)=>n+Number(x.points),0);return (total/valid.length/current.maxPoints*20).toFixed(2);},[students,current]);
+ const weightedAverage=useMemo(()=>{const valid=students.filter(x=>x.points!==null&&x.points!=="");if(!valid.length||!current)return null;const total=valid.reduce((n,x)=>n+Number(x.points),0);return (total/valid.length/Number(current.maxPoints)*20).toFixed(2);},[students,current]);
  function changePoints(id:string,value:string){setStudents(old=>old.map(x=>x.enrollmentId===id?{...x,points:value===""?null:Number(value)}:x));}
  async function run(action:()=>Promise<void>){setBusy(true);setError("");setNotice("");try{await action();}catch(e){setError(e instanceof Error?e.message:"Opération impossible.");}finally{setBusy(false);}}
  async function createSubject(){await run(async()=>{await api("/api/school/subjects",{method:"POST",body:JSON.stringify({code:subjectCode,name:subjectName})});setSubjectCode("");setSubjectName("");await loadBase();setNotice("Matière créée.");});}
