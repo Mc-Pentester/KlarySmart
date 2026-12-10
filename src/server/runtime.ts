@@ -39,6 +39,7 @@ function createRuntime() {
     classes,
     access,
     attendance,
+    grades,
     authService,
   };
 }
