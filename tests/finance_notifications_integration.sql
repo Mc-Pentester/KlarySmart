@@ -78,7 +78,6 @@ END $invoice_opt_out$;
 SELECT set_config('app.current_user_id','92000000-0000-4000-8000-000000000003',true),
        set_config('app.current_membership_id','93000000-0000-4000-8000-000000000003',true);
 RESET ROLE;
-RESET ROLE;
 INSERT INTO public."SchoolPayment" ("id","organizationId","invoiceId","accountId","receiptNumber","amount","currency","method","receivedByUserId")
 VALUES ('a4000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','REC-TEST-001',250,'HTG','CASH','92000000-0000-4000-8000-000000000003');
 SET LOCAL ROLE klarysmart_runtime;
@@ -96,6 +95,7 @@ END $partial_payment_notification$;
 -- The final payment must generate a separate settlement notification.
 SELECT set_config('app.current_user_id','92000000-0000-4000-8000-000000000003',true),
        set_config('app.current_membership_id','93000000-0000-4000-8000-000000000003',true);
+RESET ROLE;
 INSERT INTO public."SchoolPayment" ("id","organizationId","invoiceId","accountId","receiptNumber","amount","currency","method","receivedByUserId")
 VALUES ('a4000000-0000-4000-8000-000000000002','91000000-0000-4000-8000-000000000001','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','REC-TEST-002',750,'HTG','CASH','92000000-0000-4000-8000-000000000003');
 SET LOCAL ROLE klarysmart_runtime;
