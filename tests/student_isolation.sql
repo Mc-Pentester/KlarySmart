@@ -1,12 +1,24 @@
 BEGIN;
 
+INSERT INTO public."User" ("id","email","displayName") VALUES
+ ('30000000-0000-4000-8000-000000000001','student-a@example.test','Student A'),
+ ('30000000-0000-4000-8000-000000000002','student-b@example.test','Student B');
+
 INSERT INTO public."Organization" ("id","name","slug","updatedAt") VALUES
  ('b1000000-0000-4000-8000-000000000001','Student Tenant A','student-tenant-a',now()),
  ('b1000000-0000-4000-8000-000000000002','Student Tenant B','student-tenant-b',now());
 
+INSERT INTO public."Membership" ("id","organizationId","userId","status") VALUES
+ ('b8000000-0000-4000-8000-000000000001','b1000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','ACTIVE'),
+ ('b8000000-0000-4000-8000-000000000002','b1000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','ACTIVE');
+
 INSERT INTO public."Student" ("id","organizationId","admissionNumber","firstName","lastName") VALUES
  ('b2000000-0000-4000-8000-000000000001','b1000000-0000-4000-8000-000000000001','A-001','Élève','Tenant A'),
  ('b2000000-0000-4000-8000-000000000002','b1000000-0000-4000-8000-000000000002','B-001','Élève','Tenant B');
+
+INSERT INTO public."StudentPortalLink" ("id","organizationId","studentId","userId","createdByUserId") VALUES
+ ('b9000000-0000-4000-8000-000000000001','b1000000-0000-4000-8000-000000000001','b2000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001'),
+ ('b9000000-0000-4000-8000-000000000002','b1000000-0000-4000-8000-000000000002','b2000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002');
 
 INSERT INTO public."Guardian" ("id","organizationId","firstName","lastName") VALUES
  ('b3000000-0000-4000-8000-000000000001','b1000000-0000-4000-8000-000000000001','Parent','Tenant A'),
@@ -34,14 +46,15 @@ SET LOCAL ROLE klarysmart_runtime;
 SELECT set_config('app.current_organization_id','b1000000-0000-4000-8000-000000000001',true);
 
 DO $student_rls$
-DECLARE student_count integer; guardian_count integer; link_count integer; attendance_count integer; denied boolean := false;
+DECLARE student_count integer; guardian_count integer; link_count integer; attendance_count integer; student_portal_count integer; denied boolean := false;
 BEGIN
  SELECT count(*) INTO student_count FROM public."Student";
  SELECT count(*) INTO guardian_count FROM public."Guardian";
  SELECT count(*) INTO link_count FROM public."StudentGuardian";
  SELECT count(*) INTO attendance_count FROM public."AttendanceRecord";
- IF student_count<>1 OR guardian_count<>1 OR link_count<>1 OR attendance_count<>1 THEN
-  RAISE EXCEPTION 'Student/guardian/attendance RLS leaked rows across organizations';
+ SELECT count(*) INTO student_portal_count FROM public."StudentPortalLink";
+ IF student_count<>1 OR guardian_count<>1 OR link_count<>1 OR attendance_count<>1 OR student_portal_count<>1 THEN
+  RAISE EXCEPTION 'Student/guardian/attendance/student portal RLS leaked rows across organizations';
  END IF;
 
  BEGIN
@@ -66,6 +79,14 @@ BEGIN
  EXCEPTION WHEN insufficient_privilege THEN denied:=true;
  END;
  IF NOT denied THEN RAISE EXCEPTION 'Runtime inserted an attendance record into another tenant'; END IF;
+
+ denied:=false;
+ BEGIN
+  INSERT INTO public."StudentPortalLink" ("id","organizationId","studentId","userId","createdByUserId")
+  VALUES ('b9000000-0000-4000-8000-000000000003','b1000000-0000-4000-8000-000000000002','b2000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000001');
+ EXCEPTION WHEN insufficient_privilege THEN denied:=true;
+ END;
+ IF NOT denied THEN RAISE EXCEPTION 'Runtime inserted a student portal link into another tenant'; END IF;
 END
 $student_rls$;
 
