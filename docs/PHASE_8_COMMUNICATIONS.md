@@ -24,3 +24,13 @@
 ## Validation et limites
 La CI valide les migrations, permissions, isolation tenant, API et compilation. Aucune migration de production ni aucun déploiement n'est effectué.
 La messagerie privée parent–établissement et les fournisseurs externes restent à finaliser. La validation des parcours d'annonce par rôle et les tests de bout en bout restent nécessaires.
+
+
+## Messagerie privée parents–établissement
+
+- Conversations privées initiées depuis le portail parent; le parent ne choisit jamais un destinataire arbitraire.
+- Les conversations et messages sont cloisonnés par établissement et rattachés au compte parent via un lien de portail actif.
+- Les réponses de l’établissement sont réservées aux permissions `message.read` et `message.reply`; elles créent une notification dans la boîte du parent.
+- Les échanges sont conservés dans l’application; aucun fournisseur e-mail/SMS/push externe n’est simulé.
+- API parent: `/api/portal/messages`; API établissement: `/api/school/messages`.
+- Les migrations restent dans la PR et ne sont pas appliquées à un environnement de production.

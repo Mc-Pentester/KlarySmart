@@ -19,6 +19,7 @@ import { createStudentPortalHandlers } from "../school/student-portal.js";
 import { createCommunicationsHandlers } from "../school/communications.js";
 import { createPortalCommunicationsHandler } from "../school/portal-communications.js";
 import { createNotificationPreferenceHandlers } from "../school/notification-preferences.js";
+import { createPrivateMessageHandlers } from "../school/private-messages.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -48,6 +49,7 @@ function createRuntime() {
   const communications = createCommunicationsHandlers(authService, runtimePrisma);
   const portalCommunications = createPortalCommunicationsHandler(authService, runtimePrisma);
   const notificationPreferences = createNotificationPreferenceHandlers(authService, runtimePrisma);
+  const privateMessages = createPrivateMessageHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -64,6 +66,7 @@ function createRuntime() {
     communications,
     portalCommunications,
     notificationPreferences,
+    privateMessages,
     authService,
   };
 }
@@ -181,3 +184,7 @@ export function handlePortalCommunications(request: Request): Promise<Response> 
 
 export function handleNotificationPreferencesGet(request: Request): Promise<Response> { return getRuntime().notificationPreferences.get(request); }
 export function handleNotificationPreferencesUpdate(request: Request): Promise<Response> { return getRuntime().notificationPreferences.update(request); }
+
+export function handleParentMessages(request:Request):Promise<Response>{return getRuntime().privateMessages.parent(request);}
+export function handleSchoolMessages(request:Request):Promise<Response>{return getRuntime().privateMessages.staffList(request);}
+export function handleSchoolMessageReply(request:Request):Promise<Response>{return getRuntime().privateMessages.staffReply(request);}

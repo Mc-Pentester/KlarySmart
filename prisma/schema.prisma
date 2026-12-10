@@ -559,3 +559,28 @@ model Notification {
  @@index([organizationId, userId, createdAt])
  @@index([organizationId, userId, readAt])
 }
+
+model SchoolMessageThread {
+ id String @id @default(uuid()) @db.Uuid
+ organizationId String @db.Uuid
+ parentUserId String @db.Uuid
+ subject String @db.VarChar(160)
+ status String @default("OPEN") @db.VarChar(16)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([organizationId, id])
+ @@index([organizationId, parentUserId, updatedAt])
+ @@index([organizationId, updatedAt])
+}
+model SchoolMessage {
+ id String @id @default(uuid()) @db.Uuid
+ organizationId String @db.Uuid
+ threadId String @db.Uuid
+ senderUserId String @db.Uuid
+ senderType String @db.VarChar(8)
+ body String @db.VarChar(5000)
+ readAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([organizationId, id])
+ @@index([organizationId, threadId, createdAt])
+}
