@@ -26,6 +26,7 @@ const DIRECTION_PERMISSIONS = [
   "report.academic.read", "report.attendance.read", "report.financial.read", "report.export",
   "user.read", "user.invite", "user.update", "user.suspend",
   "role.read", "role.create", "role.update", "role.assign", "audit.read",
+  "sync.read", "sync.push", "sync.pull",
 ] as const;
 
 function json(status: number, body: unknown): Response {
