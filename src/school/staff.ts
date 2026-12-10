@@ -101,10 +101,10 @@ function createRoute():TenantRoute {
   const rows=await tx.$queryRaw<StaffRow[]> `
    INSERT INTO public."StaffMember" ("id","organizationId","campusId","employeeNumber","firstName","lastName","email","phone","position","department","hireDate")
    VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${campusId}::uuid,${employeeNumber},${firstName},${lastName},${email},${phone},${position},${department},${hireDate}::date)
-   ON CONFLICT ("organizationId","employeeNumber") DO NOTHING
+   ON CONFLICT DO NOTHING
    RETURNING "id","employeeNumber","firstName","lastName","email","phone","position","department","hireDate","status"::text AS "status","campusId","createdAt","updatedAt"
   `;
-  if(!rows.length)return json(409,{error:"Ce matricule existe déjà dans cet établissement."});
+  if(!rows.length)return json(409,{error:"Ce matricule ou cette adresse e-mail existe déjà dans cet établissement."});
   return json(201,{staffMember:rows[0]});
  };
 }
