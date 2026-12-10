@@ -125,10 +125,15 @@ BEGIN
   IF (SELECT count(*) FROM "MembershipRole") <> 1 THEN
     RAISE EXCEPTION 'Tenant A can see another tenant membership-role link';
   END IF;
-  IF (SELECT count(*) FROM "Permission") <> 73
+  IF (SELECT count(*) FROM "Permission") <> 78
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'campus.read')
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'student.read')
-     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'grade.publish') THEN
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'grade.publish')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'announcement.read')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'announcement.create')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'announcement.publish')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'notification.read')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'notification.update') THEN
     RAISE EXCEPTION 'Global permission catalog should be complete and readable';
   END IF;
   IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
