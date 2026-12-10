@@ -1,7 +1,7 @@
 "use client";
 import {useCallback,useEffect,useState} from "react";
 type RefItem={id:string;name:string;code?:string;gradeLevel?:string;academicYearId?:string;academicYearName?:string;status?:string;firstName?:string;lastName?:string;active?:boolean;capacity?:number|null};
-type Slot={id:string;schoolClassId:string;subjectId:string;teacherId:string;classroomId:string;className:string;subjectName:string;teacherName:string;roomName:string;weekday:number;startsAt:string;endsAt:string};
+type Slot={id:string;academicYearId:string;schoolClassId:string;subjectId:string;teacherId:string;classroomId:string;className:string;subjectName:string;teacherName:string;roomName:string;weekday:number;startsAt:string;endsAt:string};
 const days=["","Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi"];
 async function api(url:string,init?:RequestInit){const r=await fetch(url,{...init,headers:{...(init?.body?{"Content-Type":"application/json"}:{}),...init?.headers},cache:"no-store"});const b=await r.json().catch(()=>({}));if(!r.ok)throw new Error(b.error||"Erreur de traitement.");return b;}
 export function TimetableManager(){
