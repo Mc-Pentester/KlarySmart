@@ -37,6 +37,8 @@ const closeYear:TenantRoute=async(r,c,tx)=>{
  const id=idFrom(r,"academic-years");if(!id)return json(400,{error:"Identifiant invalide."});
  const b=await body(r);if(!b||Object.keys(b).length!==1||!(b.status==="CLOSED"||b.status==="ACTIVE"))return json(400,{error:"Statut d'année scolaire invalide."});
  if(b.status==="ACTIVE"){
+  // Serialize activations per organization so concurrent requests cannot race the partial unique index.
+  await tx.$queryRaw<unknown[]> `SELECT pg_advisory_xact_lock(hashtextextended(${c.organizationId}, 0))`;
   const target=await tx.$queryRaw<Array<{id:string;status:string}>> `SELECT "id","status"::text AS "status" FROM public."AcademicYear" WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid FOR UPDATE`;
   if(!target.length)return json(404,{error:"Année scolaire introuvable."});
   if(target[0].status==="ACTIVE")return json(200,{academicYear:target[0]});
