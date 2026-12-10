@@ -8,6 +8,16 @@ DECLARE
   assessment_status public."AssessmentStatus";
   assessment_max numeric(7,2);
 BEGIN
+  IF TG_OP = 'UPDATE' AND (
+    NEW."organizationId" <> OLD."organizationId"
+    OR NEW."assessmentId" <> OLD."assessmentId"
+    OR NEW."enrollmentId" <> OLD."enrollmentId"
+    OR NEW."schoolClassId" <> OLD."schoolClassId"
+    OR NEW."academicYearId" <> OLD."academicYearId"
+  ) THEN
+    RAISE EXCEPTION 'Grade ownership and academic scope are immutable' USING ERRCODE = '23514';
+  END IF;
+
   IF TG_OP = 'DELETE' THEN
     SELECT a."status", a."maxPoints"
       INTO assessment_status, assessment_max
