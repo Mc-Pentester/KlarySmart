@@ -57,3 +57,32 @@ test("initial Direction bootstrap refuses an organization with multiple active m
   assert.equal(f.statements.some(sql => sql.includes('INSERT INTO public."Role"')), false);
   assert.equal(f.statements.some(sql => sql.includes('INSERT INTO public."MembershipRole"')), false);
 });
+
+test("an active member cannot be suspended when they are the last effective administrator", async () => {
+  const statements: string[] = [];
+  const tx: TenantTransaction = {
+    async $queryRaw<T>(strings: TemplateStringsArray): Promise<T> {
+      const sql = strings.join(" ");
+      statements.push(sql);
+      if (sql.includes('FROM public."Membership" AS m')) return [{ id: principal.membershipId }] as T;
+      if (sql.includes('COUNT(DISTINCT permission."key")')) return [{ grantedCount: 1 }] as T;
+      if (sql.includes('SELECT "id","status" FROM public."Membership"')) return [{ id: principal.membershipId, status: "ACTIVE" }] as T;
+      if (sql.includes("active_admins")) return [{ count: 1 }] as T;
+      if (sql.includes('"permissionCount"')) return [{ permissionCount: 2 }] as T;
+      return [] as T;
+    },
+  };
+  const database: TenantDatabase = {
+    async $transaction<T>(callback: (transaction: TenantTransaction) => Promise<T>): Promise<T> {
+      return callback(tx);
+    },
+  };
+  const handlers = createAccessControlHandlers({ async authenticate() { return principal; } }, database);
+  const response = await handlers.suspendMember(new Request("https://school.example/api/school/access/members/" + principal.membershipId, {
+    method: "PATCH",
+    headers: { Cookie: `__Host-klarysmart_session=${token}`, Origin: "https://school.example", "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "SUSPENDED" }),
+  }));
+  assert.equal(response.status, 409);
+  assert.equal(statements.some(sql => sql.includes('UPDATE public."Membership"')), false);
+});
