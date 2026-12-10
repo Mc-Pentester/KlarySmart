@@ -48,7 +48,7 @@ async function readBody(request: Request): Promise<JsonObject | null> {
 }
 function uuid(value: unknown): value is string { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
 function roleId(request: Request): string | null { const m = new URL(request.url).pathname.match(/\/roles\/([0-9a-f-]{36})\/?$/i); return m && uuid(m[1]) ? m[1] : null; }
-function memberId(request: Request): string | null { const m = new URL(request.url).pathname.match(/\/members\/([0-9a-f-]{36})(?:\/roles)?\/?$/i); return m && uuid(m[1]) ? m[1] : null; }
+function memberId(request: Request): string | null { const m = new URL(request.url).pathname.match(/\/members\/([0-9a-f-]{36})(?:\/roles|\/suspend)?\/?$/i); return m && uuid(m[1]) ? m[1] : null; }
 
 const listRoute: TenantRoute = async (_request, context, tx) => {
   const [members, roles, permissions] = await Promise.all([
