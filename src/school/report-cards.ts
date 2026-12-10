@@ -29,7 +29,7 @@ async function preview(tx:Parameters<TenantRoute>[2],org:string,b:Body){
    jsonb_agg(jsonb_build_object('comment',"comment") ORDER BY "id") FILTER (WHERE "comment" IS NOT NULL AND length(trim("comment"))>0) AS comments
   FROM published GROUP BY "enrollmentId","subjectId"
  ), totals AS (
-  SELECT "enrollmentId",round(sum(average*coefficient)/nullif(sum(coefficient),0),2) AS overall,count(*)::int AS count
+  SELECT "enrollmentId",round(sum(average*coefficient)/nullif(sum(coefficient),0),2) AS overall,sum("count")::int AS count
   FROM subject_avg GROUP BY "enrollmentId"
  )
  SELECT e."id" AS "enrollmentId",st."id" AS "studentId",st."admissionNumber",st."firstName",st."lastName",
