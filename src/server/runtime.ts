@@ -7,6 +7,7 @@ import { PrismaAuthRepository } from "../auth/prisma-repository.js";
 import { PostgresLoginRateLimiter } from "../auth/postgres-rate-limiter.js";
 import { createCampusRouteHandlers } from "../school/campuses.js";
 import { createStudentRouteHandlers } from "../school/students.js";
+import { createClassRouteHandlers } from "../school/classes.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -24,10 +25,12 @@ function createRuntime() {
   const authPrisma = new PrismaClient({ datasources: { db: { url: authDatabaseUrl } } });
   const authService = new AuthService(new PrismaAuthRepository(authPrisma), new PostgresLoginRateLimiter(authPrisma));
   const students = createStudentRouteHandlers(authService, runtimePrisma);
+  const classes = createClassRouteHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
     students,
+    classes,
     authService,
   };
 }
@@ -68,3 +71,13 @@ export async function requireServerSession(): Promise<void> {
     redirect("/connexion");
   }
 }
+
+export function handleAcademicYearsList(request:Request):Promise<Response>{return getRuntime().classes.yearsList(request);}
+export function handleAcademicYearCreate(request:Request):Promise<Response>{return getRuntime().classes.yearCreate(request);}
+export function handleAcademicYearClose(request:Request):Promise<Response>{return getRuntime().classes.yearClose(request);}
+export function handleClassesList(request:Request):Promise<Response>{return getRuntime().classes.classesList(request);}
+export function handleClassCreate(request:Request):Promise<Response>{return getRuntime().classes.classCreate(request);}
+export function handleClassUpdate(request:Request):Promise<Response>{return getRuntime().classes.classUpdate(request);}
+export function handleEnrollmentsList(request:Request):Promise<Response>{return getRuntime().classes.enrollmentsList(request);}
+export function handleEnrollmentCreate(request:Request):Promise<Response>{return getRuntime().classes.enrollmentCreate(request);}
+export function handleEnrollmentWithdraw(request:Request):Promise<Response>{return getRuntime().classes.enrollmentWithdraw(request);}

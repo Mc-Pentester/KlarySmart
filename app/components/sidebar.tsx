@@ -6,7 +6,8 @@ const navigation = [
   { title: "Présences", href: "/presences", icon: "◷" },
   { title: "Notes & évaluations", href: "/notes", icon: "▤" },
   { title: "Finances", href: "/finances", icon: "＄" },
-  { title: "Campus & classes", href: "/campus", icon: "⌂" },
+  { title: "Campus", href: "/campus", icon: "⌂" },
+  { title: "Classes & affectations", href: "/classes", icon: "▦" },
 ];
 
 export function Sidebar() {
