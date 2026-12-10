@@ -5,9 +5,8 @@
 2. Boîte de notifications : centre parent/élève, compteur non lu, lecture et marquage comme lu.
 3. Événements automatiques transactionnels : absences, publication d'évaluations et émission de bulletins; notifications dédupliquées pour les comptes parent/élève actifs.
 4. Préférences personnelles : activation/désactivation par annonces, présence, résultats, finances et système, limitées à l'utilisateur et à l'établissement actifs.
-5. Préférences personnelles : activation/désactivation par annonces, présence, résultats, finances et système, limitées à l'utilisateur et à l'établissement actifs.
-6. Interface établissement : création de brouillons, ciblage parents/élèves, publication et archivage avec confirmation et compteur de notifications.
-7. Fonctionnement local-first : aucun faux envoi email/SMS/push ou fournisseur externe simulé.
+5. Interface établissement : création de brouillons, ciblage parents/élèves, publication et archivage avec confirmation et compteur de notifications.
+6. Fonctionnement local-first : aucun faux envoi email/SMS/push ou fournisseur externe simulé.
 
 ## Sécurité
 - Authentification serveur, contexte tenant issu de la session, réponses no-store.
