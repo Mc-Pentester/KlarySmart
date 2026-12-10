@@ -105,18 +105,20 @@ const publish: TenantRoute = async (request, context, tx) => {
   if (announcement.status !== "DRAFT") return json(409, { error: "Seul un brouillon peut être publié." });
   if (announcement.expiresAt && announcement.expiresAt.getTime() <= Date.now()) return json(400, { error: "Date d’expiration dépassée." });
   const recipients = await tx.$queryRaw<Array<{ userId: string }>>`
-    SELECT DISTINCT targets."userId" FROM (
-      SELECT "userId" FROM public."ParentPortalLink"
+    SELECT DISTINCT ON (targets."userId") targets."userId", targets."href" FROM (
+      SELECT "userId", '/portail/parents'::text AS "href", 1 AS priority
+      FROM public."ParentPortalLink"
       WHERE "organizationId" = ${context.organizationId}::uuid AND "status" = 'ACTIVE'
         AND ${announcement.audience} IN ('ALL_FAMILIES','PARENTS')
-      UNION
-      SELECT "userId" FROM public."StudentPortalLink"
+      UNION ALL
+      SELECT "userId", '/portail/eleves'::text AS "href", 2 AS priority
+      FROM public."StudentPortalLink"
       WHERE "organizationId" = ${context.organizationId}::uuid AND "status" = 'ACTIVE'
         AND ${announcement.audience} IN ('ALL_FAMILIES','STUDENTS')
     ) targets
     JOIN public."Membership" membership ON membership."organizationId" = ${context.organizationId}::uuid
       AND membership."userId" = targets."userId" AND membership."status" = 'ACTIVE'
-    ORDER BY targets."userId"
+    ORDER BY targets."userId", targets.priority
   `;
   await tx.$queryRaw`
     UPDATE public."Announcement" SET "status" = 'PUBLISHED',"publishedAt" = now(),"updatedAt" = now()
@@ -127,7 +129,7 @@ const publish: TenantRoute = async (request, context, tx) => {
       INSERT INTO public."Notification"("id","organizationId","userId","announcementId","category","title","body","href","dedupeKey")
       VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${recipient.userId}::uuid,
         ${announcement.id}::uuid,'ANNOUNCEMENT',${announcement.title},${announcement.body.slice(0, 500)},
-        '/portal/annonces',${'announcement:' + announcement.id + ':' + recipient.userId})
+        ${recipient.href},${'announcement:' + announcement.id + ':' + recipient.userId})
       ON CONFLICT ("organizationId","userId","dedupeKey") WHERE "dedupeKey" IS NOT NULL DO NOTHING
     `;
   }
