@@ -67,3 +67,10 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."StudentEnrollment" TO klarysmart_r
 
 -- Attendance records are tenant-scoped and protected by RLS and attendance permissions.
 GRANT SELECT, INSERT, UPDATE ON TABLE public."AttendanceRecord" TO klarysmart_runtime;
+
+-- Subjects, class assignments, assessments and grades are tenant-scoped.
+-- Publication and score invariants are additionally enforced by PostgreSQL triggers.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."Subject" TO klarysmart_runtime;
+GRANT SELECT, INSERT, DELETE ON TABLE public."ClassSubject" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."Assessment" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."Grade" TO klarysmart_runtime;
