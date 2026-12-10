@@ -21,6 +21,7 @@ const origin = "https://school.example.test";
 
 type FixtureOptions = {
   permissionCount?: number;
+  existingGrades?: number;
   assessmentStatus?: string;
   maxPoints?: number;
   roster?: string[];
@@ -34,6 +35,7 @@ function fixture(options: FixtureOptions = {}) {
   const inserted: string[] = [];
   const opts = {
     permissionCount: 1,
+    existingGrades: 0,
     assessmentStatus: "DRAFT",
     maxPoints: 20,
     roster: [enrollmentA, enrollmentB],
@@ -48,6 +50,7 @@ function fixture(options: FixtureOptions = {}) {
       queries.push(query);
       values.push(params);
       if (query.includes("set_config")) return [] as T;
+      if (query.includes("COUNT(*)::int AS \"count\"") && query.includes("FROM public.\"Grade\"")) return [{ count: opts.existingGrades }] as T;
       if (query.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (query.includes('FROM public."MembershipRole"')) return [{ grantedCount: opts.permissionCount }] as T;
       if (query.includes('FROM public."SchoolClass" cl')) return (opts.classExists ? [{ id: classId }] : []) as T;
@@ -173,6 +176,13 @@ test("subject creation rejects foreign-origin requests", async () => {
   const response = await f.handlers.subjectCreate(request("POST", "/api/school/subjects", { code: "MAT", name: "Mathématiques" }, "https://attacker.example"));
   assert.equal(response.status, 403);
   assert.equal(f.inserted.includes("subject"), false);
+});
+
+test("editing saved grades requires grade.update rather than grade.create", async () => {
+  const f = fixture({ existingGrades: 1, permissionCount: 1 });
+  const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
+  assert.equal(response.status, 200);
+  assert.ok(f.queries.some((q) => q.includes('permission."key" = ANY')));
 });
 
 test("grade endpoints fail closed when the membership lacks permission", async () => {
