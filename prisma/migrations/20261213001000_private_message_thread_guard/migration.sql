@@ -19,6 +19,7 @@ BEGIN
 
   IF NEW."status" IS DISTINCT FROM OLD."status" THEN
     IF OLD."status" <> 'OPEN' OR NEW."status" <> 'CLOSED'
+       OR NULLIF(current_setting('app.current_user_id', true), '')::uuid = OLD."parentUserId"
        OR NOT EXISTS (
          SELECT 1
          FROM public."MembershipRole" mr
@@ -42,6 +43,10 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+GRANT USAGE ON SCHEMA public TO klarysmart_auth_definer;
+GRANT SELECT ON public."MembershipRole", public."Role",
+  public."RolePermission", public."Permission" TO klarysmart_auth_definer;
 
 ALTER FUNCTION public.guard_school_message_thread_update()
   OWNER TO klarysmart_auth_definer;
