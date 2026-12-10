@@ -13,7 +13,7 @@ function fixture(permissionCount=2){
  const db:TenantDatabase={$transaction:async<T>(callback:(transaction:TenantTransaction)=>Promise<T>)=>callback(tx)};
  return {handlers:createReportCardHandlers({authenticate:async()=>principal},db),queries};
 }
-function req(method:string,path:string,payload?:unknown,requestOrigin=origin){return new Request(origin+path,{method,headers:{Cookie:cookie,...(payload===undefined?{}:{"Content-Type":"application/json",Origin:requestOrigin})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});}
+function req(method:string,path:string,payload?:unknown,requestOrigin=origin){return new Request(origin+path,{method,headers:{Cookie:cookie,Origin:requestOrigin,...(payload===undefined?{}:{"Content-Type":"application/json"})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});}
 const valid={classId:"70000000-0000-4000-8000-000000000001",academicYearId:"60000000-0000-4000-8000-000000000001",period:"Trimestre 1"};
 
 test("report-card issuance rejects a foreign origin before database writes",async()=>{const f=fixture();const response=await f.handlers.issue(req("POST","/api/school/report-cards",valid,"https://attacker.example"));assert.equal(response.status,403);});
