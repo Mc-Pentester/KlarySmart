@@ -1,4 +1,5 @@
 import {handleFinanceDashboard,handleFinanceAccountCreate,handleFinanceFeeCreate,handleFinanceInvoiceCreate,handleFinancePaymentCreate,handleFinanceExpenseCreate} from "@/src/server/runtime";
+export const runtime="nodejs";
 export const dynamic="force-dynamic";
 export async function GET(r:Request){return handleFinanceDashboard(r);}
 export async function POST(r:Request){
