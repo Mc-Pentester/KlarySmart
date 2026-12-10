@@ -13,8 +13,8 @@
     "db:generate": "prisma generate",
     "db:migrate:deploy": "prisma migrate deploy",
     "test:architecture": "python -m unittest discover -s tests -v",
-    "test:auth": "tsx --test tests/authentication.test.ts tests/authentication_http.test.ts tests/tenant_context.test.ts tests/permissions.test.ts tests/campuses.test.ts tests/postgres_rate_limiter.test.ts tests/students.test.ts tests/classes.test.ts tests/class_enrollment.test.ts",
-    "typecheck": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --types node src/auth/crypto.ts src/auth/postgres-rate-limiter.ts src/auth/service.ts src/auth/http.ts src/auth/tenant-context.ts src/auth/permissions.ts tests/authentication.test.ts tests/authentication_http.test.ts tests/tenant_context.test.ts tests/permissions.test.ts src/auth/prisma-repository.ts src/school/campuses.ts src/school/students.ts tests/campuses.test.ts tests/postgres_rate_limiter.test.ts tests/students.test.ts src/school/classes.ts tests/classes.test.ts tests/class_enrollment.test.ts",
+    "test:auth": "tsx --test tests/authentication.test.ts tests/authentication_http.test.ts tests/tenant_context.test.ts tests/permissions.test.ts tests/campuses.test.ts tests/postgres_rate_limiter.test.ts tests/students.test.ts tests/classes.test.ts tests/class_enrollment.test.ts tests/access_control.test.ts",
+    "typecheck": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --types node src/auth/crypto.ts src/auth/postgres-rate-limiter.ts src/auth/service.ts src/auth/http.ts src/auth/tenant-context.ts src/auth/permissions.ts tests/authentication.test.ts tests/authentication_http.test.ts tests/tenant_context.test.ts tests/permissions.test.ts src/auth/prisma-repository.ts src/school/campuses.ts src/school/students.ts tests/campuses.test.ts tests/postgres_rate_limiter.test.ts tests/students.test.ts src/school/classes.ts src/school/access-control.ts tests/classes.test.ts tests/class_enrollment.test.ts tests/access_control.test.ts",
     "check": "npm run db:validate && npm run typecheck && npm run test:auth && npm run test:architecture"
   },
   "dependencies": {

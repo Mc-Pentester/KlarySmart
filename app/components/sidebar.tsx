@@ -11,6 +11,7 @@ const navigation=[
  {title:"Finances",href:"/finances",icon:"＄"},
  {title:"Campus",href:"/campus",icon:"⌂"},
  {title:"Classes & affectations",href:"/classes",icon:"▦"},
+ {title:"Utilisateurs & accès",href:"/utilisateurs",icon:"♧"},
 ];
 export function Sidebar(){
  const pathname=usePathname();const [online,setOnline]=useState(true);

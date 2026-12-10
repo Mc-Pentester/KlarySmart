@@ -8,6 +8,7 @@ import { PostgresLoginRateLimiter } from "../auth/postgres-rate-limiter.js";
 import { createCampusRouteHandlers } from "../school/campuses.js";
 import { createStudentRouteHandlers } from "../school/students.js";
 import { createClassRouteHandlers } from "../school/classes.js";
+import { createAccessControlHandlers } from "../school/access-control.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -26,11 +27,13 @@ function createRuntime() {
   const authService = new AuthService(new PrismaAuthRepository(authPrisma), new PostgresLoginRateLimiter(authPrisma));
   const students = createStudentRouteHandlers(authService, runtimePrisma);
   const classes = createClassRouteHandlers(authService, runtimePrisma);
+  const access = createAccessControlHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
     students,
     classes,
+    access,
     authService,
   };
 }
@@ -81,3 +84,13 @@ export function handleClassUpdate(request:Request):Promise<Response>{return getR
 export function handleEnrollmentsList(request:Request):Promise<Response>{return getRuntime().classes.enrollmentsList(request);}
 export function handleEnrollmentCreate(request:Request):Promise<Response>{return getRuntime().classes.enrollmentCreate(request);}
 export function handleEnrollmentWithdraw(request:Request):Promise<Response>{return getRuntime().classes.enrollmentWithdraw(request);}
+
+export function handleAccessList(request: Request): Promise<Response> { return getRuntime().access.list(request); }
+export function handleAccessRoleCreate(request: Request): Promise<Response> { return getRuntime().access.createRole(request); }
+export function handleAccessRoleUpdate(request: Request): Promise<Response> { return getRuntime().access.updateRole(request); }
+export function handleAccessRoleAssign(request: Request): Promise<Response> { return getRuntime().access.assignRole(request); }
+export function handleAccessMemberUpdate(request: Request): Promise<Response> { return getRuntime().access.updateMember(request); }
+export function handleAccessMemberSuspend(request: Request): Promise<Response> { return getRuntime().access.suspendMember(request); }
+export function handleAccessBootstrap(request: Request): Promise<Response> { return getRuntime().access.bootstrap(request); }
+
+export function handleAccessRoleUnassign(request: Request): Promise<Response> { return getRuntime().access.unassignRole(request); }
