@@ -17,7 +17,7 @@ async function api(url: string, init?: RequestInit) {
 export function AttendanceManager() {
   const [classes,setClasses] = useState<SchoolClass[]>([]);
   const [classId,setClassId] = useState("");
-  const [date,setDate] = useState(localDate);
+  const [date,setDate] = useState("");
   const [rows,setRows] = useState<AttendanceRow[]>([]);
   const [draft,setDraft] = useState<DraftRow[]>([]);
   const [summary,setSummary] = useState<Summary>({total:0,present:0,absent:0,late:0,excused:0,unmarked:0});
@@ -28,7 +28,7 @@ export function AttendanceManager() {
   const [isOnline,setIsOnline] = useState(true);
   const [hasSheet,setHasSheet] = useState(false);
   const [history,setHistory] = useState<AttendanceRow[]>([]);
-  const [historyDate,setHistoryDate] = useState(localDate);
+  const [historyDate,setHistoryDate] = useState("");
 
   const loadClasses = useCallback(async () => {
     const data = await api("/api/school/classes?limit=1000");
@@ -51,7 +51,7 @@ export function AttendanceManager() {
     finally { setLoading(false); }
   }, [classId,date]);
 
-  useEffect(() => { const update=()=>setIsOnline(navigator.onLine); update(); window.addEventListener("online",update); window.addEventListener("offline",update); return ()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);}; }, []);
+  useEffect(() => { const today=localDate(); setDate(current=>current||today); setHistoryDate(current=>current||today); const update=()=>setIsOnline(navigator.onLine); update(); window.addEventListener("online",update); window.addEventListener("offline",update); return ()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);}; }, []);
   useEffect(() => { void loadClasses().catch(e=>setError(e instanceof Error?e.message:"Chargement impossible.")); }, [loadClasses]);
   useEffect(() => { void loadSheet(); }, [loadSheet]);
 
