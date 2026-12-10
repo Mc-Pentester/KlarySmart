@@ -292,3 +292,50 @@ test("repeated role assignment does not create a duplicate audit event", async (
   assert.equal(payload.unchanged, true);
   assert.equal(f.statements.some(sql => sql.includes("'membership.role_assigned'")), false);
 });
+
+
+test("INVITED membership cannot be suspended through the status endpoint", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "id","status" FROM public."Membership"')) return [{ id: "40000000-0000-4000-8000-000000000002", status: "INVITED" }];
+    return [];
+  });
+  const response = await f.handlers.suspendMember(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002/suspend",
+    "PATCH",
+    { status: "SUSPENDED" },
+  ));
+  assert.equal(response.status, 409);
+  assert.equal(f.statements.some(sql => sql.includes('UPDATE public."Membership"')), false);
+});
+
+test("LEFT membership cannot be suspended through the status endpoint", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "id","status" FROM public."Membership"')) return [{ id: "40000000-0000-4000-8000-000000000002", status: "LEFT" }];
+    return [];
+  });
+  const response = await f.handlers.suspendMember(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002/suspend",
+    "PATCH",
+    { status: "SUSPENDED" },
+  ));
+  assert.equal(response.status, 409);
+  assert.equal(f.statements.some(sql => sql.includes('UPDATE public."Membership"')), false);
+});
+
+test("removing one admin role is allowed when the member retains admin grants through another role", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
+    if (sql.includes('SELECT "roleId" AS id FROM public."MembershipRole"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    if (sql.includes("AS admin")) return [{ admin: true }];
+    if (sql.includes('AND mr."roleId"<>${body.roleId}::uuid')) return [{ permissionCount: 2 }];
+    return [];
+  });
+  const response = await f.handlers.unassignRole(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002/roles",
+    "DELETE",
+    { roleId: "50000000-0000-4000-8000-000000000001" },
+  ));
+  assert.equal(response.status, 200);
+  assert.ok(f.statements.some(sql => sql.includes('AND mr."roleId"<>${body.roleId}::uuid')));
+  assert.ok(f.statements.some(sql => sql.includes('DELETE FROM public."MembershipRole"')));
+});
