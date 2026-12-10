@@ -525,3 +525,37 @@ model ReportCard {
   @@unique([organizationId, enrollmentId, academicYearId, period])
   @@index([organizationId, academicYearId, period, status])
 }
+
+model Announcement {
+ id String @id @default(uuid()) @db.Uuid
+ organizationId String @db.Uuid
+ authorUserId String @db.Uuid
+ title String @db.VarChar(160)
+ body String @db.VarChar(10000)
+ audience String @db.VarChar(20)
+ status String @default("DRAFT") @db.VarChar(16)
+ publishedAt DateTime?
+ expiresAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([organizationId, id])
+ @@index([organizationId, status, publishedAt])
+ @@index([organizationId, expiresAt])
+}
+
+model Notification {
+ id String @id @default(uuid()) @db.Uuid
+ organizationId String @db.Uuid
+ userId String @db.Uuid
+ announcementId String? @db.Uuid
+ category String @db.VarChar(32)
+ title String @db.VarChar(160)
+ body String @db.VarChar(500)
+ href String? @db.VarChar(500)
+ dedupeKey String? @db.VarChar(180)
+ readAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([organizationId, id])
+ @@index([organizationId, userId, createdAt])
+ @@index([organizationId, userId, readAt])
+}
