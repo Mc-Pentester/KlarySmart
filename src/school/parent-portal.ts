@@ -58,33 +58,72 @@ const unlinkRoute: TenantRoute = async (request, context, tx) => {
 
 const summaryRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "GET") return json(405, { error: "Méthode non autorisée." });
-  const children = await tx.$queryRaw<Array<{ studentId: string; firstName: string; lastName: string; admissionNumber: string; enrollmentId: string | null; className: string | null; academicYear: string | null }>>`
+  const children = await tx.$queryRaw<Array<{ studentId: string; firstName: string; lastName: string; admissionNumber: string; enrollmentId: string | null; schoolClassId: string | null; academicYearId: string | null; className: string | null; academicYear: string | null }>>`
     SELECT DISTINCT s."id" AS "studentId",s."firstName",s."lastName",s."admissionNumber",
-      e."id" AS "enrollmentId",cl."name" AS "className",ay."name" AS "academicYear"
+      e."id" AS "enrollmentId",e."schoolClassId",e."academicYearId",cl."name" AS "className",ay."name" AS "academicYear"
     FROM public."ParentPortalLink" l
     JOIN public."StudentGuardian" sg ON sg."organizationId"=l."organizationId" AND sg."guardianId"=l."guardianId"
     JOIN public."Student" s ON s."organizationId"=sg."organizationId" AND s."id"=sg."studentId"
     LEFT JOIN public."StudentEnrollment" e ON e."organizationId"=s."organizationId" AND e."studentId"=s."id" AND e."status"='ACTIVE'
+    LEFT JOIN public."AcademicYear" ay ON ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId" AND ay."status"='ACTIVE'
     LEFT JOIN public."SchoolClass" cl ON cl."organizationId"=e."organizationId" AND cl."id"=e."schoolClassId"
-    LEFT JOIN public."AcademicYear" ay ON ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId"
     WHERE l."organizationId"=${context.organizationId}::uuid AND l."userId"=${context.userId}::uuid AND l."status"='ACTIVE'
     ORDER BY s."lastName",s."firstName"
   `;
   const result = [];
   for (const child of children) {
-    const [attendance, reportCards] = await Promise.all([
+    const [attendance, reportCards, timetable, invoices, payments, financeTotals] = await Promise.all([
       child.enrollmentId ? tx.$queryRaw<Array<{ date: string; status: string; reason: string | null }>>`
         SELECT "attendanceDate"::text AS "date","status","reason" FROM public."AttendanceRecord"
         WHERE "organizationId"=${context.organizationId}::uuid AND "enrollmentId"=${child.enrollmentId}::uuid
         ORDER BY "attendanceDate" DESC LIMIT 20
       ` : Promise.resolve([]),
-      child.enrollmentId ? tx.$queryRaw<Array<{ id: string; period: string; issuedAt: Date | string; snapshot: unknown }>>`
-        SELECT "id","period","issuedAt","snapshot" FROM public."ReportCard"
+      child.enrollmentId ? tx.$queryRaw<Array<{ id: string; period: string; issuedAt: Date | string }>>`
+        SELECT "id","period","issuedAt" FROM public."ReportCard"
         WHERE "organizationId"=${context.organizationId}::uuid AND "enrollmentId"=${child.enrollmentId}::uuid AND "status"='ISSUED'
         ORDER BY "issuedAt" DESC
       ` : Promise.resolve([]),
+      child.enrollmentId && child.schoolClassId && child.academicYearId ? tx.$queryRaw<Array<{ id: string; weekday: number; startsAt: string; endsAt: string; subjectName: string; teacherName: string; roomName: string }>>`
+        SELECT t."id",t."weekday",to_char(t."startsAt",'HH24:MI') AS "startsAt",to_char(t."endsAt",'HH24:MI') AS "endsAt",
+          s."name" AS "subjectName",concat(st."firstName",' ',st."lastName") AS "teacherName",room."name" AS "roomName"
+        FROM public."TimetableSlot" t
+        JOIN public."AcademicYear" ay ON ay."organizationId"=t."organizationId" AND ay."id"=t."academicYearId" AND ay."status"='ACTIVE'
+        JOIN public."Subject" s ON s."organizationId"=t."organizationId" AND s."id"=t."subjectId"
+        JOIN public."TeachingStaff" st ON st."organizationId"=t."organizationId" AND st."id"=t."teacherId"
+        JOIN public."Classroom" room ON room."organizationId"=t."organizationId" AND room."id"=t."classroomId"
+        WHERE t."organizationId"=${context.organizationId}::uuid
+          AND t."schoolClassId"=${child.schoolClassId}::uuid AND t."academicYearId"=${child.academicYearId}::uuid
+        ORDER BY t."weekday",t."startsAt"
+      ` : Promise.resolve([]),
+      child.enrollmentId ? tx.$queryRaw<Array<{ id: string; invoiceNumber: string; feeName: string; amount: string; currency: string; dueDate: string | null; status: string; paid: string; balance: string }>>`
+        SELECT i."id",i."invoiceNumber",f."name" AS "feeName",i."amount"::text AS "amount",i."currency",
+          i."dueDate"::text AS "dueDate",i."status",
+          COALESCE(p."paid",0)::text AS "paid",(i."amount"-COALESCE(p."paid",0))::text AS "balance"
+        FROM public."StudentInvoice" i
+        JOIN public."SchoolFee" f ON f."organizationId"=i."organizationId" AND f."id"=i."feeId"
+        LEFT JOIN LATERAL (SELECT SUM(sp."amount") AS "paid" FROM public."SchoolPayment" sp
+          WHERE sp."organizationId"=i."organizationId" AND sp."invoiceId"=i."id") p ON true
+        WHERE i."organizationId"=${context.organizationId}::uuid AND i."enrollmentId"=${child.enrollmentId}::uuid AND i."status"<>'VOID'
+        ORDER BY i."dueDate" NULLS LAST,i."createdAt" DESC
+      ` : Promise.resolve([]),
+      child.enrollmentId ? tx.$queryRaw<Array<{ id: string; receiptNumber: string; amount: string; currency: string; method: string; receivedAt: Date | string; invoiceNumber: string }>>`
+        SELECT p."id",p."receiptNumber",p."amount"::text AS "amount",p."currency",p."method",p."receivedAt",i."invoiceNumber"
+        FROM public."SchoolPayment" p
+        JOIN public."StudentInvoice" i ON i."organizationId"=p."organizationId" AND i."id"=p."invoiceId"
+        WHERE p."organizationId"=${context.organizationId}::uuid AND i."enrollmentId"=${child.enrollmentId}::uuid AND i."status"<>'VOID'
+        ORDER BY p."receivedAt" DESC LIMIT 30
+      ` : Promise.resolve([]),
+      child.enrollmentId ? tx.$queryRaw<Array<{ currency: string; invoiceCount: number; billed: string; paid: string; balance: string }>>`
+        SELECT i."currency",COUNT(*)::int AS "invoiceCount",SUM(i."amount")::text AS "billed",
+          SUM(COALESCE(p."paid",0))::text AS "paid",SUM(i."amount"-COALESCE(p."paid",0))::text AS "balance"
+        FROM public."StudentInvoice" i
+        LEFT JOIN LATERAL (SELECT SUM(sp."amount") AS "paid" FROM public."SchoolPayment" sp
+          WHERE sp."organizationId"=i."organizationId" AND sp."invoiceId"=i."id") p ON true
+        WHERE i."organizationId"=${context.organizationId}::uuid AND i."enrollmentId"=${child.enrollmentId}::uuid AND i."status"<>'VOID'
+        GROUP BY i."currency" ORDER BY i."currency"
+      ` : Promise.resolve([]),
     ]);
-    result.push({ ...child, attendance, reportCards });
+    result.push({ ...child, attendance, reportCards, timetable, invoices, payments, financeTotals });
   }
   return json(200, { children: result });
 };
