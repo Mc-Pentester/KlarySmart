@@ -144,6 +144,7 @@ function accessHarness(query: (sql: string) => unknown[] = () => []) {
       statements.push(sql);
       if (sql.includes('FROM public."Membership" AS m')) return [{ id: principal.membershipId }] as T;
       if (sql.includes('COUNT(DISTINCT permission."key")')) return [{ grantedCount: 1 }] as T;
+      if (sql.includes('AS "grantableCount"')) return [{ grantableCount: 1 }] as T;
       if (sql.includes('INSERT INTO public."MembershipRole"') && sql.includes("RETURNING")) return query(sql) as T;
       return query(sql) as T;
     },
@@ -196,10 +197,45 @@ test("role assignment refuses a role belonging to another school", async () => {
   assert.equal(f.statements.some(sql => sql.includes('INSERT INTO public."MembershipRole"')), false);
 });
 
+test("role assignment rejects permissions the acting administrator does not hold", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
+    if (sql.includes('SELECT "id" FROM public."Role"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    if (sql.includes('SELECT p."key" FROM public."RolePermission"')) return [{ key: "payment.refund" }];
+    if (sql.includes('AS "grantableCount"')) return [{ grantableCount: 0 }];
+    return [];
+  });
+  const response = await f.handlers.assignRole(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002/roles",
+    "POST",
+    { roleId: "50000000-0000-4000-8000-000000000001" },
+  ));
+  assert.equal(response.status, 403);
+  assert.equal(f.statements.some(sql => sql.includes('INSERT INTO public."MembershipRole"')), false);
+});
+
+test("role assignment serializes with other administrator-changing operations", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
+    if (sql.includes('SELECT "id" FROM public."Role"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    if (sql.includes('SELECT p."key" FROM public."RolePermission"')) return [{ key: "student.read" }];
+    if (sql.includes('INSERT INTO public."MembershipRole"') && sql.includes("RETURNING")) return [{ roleId: "50000000-0000-4000-8000-000000000001" }];
+    return [];
+  });
+  const response = await f.handlers.assignRole(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002/roles",
+    "POST",
+    { roleId: "50000000-0000-4000-8000-000000000001" },
+  ));
+  assert.equal(response.status, 200);
+  assert.ok(f.statements.some(sql => sql.includes("pg_advisory_xact_lock")));
+});
+
 test("role assignment records a tenant-scoped membership grant and audit event", async () => {
   const f = accessHarness(sql => {
     if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
     if (sql.includes('SELECT "id" FROM public."Role"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    if (sql.includes('SELECT p."key" FROM public."RolePermission"')) return [{ key: "student.read" }];
     if (sql.includes('INSERT INTO public."MembershipRole"') && sql.includes("RETURNING")) return [{ roleId: "50000000-0000-4000-8000-000000000001" }];
     return [];
   });
@@ -213,6 +249,22 @@ test("role assignment records a tenant-scoped membership grant and audit event",
   assert.ok(f.statements.some(sql => sql.includes("'membership.role_assigned'")));
 });
 
+
+test("role editing rejects adding permissions the acting administrator does not hold", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "id" FROM public."Role"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    if (sql.includes('SELECT "key" FROM public."Permission"')) return [{ key: "payment.refund" }];
+    if (sql.includes('AS "grantableCount"')) return [{ grantableCount: 0 }];
+    return [];
+  });
+  const response = await f.handlers.updateRole(accessRequest(
+    "/api/school/access/roles/50000000-0000-4000-8000-000000000001",
+    "PATCH",
+    { name: "Secrétariat", permissions: ["payment.refund"] },
+  ));
+  assert.equal(response.status, 403);
+  assert.equal(f.statements.some(sql => sql.includes('DELETE FROM public."RolePermission"')), false);
+});
 
 test("editing an administrative role preserves an administrator whose grants span multiple roles", async () => {
   const f = accessHarness(sql => {
