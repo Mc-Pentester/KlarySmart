@@ -58,6 +58,7 @@ model Organization {
   academicYears AcademicYear[]
   schoolClasses SchoolClass[]
   studentEnrollments StudentEnrollment[]
+  attendanceRecords AttendanceRecord[]
 }
 
 model Campus {
@@ -368,4 +369,7 @@ model StudentEnrollment {
   @@unique([organizationId, id])
   @@index([organizationId, academicYearId, schoolClassId, status])
   @@index([organizationId, studentId, academicYearId, status])
+  attendanceRecords AttendanceRecord[]
 }
+
+enum AttendanceStatus {\n  PRESENT\n  ABSENT\n  LATE\n  EXCUSED\n}\n\nmodel AttendanceRecord {\n  id String @id @default(uuid()) @db.Uuid\n  organizationId String @db.Uuid\n  enrollmentId String @db.Uuid\n  attendanceDate DateTime @db.Date\n  status AttendanceStatus\n  reason String? @db.VarChar(500)\n  recordedByUserId String @db.Uuid\n  updatedByUserId String? @db.Uuid\n  createdAt DateTime @default(now())\n  updatedAt DateTime @updatedAt\n  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)\n  enrollment StudentEnrollment @relation(fields: [organizationId, enrollmentId], references: [organizationId, id], onDelete: Restrict)\n  @@unique([organizationId, id])\n  @@unique([organizationId, enrollmentId, attendanceDate])\n  @@index([organizationId, attendanceDate])\n}
