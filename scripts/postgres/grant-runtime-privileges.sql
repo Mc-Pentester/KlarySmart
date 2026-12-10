@@ -74,3 +74,6 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."Subject" TO klarysmart_runtime;
 GRANT SELECT, INSERT, DELETE ON TABLE public."ClassSubject" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."Assessment" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."Grade" TO klarysmart_runtime;
+
+-- Official report-card snapshots are writable only through authorized tenant routes.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."ReportCard" TO klarysmart_runtime;
