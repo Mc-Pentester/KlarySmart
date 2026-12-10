@@ -525,3 +525,77 @@ model ReportCard {
   @@unique([organizationId, enrollmentId, academicYearId, period])
   @@index([organizationId, academicYearId, period, status])
 }
+
+model Announcement {
+ id String @id @default(uuid()) @db.Uuid
+ organizationId String @db.Uuid
+ authorUserId String @db.Uuid
+ title String @db.VarChar(160)
+ body String @db.VarChar(10000)
+ audience String @db.VarChar(20)
+ status String @default("DRAFT") @db.VarChar(16)
+ publishedAt DateTime?
+ expiresAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([organizationId, id])
+ @@index([organizationId, status, publishedAt])
+ @@index([organizationId, expiresAt])
+}
+
+model Notification {
+ id String @id @default(uuid()) @db.Uuid
+ organizationId String @db.Uuid
+ userId String @db.Uuid
+ announcementId String? @db.Uuid
+ category String @db.VarChar(32)
+ title String @db.VarChar(160)
+ body String @db.VarChar(500)
+ href String? @db.VarChar(500)
+ dedupeKey String? @db.VarChar(180)
+ readAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([organizationId, id])
+ @@index([organizationId, userId, createdAt])
+ @@index([organizationId, userId, readAt])
+}
+
+model SchoolMessageThread {
+ id String @id @default(uuid()) @db.Uuid
+ organizationId String @db.Uuid
+ parentUserId String @db.Uuid
+ subject String @db.VarChar(160)
+ status String @default("OPEN") @db.VarChar(16)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([organizationId, id])
+ @@index([organizationId, parentUserId, updatedAt])
+ @@index([organizationId, updatedAt])
+}
+model SchoolMessage {
+ id String @id @default(uuid()) @db.Uuid
+ organizationId String @db.Uuid
+ threadId String @db.Uuid
+ senderUserId String @db.Uuid
+ senderType String @db.VarChar(8)
+ body String @db.VarChar(5000)
+ readAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([organizationId, id])
+ @@index([organizationId, threadId, createdAt])
+}
+
+
+model NotificationPreference {
+  organizationId String   @db.Uuid
+  userId         String   @db.Uuid
+  announcements  Boolean  @default(true)
+  attendance     Boolean  @default(true)
+  grades         Boolean  @default(true)
+  finance        Boolean  @default(true)
+  messages       Boolean  @default(true)
+  system         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  @@id([organizationId, userId])
+}

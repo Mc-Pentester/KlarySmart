@@ -16,6 +16,10 @@ import { createTimetableHandlers } from "../school/timetable.js";
 import { createFinanceHandlers } from "../school/finance.js";
 import { createParentPortalHandlers } from "../school/parent-portal.js";
 import { createStudentPortalHandlers } from "../school/student-portal.js";
+import { createCommunicationsHandlers } from "../school/communications.js";
+import { createPortalCommunicationsHandler } from "../school/portal-communications.js";
+import { createNotificationPreferenceHandlers } from "../school/notification-preferences.js";
+import { createPrivateMessageHandlers } from "../school/private-messages.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -42,6 +46,10 @@ function createRuntime() {
   const finance = createFinanceHandlers(authService, runtimePrisma);
   const parentPortal = createParentPortalHandlers(authService, runtimePrisma);
   const studentPortal = createStudentPortalHandlers(authService, runtimePrisma);
+  const communications = createCommunicationsHandlers(authService, runtimePrisma);
+  const portalCommunications = createPortalCommunicationsHandler(authService, runtimePrisma);
+  const notificationPreferences = createNotificationPreferenceHandlers(authService, runtimePrisma);
+  const privateMessages = createPrivateMessageHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -55,6 +63,10 @@ function createRuntime() {
     finance,
     parentPortal,
     studentPortal,
+    communications,
+    portalCommunications,
+    notificationPreferences,
+    privateMessages,
     authService,
   };
 }
@@ -160,3 +172,19 @@ export function handleParentPortalUnlink(request: Request): Promise<Response> { 
 export function handleStudentPortalSummary(request: Request): Promise<Response> { return getRuntime().studentPortal.summary(request); }
 export function handleStudentPortalLink(request: Request): Promise<Response> { return getRuntime().studentPortal.link(request); }
 export function handleStudentPortalUnlink(request: Request): Promise<Response> { return getRuntime().studentPortal.unlink(request); }
+
+export function handleAnnouncementsList(request: Request): Promise<Response> { return getRuntime().communications.list(request); }
+export function handleAnnouncementCreate(request: Request): Promise<Response> { return getRuntime().communications.create(request); }
+export function handleAnnouncementDraftUpdate(request: Request): Promise<Response> { return getRuntime().communications.updateDraft(request); }
+export function handleAnnouncementPublish(request: Request): Promise<Response> { return getRuntime().communications.publish(request); }
+export function handleAnnouncementArchive(request: Request): Promise<Response> { return getRuntime().communications.archive(request); }
+export function handleNotificationsInbox(request: Request): Promise<Response> { return getRuntime().communications.inbox(request); }
+export function handleNotificationRead(request: Request): Promise<Response> { return getRuntime().communications.markRead(request); }
+export function handlePortalCommunications(request: Request): Promise<Response> { return getRuntime().portalCommunications(request); }
+
+export function handleNotificationPreferencesGet(request: Request): Promise<Response> { return getRuntime().notificationPreferences.get(request); }
+export function handleNotificationPreferencesUpdate(request: Request): Promise<Response> { return getRuntime().notificationPreferences.update(request); }
+
+export function handleParentMessages(request:Request):Promise<Response>{return getRuntime().privateMessages.parent(request);}
+export function handleSchoolMessages(request:Request):Promise<Response>{return getRuntime().privateMessages.staffList(request);}
+export function handleSchoolMessageReply(request:Request):Promise<Response>{return getRuntime().privateMessages.staffReply(request);}

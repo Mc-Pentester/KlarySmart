@@ -78,3 +78,25 @@ test("route failures propagate so the outer tenant transaction can roll back", a
   });
   await assert.rejects(() => guard(new Request("https://example.test"), context, tx), /route failed/);
 });
+
+
+test("notification inbox and read actions require their dedicated permissions", async () => {
+  for (const permission of ["notification.read", "notification.update"]) {
+    let granted: unknown[] = [];
+    let invoked = false;
+    const tx: TenantTransaction = {
+      async $queryRaw<T>(_strings: TemplateStringsArray, ...values: unknown[]): Promise<T> {
+        granted = values;
+        return [{ grantedCount: 1 }] as T;
+      },
+    };
+    const guarded = requirePermissions([permission], async () => {
+      invoked = true;
+      return new Response("allowed", { status: 200 });
+    });
+    const response = await guarded(new Request("https://example.test"), context, tx);
+    assert.equal(response.status, 200);
+    assert.equal(invoked, true);
+    assert.ok(granted.some((value) => Array.isArray(value) && value.includes(permission)));
+  }
+});

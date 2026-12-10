@@ -81,3 +81,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."ReportCard" TO klarysmart_runtime;
 -- Explicit account-link permissions for the read-only family/student portals.
 GRANT SELECT, INSERT, UPDATE ON TABLE public."ParentPortalLink" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."StudentPortalLink" TO klarysmart_runtime;
+
+-- Phase 8 communication records; tenant API authorization and RLS remain mandatory.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."Announcement" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."Notification" TO klarysmart_runtime;

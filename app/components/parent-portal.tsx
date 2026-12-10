@@ -1,6 +1,8 @@
 "use client";
 import { useEffect,useMemo,useState } from "react";
 import { LogoutButton } from "./logout-button";
+import { PortalCommunications } from "./portal-communications";
+import { ParentPrivateMessages } from "./parent-private-messages";
 
 type Attendance={date:string;status:string;reason:string|null};
 type ReportCard={id:string;period:string;issuedAt:string};
@@ -20,6 +22,8 @@ export function ParentPortal(){
  const child=useMemo(()=>children.find(x=>x.studentId===selected)??null,[children,selected]);
  return <main className="parent-portal">
   <header className="parent-header"><a href="/portail/parents" className="parent-brand"><img src="/brand/klarysmart-logo.svg" alt="KlarySmart"/></a><div><span className="parent-kicker">ESPACE FAMILLE</span><h1>Suivi scolaire</h1><p>Consultez les informations scolaires des enfants rattachés à votre compte.</p></div><div className="parent-header-actions"><span className="parent-secure">🔒 Accès privé</span><LogoutButton/></div></header>
+  <PortalCommunications />
+  <ParentPrivateMessages />
   {loading?<section className="parent-panel" aria-live="polite">Chargement de vos informations…</section>:error?<section className="parent-panel parent-error" role="alert">{error}</section>:children.length===0?<section className="parent-empty"><div className="parent-empty-icon">⌂</div><h2>Aucun enfant rattaché</h2><p>Aucun dossier scolaire n’est actuellement associé à votre compte. Contactez l’administration de l’établissement pour faire vérifier et activer le rattachement.</p></section>:<>
    <section className="parent-child-picker"><div><span className="parent-kicker">MES ENFANTS</span><strong>{children.length} dossier{children.length>1?"s":""} accessible{children.length>1?"s":""}</strong></div><label htmlFor="parent-child">Dossier consulté<select id="parent-child" value={selected} onChange={e=>setSelected(e.target.value)}>{children.map(c=><option key={c.studentId} value={c.studentId}>{c.firstName} {c.lastName}</option>)}</select></label></section>
    {child?<><section className="parent-student-card"><div className="parent-avatar">{child.firstName.slice(0,1)}{child.lastName.slice(0,1)}</div><div><span className="parent-kicker">DOSSIER SCOLAIRE</span><h2>{child.firstName} {child.lastName}</h2><p>Matricule : {child.admissionNumber||"Non renseigné"}</p></div><div className="parent-class"><strong>{child.className??"Classe non affectée"}</strong><span>{child.academicYear??"Année scolaire non renseignée"}</span></div></section>

@@ -17,7 +17,8 @@ VALUES ('20000000-0000-4000-8000-000000000002',
         '10000000-0000-4000-8000-000000000002', 'Campus B', 'B');
 
 INSERT INTO "User" ("id", "email", "displayName")
-VALUES ('30000000-0000-4000-8000-000000000001', 'shared@example.invalid', 'Shared user');
+VALUES ('30000000-0000-4000-8000-000000000001', 'shared@example.invalid', 'Shared user'),
+       ('30000000-0000-4000-8000-000000000002', 'second@example.invalid', 'Second user');
 
 INSERT INTO "Membership" ("id", "organizationId", "userId")
 VALUES ('40000000-0000-4000-8000-000000000001',
@@ -25,7 +26,10 @@ VALUES ('40000000-0000-4000-8000-000000000001',
         '30000000-0000-4000-8000-000000000001'),
        ('40000000-0000-4000-8000-000000000002',
         '10000000-0000-4000-8000-000000000002',
-        '30000000-0000-4000-8000-000000000001');
+        '30000000-0000-4000-8000-000000000001'),
+       ('40000000-0000-4000-8000-000000000003',
+        '10000000-0000-4000-8000-000000000001',
+        '30000000-0000-4000-8000-000000000002');
 
 INSERT INTO "Device" ("id", "organizationId", "membershipId", "deviceKey", "platform")
 VALUES ('80000000-0000-4000-8000-000000000001',
@@ -98,7 +102,7 @@ BEGIN
   END IF;
 END $runtime$;
 SELECT set_config('app.current_organization_id', '10000000-0000-4000-8000-000000000001', true);
-DO $$
+DO $tenant_validation$
 BEGIN
   IF (SELECT count(*) FROM "Organization") <> 1 THEN
     RAISE EXCEPTION 'Organization RLS leaked or hid tenant A';
@@ -106,10 +110,10 @@ BEGIN
   IF (SELECT count(*) FROM "Campus") <> 1 THEN
     RAISE EXCEPTION 'Campus RLS leaked or hid tenant A';
   END IF;
-  IF (SELECT count(*) FROM "Membership") <> 1 THEN
+  IF (SELECT count(*) FROM "Membership") <> 2 THEN
     RAISE EXCEPTION 'Membership RLS leaked or hid tenant A';
   END IF;
-  IF (SELECT count(*) FROM "User") <> 1 THEN
+  IF (SELECT count(*) FROM "User") <> 2 THEN
     RAISE EXCEPTION 'User RLS did not expose the member identity to tenant A';
   END IF;
   IF (SELECT count(*) FROM "Role") <> 2
@@ -125,16 +129,55 @@ BEGIN
   IF (SELECT count(*) FROM "MembershipRole") <> 1 THEN
     RAISE EXCEPTION 'Tenant A can see another tenant membership-role link';
   END IF;
-  IF (SELECT count(*) FROM "Permission") <> 73
+  IF (SELECT count(*) FROM "Permission") <> 80
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'campus.read')
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'student.read')
-     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'grade.publish') THEN
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'grade.publish')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'announcement.read')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'announcement.create')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'announcement.publish')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'notification.read')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'notification.update')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'message.read')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'message.reply') THEN
     RAISE EXCEPTION 'Global permission catalog should be complete and readable';
   END IF;
   IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
     RAISE EXCEPTION 'SyncChange RLS leaked or hid tenant A';
   END IF;
-END $$;
+END $tenant_validation$;
+
+-- Notification rows can be inserted for verified tenant recipients, but each
+-- session can read and update only the notification rows addressed to its user.
+SELECT set_config('app.current_user_id', '30000000-0000-4000-8000-000000000001', true);
+INSERT INTO "Notification"
+  ("id","organizationId","userId","category","title","body")
+VALUES
+  ('62000000-0000-4000-8000-000000000001',
+   '10000000-0000-4000-8000-000000000001',
+   '30000000-0000-4000-8000-000000000001','SYSTEM','For user one','Private one'),
+  ('62000000-0000-4000-8000-000000000002',
+   '10000000-0000-4000-8000-000000000001',
+   '30000000-0000-4000-8000-000000000002','SYSTEM','For user two','Private two');
+DO $notification_owner$
+DECLARE affected integer;
+BEGIN
+  IF (SELECT count(*) FROM "Notification") <> 1 THEN
+    RAISE EXCEPTION 'Notification RLS exposed another recipient notification';
+  END IF;
+  UPDATE "Notification" SET "readAt" = now()
+  WHERE "id" = '62000000-0000-4000-8000-000000000002';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 0 THEN
+    RAISE EXCEPTION 'A user modified another recipient notification';
+  END IF;
+  UPDATE "Notification" SET "readAt" = now()
+  WHERE "id" = '62000000-0000-4000-8000-000000000001';
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  IF affected <> 1 THEN
+    RAISE EXCEPTION 'A user could not mark their own notification as read';
+  END IF;
+END $notification_owner$;
 
 -- SyncChange is tenant-scoped even though it is linked to SyncOperation.
 DO $$

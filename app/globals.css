@@ -170,3 +170,38 @@ h1{font:800 27px Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:-.8px;c
 @media(max-width:680px){.parent-portal{padding:16px 13px 20px}.parent-header{align-items:flex-start;flex-wrap:wrap;gap:13px}.parent-brand{width:116px}.parent-header>div:nth-child(2){min-width:calc(100% - 140px)}.parent-header-actions{width:100%;justify-content:space-between}.parent-child-picker{align-items:stretch;flex-direction:column}.parent-child-picker label{align-items:stretch;flex-direction:column}.parent-child-picker select{width:100%;min-width:0}.parent-student-card{align-items:flex-start;flex-wrap:wrap;padding:16px}.parent-class{width:100%;text-align:left;padding-left:70px}.parent-section-title{align-items:flex-start;flex-direction:column;gap:3px}.parent-panel{padding:13px}}
 
 .parent-finance-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:0 0 14px}.parent-finance-totals article{background:#fff;border:1px solid #e2e9f0;border-radius:12px;padding:15px;display:grid;gap:8px}.parent-finance-totals article>strong{font-size:17px;color:#1d536c}.parent-finance-totals article>small{font-size:10px;color:#8795a6}.parent-finance-totals article>div{display:flex;justify-content:space-between;gap:8px;font-size:11px}.parent-finance-totals article>div span{color:#78899c}.parent-finance-totals article>div b{color:#304c69}.parent-finance-panel{margin-top:12px}.parent-finance-panel h3{font-size:13px;color:#23445f;margin:0 0 8px}
+
+
+/* Phase 8 — announcement administration */
+.communications-admin{display:grid;gap:1.25rem;margin-top:1.5rem}
+.communications-compose form{display:grid;gap:.65rem}
+.communications-compose label{font-size:.86rem;font-weight:650;color:var(--ink,#243044)}
+.communications-compose input,.communications-compose textarea,.communications-compose select{width:100%;border:1px solid var(--line,#dce3e8);border-radius:10px;padding:.75rem .85rem;background:var(--surface,#fff);color:var(--ink,#243044);font:inherit}
+.communications-compose textarea{resize:vertical;min-height:130px}
+.communications-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.communications-form-grid>div{display:grid;gap:.65rem}
+.communications-compose .primary-button{justify-self:start;margin-top:.4rem;border:0;cursor:pointer}
+.communications-compose button:disabled,.communications-actions button:disabled{opacity:.55;cursor:wait}
+.communications-notice{padding:.8rem 1rem;border-radius:10px;background:#eaf7f1;color:#176348}
+.communications-item{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;padding:1rem 0;border-bottom:1px solid var(--line,#e4e9ed)}
+.communications-item:last-child{border-bottom:0}
+.communications-item-content{min-width:0;flex:1}
+.communications-item-heading{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+.communications-item-content>small{display:block;margin-top:.35rem;color:var(--muted,#718096);font-size:.78rem}
+.communications-item-content p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.7rem 0;color:var(--ink,#334155)}
+.communications-status{display:inline-flex;border-radius:999px;padding:.2rem .55rem;font-size:.7rem;font-weight:700;background:#edf1f5;color:#526174}
+.communications-status.status-published{background:#e6f5ed;color:#176348}
+.communications-status.status-archived{background:#f0eef2;color:#6b6170}
+.communications-actions{display:flex;gap:.5rem;flex-shrink:0}
+.communications-actions button{border:1px solid var(--line,#dce3e8);border-radius:8px;background:var(--surface,#fff);padding:.55rem .8rem;font:inherit;font-size:.82rem;font-weight:650;cursor:pointer}
+@media(max-width:640px){.communications-form-grid{grid-template-columns:1fr}.communications-item{flex-direction:column}.communications-actions{width:100%}.communications-actions button{width:100%}}
+
+/* Phase 8 — private parent-school messages */
+.parent-message-form,.parent-message-thread form,.school-message-thread form{display:grid;gap:.6rem;margin-top:.8rem}
+.parent-message-form label{display:grid;gap:.35rem;font-size:12px;font-weight:650;color:#304c69}
+.parent-message-form input,.parent-message-form textarea,.parent-message-thread textarea,.school-message-thread textarea{width:100%;border:1px solid #dce3e8;border-radius:9px;padding:.7rem;background:#fff;color:#243044;font:inherit}
+.parent-message-form button,.parent-message-thread button,.school-message-thread button{justify-self:start;border:0;border-radius:8px;background:#176b72;color:#fff;padding:.65rem .9rem;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.parent-message-form button:disabled,.parent-message-thread button:disabled,.school-message-thread button:disabled{opacity:.55}
+.parent-message-thread,.school-message-thread{align-items:stretch!important}
+.parent-message-thread p,.school-message-thread p{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fa;border-radius:8px;padding:.6rem;font-size:12px;color:#34465a}
+.school-messages{margin-top:1.2rem}
