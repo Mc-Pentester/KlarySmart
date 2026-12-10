@@ -35,7 +35,7 @@ async function preview(tx:Parameters<TenantRoute>[2],org:string,b:Body){
  SELECT e."id" AS "enrollmentId",st."id" AS "studentId",st."admissionNumber",st."firstName",st."lastName",
   COALESCE((SELECT jsonb_agg(jsonb_build_object('subjectId',sa."subjectId",'subjectName',sa.subject_name,'averageOn20',sa.average,'coefficient',sa.coefficient,'assessmentCount',sa.count,'comments',sa.comments) ORDER BY sa.subject_name) FROM subject_avg sa WHERE sa."enrollmentId"=e."id"),'[]'::jsonb) AS subjects,
   t.overall::text AS "overallAverageOn20",COALESCE(t.count,0)::int AS "assessmentsCount",
-  (SELECT count(*)::int FROM public."AttendanceRecord" ar WHERE ar."organizationId"=e."organizationId" AND ar."enrollmentId"=e."id" AND ar."status"='ABSENT' AND date_part('year',ar."attendanceDate")=(SELECT date_part('year',ay."startsOn") FROM public."AcademicYear" ay WHERE ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId")) AS "absenceCount"
+  (SELECT count(*)::int FROM public."AttendanceRecord" ar WHERE ar."organizationId"=e."organizationId" AND ar."enrollmentId"=e."id" AND ar."status"='ABSENT' AND ar."attendanceDate" BETWEEN (SELECT ay."startsOn" FROM public."AcademicYear" ay WHERE ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId") AND (SELECT ay."endsOn" FROM public."AcademicYear" ay WHERE ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId")) AS "absenceCount"
  FROM public."StudentEnrollment" e JOIN public."Student" st ON st."organizationId"=e."organizationId" AND st."id"=e."studentId"
  LEFT JOIN totals t ON t."enrollmentId"=e."id"
  WHERE e."organizationId"=${org}::uuid AND e."schoolClassId"=${b.classId}::uuid AND e."academicYearId"=${b.academicYearId}::uuid AND e."status"='ACTIVE'
