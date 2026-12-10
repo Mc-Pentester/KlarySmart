@@ -335,6 +335,7 @@ model SchoolClass {
   campusId       String? @db.Uuid
   name           String @db.VarChar(100)
   code           String @db.VarChar(32)
+  educationStage String @default("FUNDAMENTAL_1") @db.VarChar(30)
   gradeLevel     String @db.VarChar(40)
   capacity       Int?
   createdAt      DateTime @default(now())
