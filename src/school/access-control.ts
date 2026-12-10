@@ -131,6 +131,7 @@ const assignRoleRoute: TenantRoute = async (request, context, tx) => {
   const member = await tx.$queryRaw<Array<{ status: string }>>`SELECT "status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   const role = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Role" WHERE "id"=${body.roleId}::uuid AND ("organizationId"=${context.organizationId}::uuid OR "organizationId" IS NULL)`;
   if (!member.length || !role.length) return json(404, { error: "Membre ou rôle introuvable dans cet établissement." });
+  if (!["ACTIVE", "INVITED"].includes(member[0].status)) return json(409, { error: "Un rôle ne peut être attribué qu’à un membre actif ou invité." });
   await tx.$queryRaw`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") SELECT ${context.organizationId}::uuid,${id}::uuid,r."id",r."scopeOrganizationId" FROM public."Role" r WHERE r."id"=${body.roleId}::uuid ON CONFLICT DO NOTHING`;
   await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_assigned','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
   return json(200, { assigned: true });
