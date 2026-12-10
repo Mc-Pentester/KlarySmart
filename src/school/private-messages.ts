@@ -12,10 +12,6 @@ const parentRoute:TenantRoute=async(r,c,tx)=>{
  if(r.method==="GET"){
   const links=await tx.$queryRaw<Array<{active:boolean}>>`SELECT EXISTS(SELECT 1 FROM public."ParentPortalLink" WHERE "organizationId"=${c.organizationId}::uuid AND "userId"=${c.userId}::uuid AND "status"='ACTIVE') AS active`;
   if(links[0]?.active!==true)return json(403,{error:"Un rattachement parent actif est requis."});
-  await tx.$queryRaw`WITH visible_threads AS (SELECT "id" FROM public."SchoolMessageThread" WHERE "organizationId"=${c.organizationId}::uuid AND "parentUserId"=${c.userId}::uuid ORDER BY "updatedAt" DESC LIMIT 50)
-    UPDATE public."SchoolMessage" m SET "readAt"=now() FROM public."SchoolMessageThread" t, visible_threads v
-    WHERE t."organizationId"=m."organizationId" AND t."id"=m."threadId" AND v."id"=t."id"
-      AND t."organizationId"=${c.organizationId}::uuid AND t."parentUserId"=${c.userId}::uuid AND m."senderType"='STAFF' AND m."readAt" IS NULL`;
   const threads=await tx.$queryRaw<Array<Record<string,unknown>>>`SELECT t."id",t."subject",t."status",t."createdAt",t."updatedAt",
     COALESCE(json_agg(json_build_object('id',m."id",'senderType',m."senderType",'body',m."body",'createdAt',m."createdAt",'readAt',m."readAt") ORDER BY m."createdAt") FILTER (WHERE m."id" IS NOT NULL),'[]'::json) AS messages
     FROM public."SchoolMessageThread" t LEFT JOIN public."SchoolMessage" m ON m."organizationId"=t."organizationId" AND m."threadId"=t."id"
@@ -35,14 +31,29 @@ const parentRoute:TenantRoute=async(r,c,tx)=>{
     SELECT DISTINCT gen_random_uuid(),${c.organizationId}::uuid,m."userId",'MESSAGE','Nouveau message d’un parent',${b.subject.trim().slice(0,500)},'/communications',${"message:"+messageId+":staff:"}||m."userId"::text
     FROM public."Membership" m JOIN public."MembershipRole" mr ON mr."organizationId"=m."organizationId" AND mr."membershipId"=m."id"
     JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId" JOIN public."Permission" p ON p."id"=rp."permissionId" AND p."key"='message.read'
-    WHERE m."organizationId"=${c.organizationId}::uuid AND m."status"='ACTIVE' AND m."userId"<>${c.userId}::uuid
+    LEFT JOIN public."NotificationPreference" pref ON pref."organizationId"=m."organizationId" AND pref."userId"=m."userId'
+    WHERE m."organizationId"=${c.organizationId}::uuid AND m."status"='ACTIVE' AND m."userId"<>${c.userId}::uuid AND COALESCE(pref."system",true)
     ON CONFLICT ("organizationId","userId","dedupeKey") WHERE "dedupeKey" IS NOT NULL DO NOTHING`;
   await tx.$queryRaw`INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'message.thread.created','SchoolMessageThread',${id}::uuid,'{}'::jsonb)`;
   return json(201,{threadId:id,messageId});
  }
  if(r.method==="PATCH"){
   if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
-  const b=await input(r);if(!b||Object.keys(b).sort().join(",")!=="body,threadId"||!uuid(b.threadId)||!validText(b.body,5000))return json(400,{error:"Conversation ou message invalide."});
+  const b=await input(r);
+  if(!b)return json(400,{error:"Requête invalide."});
+  if(b.markRead===true&&Object.keys(b).sort().join(",")==="markRead,threadId"&&uuid(b.threadId)){
+   const link=await tx.$queryRaw<Array<{active:boolean}>>`SELECT EXISTS(SELECT 1 FROM public."ParentPortalLink" WHERE "organizationId"=${c.organizationId}::uuid AND "userId"=${c.userId}::uuid AND "status"='ACTIVE') AS active`;
+   if(link[0]?.active!==true)return json(403,{error:"Un rattachement parent actif est requis."});
+   await tx.$queryRaw`UPDATE public."SchoolMessage" m SET "readAt"=now() FROM public."SchoolMessageThread" t
+    WHERE t."organizationId"=m."organizationId" AND t."id"=m."threadId" AND t."organizationId"=${c.organizationId}::uuid
+      AND t."id"=${b.threadId}::uuid AND t."parentUserId"=${c.userId}::uuid AND m."senderType"='STAFF' AND m."readAt" IS NULL`;
+   await tx.$queryRaw`INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata")
+    VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'message.parent_read','SchoolMessageThread',${b.threadId}::uuid,'{}'::jsonb)`;
+   return json(200,{read:true});
+  }
+  if(Object.keys(b).sort().join(",")!=="body,threadId"||!uuid(b.threadId)||!validText(b.body,5000))return json(400,{error:"Conversation ou message invalide."});
+  const link=await tx.$queryRaw<Array<{id:string}>>`SELECT "id" FROM public."ParentPortalLink" WHERE "organizationId"=${c.organizationId}::uuid AND "userId"=${c.userId}::uuid AND "status"='ACTIVE' LIMIT 1`;
+  if(!link.length)return json(403,{error:"Un rattachement parent actif est requis."});
   const thread=await tx.$queryRaw<Array<{id:string}>>`SELECT "id" FROM public."SchoolMessageThread" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.threadId}::uuid AND "parentUserId"=${c.userId}::uuid AND "status"='OPEN' FOR UPDATE`;
   if(!thread.length)return json(404,{error:"Conversation introuvable ou fermée."});
   const id=randomUUID();await tx.$queryRaw`INSERT INTO public."SchoolMessage"("id","organizationId","threadId","senderUserId","senderType","body") VALUES (${id}::uuid,${c.organizationId}::uuid,${b.threadId}::uuid,${c.userId}::uuid,'PARENT',${b.body.trim()})`;
@@ -51,19 +62,17 @@ const parentRoute:TenantRoute=async(r,c,tx)=>{
     SELECT DISTINCT gen_random_uuid(),${c.organizationId}::uuid,m."userId",'MESSAGE','Réponse d’un parent',${b.body.trim().slice(0,500)},'/communications',${"message:"+id+":staff:"}||m."userId"::text
     FROM public."Membership" m JOIN public."MembershipRole" mr ON mr."organizationId"=m."organizationId" AND mr."membershipId"=m."id"
     JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId" JOIN public."Permission" p ON p."id"=rp."permissionId" AND p."key"='message.read'
-    WHERE m."organizationId"=${c.organizationId}::uuid AND m."status"='ACTIVE' AND m."userId"<>${c.userId}::uuid
+    LEFT JOIN public."NotificationPreference" pref ON pref."organizationId"=m."organizationId" AND pref."userId"=m."userId"
+    WHERE m."organizationId"=${c.organizationId}::uuid AND m."status"='ACTIVE' AND m."userId"<>${c.userId}::uuid AND COALESCE(pref."system",true)
     ON CONFLICT ("organizationId","userId","dedupeKey") WHERE "dedupeKey" IS NOT NULL DO NOTHING`;
   await tx.$queryRaw`INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'message.parent_reply','SchoolMessageThread',${b.threadId}::uuid,'{}'::jsonb)`;
   return json(201,{messageId:id});
  }
+
  return json(405,{error:"Méthode non autorisée."});
 };
 const staffRoute:TenantRoute=async(r,c,tx)=>{
  if(r.method==="GET"){
-  await tx.$queryRaw`WITH visible_threads AS (SELECT "id" FROM public."SchoolMessageThread" WHERE "organizationId"=${c.organizationId}::uuid ORDER BY "updatedAt" DESC LIMIT 100)
-   UPDATE public."SchoolMessage" m SET "readAt"=now() FROM public."SchoolMessageThread" t, visible_threads v
-   WHERE t."organizationId"=m."organizationId" AND t."id"=m."threadId" AND v."id"=t."id"
-     AND t."organizationId"=${c.organizationId}::uuid AND m."senderType"='PARENT' AND m."readAt" IS NULL`;
   const threads=await tx.$queryRaw<Array<Record<string,unknown>>>`SELECT t."id",t."parentUserId",u."displayName" AS "parentName",t."subject",t."status",t."createdAt",t."updatedAt",
    COALESCE(json_agg(json_build_object('id',m."id",'senderType',m."senderType",'body',m."body",'createdAt',m."createdAt",'readAt',m."readAt") ORDER BY m."createdAt") FILTER (WHERE m."id" IS NOT NULL),'[]'::json) AS messages
    FROM public."SchoolMessageThread" t JOIN public."User" u ON u."id"=t."parentUserId"
@@ -74,7 +83,16 @@ const staffRoute:TenantRoute=async(r,c,tx)=>{
  if(r.method==="PATCH"){
   if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
   const b=await input(r);
-  if(!b||Object.keys(b).join(",")!=="threadId"||!uuid(b.threadId))return json(400,{error:"Conversation invalide."});
+  if(!b)return json(400,{error:"Requête invalide."});
+  if(b.markRead===true&&Object.keys(b).sort().join(",")==="markRead,threadId"&&uuid(b.threadId)){
+   await tx.$queryRaw`UPDATE public."SchoolMessage" m SET "readAt"=now() FROM public."SchoolMessageThread" t
+    WHERE t."organizationId"=m."organizationId" AND t."id"=m."threadId" AND t."organizationId"=${c.organizationId}::uuid
+      AND t."id"=${b.threadId}::uuid AND m."senderType"='PARENT' AND m."readAt" IS NULL`;
+   await tx.$queryRaw`INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata")
+    VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'message.staff_read','SchoolMessageThread',${b.threadId}::uuid,'{}'::jsonb)`;
+   return json(200,{read:true});
+  }
+  if(Object.keys(b).join(",")!=="threadId"||!uuid(b.threadId))return json(400,{error:"Conversation invalide."});
   const closed=await tx.$queryRaw<Array<{id:string}>>`UPDATE public."SchoolMessageThread" SET "status"='CLOSED',"updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.threadId}::uuid AND "status"='OPEN' RETURNING "id"`;
   if(!closed.length)return json(404,{error:"Conversation introuvable ou déjà fermée."});
   await tx.$queryRaw`INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'message.thread.closed','SchoolMessageThread',${b.threadId}::uuid,'{}'::jsonb)`;
@@ -87,7 +105,10 @@ const staffRoute:TenantRoute=async(r,c,tx)=>{
   if(!thread.length)return json(404,{error:"Conversation introuvable ou fermée."});
   const id=randomUUID();await tx.$queryRaw`INSERT INTO public."SchoolMessage"("id","organizationId","threadId","senderUserId","senderType","body") VALUES (${id}::uuid,${c.organizationId}::uuid,${b.threadId}::uuid,${c.userId}::uuid,'STAFF',${b.body.trim()})`;
   await tx.$queryRaw`UPDATE public."SchoolMessageThread" SET "updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.threadId}::uuid`;
-  await tx.$queryRaw`INSERT INTO public."Notification"("id","organizationId","userId","category","title","body","href","dedupeKey") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${thread[0].parentUserId}::uuid,'MESSAGE','Nouvelle réponse de l’établissement',${String(b.body).trim().slice(0,500)},'/portail/parents',${"message:"+id})`;
+  await tx.$queryRaw`INSERT INTO public."Notification"("id","organizationId","userId","category","title","body","href","dedupeKey")
+    SELECT ${randomUUID()}::uuid,m."organizationId",m."userId",'MESSAGE','Nouvelle réponse de l’établissement',${String(b.body).trim().slice(0,500)},'/portail/parents',${"message:"+id}
+    FROM public."Membership" m LEFT JOIN public."NotificationPreference" pref ON pref."organizationId"=m."organizationId" AND pref."userId"=m."userId"
+    WHERE m."organizationId"=${c.organizationId}::uuid AND m."userId"=${thread[0].parentUserId}::uuid AND COALESCE(pref."system",true)`;
   await tx.$queryRaw`INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'message.staff_reply','SchoolMessageThread',${b.threadId}::uuid,'{}'::jsonb)`;
   return json(201,{messageId:id});
  }

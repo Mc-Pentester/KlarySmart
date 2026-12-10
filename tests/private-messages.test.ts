@@ -22,3 +22,12 @@ test("staff closes a conversation with an audit event",async()=>{
  assert.ok(f.seen.some(q=>q.includes('SET "status"=\'CLOSED\'')));
  assert.ok(f.seen.some(q=>q.includes("'message.thread.closed'")));
 });
+
+test("parent explicitly marks only their thread replies as read",async()=>{
+ const f=setup();const r=await f.handlers.parent(req("PATCH","/api/portal/messages",{threadId:"55555555-5555-4555-8555-555555555555",markRead:true}));
+ assert.equal(r.status,200);assert.ok(f.seen.some(q=>q.includes('UPDATE public."SchoolMessage"')&&q.includes('"senderType"=\'STAFF\'')));
+});
+test("staff explicitly marks a parent thread as read",async()=>{
+ const f=setup();const r=await f.handlers.staffReply(new Request("https://school.test/api/school/messages",{method:"PATCH",headers:{cookie,origin:"https://school.test","content-type":"application/json"},body:JSON.stringify({threadId:"55555555-5555-4555-8555-555555555555",markRead:true})}));
+ assert.equal(r.status,200);assert.ok(f.seen.some(q=>q.includes('UPDATE public."SchoolMessage"')&&q.includes('"senderType"=\'PARENT\'')));
+});
