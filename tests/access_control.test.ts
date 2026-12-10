@@ -143,8 +143,8 @@ function accessHarness(query: (sql: string) => unknown[] = () => []) {
       const sql = strings.join(" ");
       statements.push(sql);
       if (sql.includes('FROM public."Membership" AS m')) return [{ id: principal.membershipId }] as T;
-      if (sql.includes('COUNT(DISTINCT permission."key")')) return [{ grantedCount: 1 }] as T;
       if (sql.includes('AS "grantableCount"')) return [{ grantableCount: 1 }] as T;
+      if (sql.includes('COUNT(DISTINCT permission."key")')) return [{ grantedCount: 1 }] as T;
       if (sql.includes('INSERT INTO public."MembershipRole"') && sql.includes("RETURNING")) return query(sql) as T;
       return query(sql) as T;
     },
