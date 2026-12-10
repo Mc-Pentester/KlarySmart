@@ -26,8 +26,8 @@ const createYear:TenantRoute=async(r,c,tx)=>{
  const b=await body(r);if(!b||Object.keys(b).sort().join(",")!=="endsOn,name,startsOn"||typeof b.name!=="string"||!validDate(b.startsOn)||!validDate(b.endsOn))return json(400,{error:"Année scolaire invalide."});
  const name=b.name.trim();if(name.length<1||name.length>40||b.startsOn>=b.endsOn)return json(400,{error:"Nom ou période scolaire invalide."});
  const rows=await tx.$queryRaw<unknown[]> `
- INSERT INTO public."AcademicYear" ("id","organizationId","name","startsOn","endsOn")
- VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${name},${b.startsOn}::date,${b.endsOn}::date)
+ INSERT INTO public."AcademicYear" ("id","organizationId","name","startsOn","endsOn","status")
+ VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${name},${b.startsOn}::date,${b.endsOn}::date,'PLANNED')
  ON CONFLICT ("organizationId","name") DO NOTHING
  RETURNING "id","name","startsOn","endsOn","status"::text AS "status"`;
  return rows.length?json(201,{academicYear:rows[0]}):json(409,{error:"Cette année scolaire existe déjà."});
@@ -35,9 +35,18 @@ const createYear:TenantRoute=async(r,c,tx)=>{
 const closeYear:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const id=idFrom(r,"academic-years");if(!id)return json(400,{error:"Identifiant invalide."});
- const b=await body(r);if(!b||Object.keys(b).length!==1||b.status!=="CLOSED")return json(400,{error:"Seule la clôture explicite est autorisée."});
- const rows=await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='CLOSED',"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid RETURNING "id","name","status"::text AS "status"`;
- return rows.length?json(200,{academicYear:rows[0]}):json(404,{error:"Année scolaire introuvable."});
+ const b=await body(r);if(!b||Object.keys(b).length!==1||!(b.status==="CLOSED"||b.status==="ACTIVE"))return json(400,{error:"Statut d'année scolaire invalide."});
+ if(b.status==="ACTIVE"){
+  const target=await tx.$queryRaw<Array<{id:string;status:string}>> `SELECT "id","status"::text AS "status" FROM public."AcademicYear" WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid FOR UPDATE`;
+  if(!target.length)return json(404,{error:"Année scolaire introuvable."});
+  if(target[0].status==="ACTIVE")return json(200,{academicYear:target[0]});
+  if(target[0].status!=="PLANNED")return json(409,{error:"Seule une année planifiée peut être activée."});
+  await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='CLOSED',"updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'`;
+  const activated=await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='ACTIVE',"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='PLANNED' RETURNING "id","name","status"::text AS "status"`;
+  return activated.length?json(200,{academicYear:activated[0]}):json(409,{error:"Activation impossible; rechargez les années scolaires."});
+ }
+ const rows=await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='CLOSED',"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status" IN ('ACTIVE','PLANNED') RETURNING "id","name","status"::text AS "status"`;
+ return rows.length?json(200,{academicYear:rows[0]}):json(404,{error:"Année scolaire introuvable ou déjà clôturée."});
 };
 const listClasses:TenantRoute=async(r,c,tx)=>{
  const year=new URL(r.url).searchParams.get("academicYearId");if(year&&!UUID.test(year))return json(400,{error:"Année scolaire invalide."});
@@ -67,6 +76,11 @@ const updateClass:TenantRoute=async(r,c,tx)=>{
  const b=await body(r);const allowed=["name","gradeLevel","capacity","campusId"];if(!b||!Object.keys(b).length||Object.keys(b).some(k=>!allowed.includes(k)))return json(400,{error:"Données de modification invalides."});
  const name=b.name===undefined?null:typeof b.name==="string"?b.name.trim():"";const grade=b.gradeLevel===undefined?null:typeof b.gradeLevel==="string"?b.gradeLevel.trim():"";const cap=b.capacity===undefined?undefined:b.capacity===null||b.capacity===""?null:b.capacity;const campus=b.campusId===undefined?undefined:b.campusId===null||b.campusId===""?null:b.campusId;
  if(name===""||(name!==null&&name!==undefined&&name.length>100)||grade===""||(grade!==null&&grade!==undefined&&grade.length>40)||(cap!==undefined&&cap!==null&&(!Number.isInteger(cap)||Number(cap)<1||Number(cap)>5000))||(campus!==undefined&&campus!==null&&(typeof campus!=="string"||!UUID.test(campus))))return json(400,{error:"Valeurs de classe invalides."});
+ const locked=await tx.$queryRaw<Array<{id:string;enrolledCount:number}>> `
+ SELECT cl."id",(SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE') AS "enrolledCount"
+ FROM public."SchoolClass" cl WHERE cl."id"=${id}::uuid AND cl."organizationId"=${c.organizationId}::uuid FOR UPDATE OF cl`;
+ if(!locked.length)return json(404,{error:"Classe introuvable."});
+ if(cap!==undefined&&cap!==null&&Number(cap)<locked[0].enrolledCount)return json(409,{error:"La capacité ne peut pas être inférieure à l'effectif actuel ("+locked[0].enrolledCount+")."});
  if(campus){const cp=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Campus" WHERE "id"=${campus}::uuid AND "organizationId"=${c.organizationId}::uuid`;if(!cp.length)return json(400,{error:"Campus non valide."});}
  const rows=await tx.$queryRaw<unknown[]> `UPDATE public."SchoolClass" SET "name"=COALESCE(${name},"name"),"gradeLevel"=COALESCE(${grade},"gradeLevel"),"capacity"=CASE WHEN ${cap!==undefined} THEN ${cap??null}::int ELSE "capacity" END,"campusId"=CASE WHEN ${campus!==undefined} THEN ${campus??null}::uuid ELSE "campusId" END,"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid RETURNING "id","name","code","gradeLevel","capacity","campusId","academicYearId"`;
  return rows.length?json(200,{schoolClass:rows[0]}):json(404,{error:"Classe introuvable."});

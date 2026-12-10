@@ -1,5 +1,5 @@
 -- Tenant-scoped academic years, classes and student class assignments.
-CREATE TYPE public."AcademicYearStatus" AS ENUM ('ACTIVE', 'CLOSED');
+CREATE TYPE public."AcademicYearStatus" AS ENUM ('PLANNED', 'ACTIVE', 'CLOSED');
 CREATE TYPE public."EnrollmentStatus" AS ENUM ('ACTIVE', 'WITHDRAWN');
 
 CREATE TABLE public."AcademicYear" (
@@ -8,7 +8,7 @@ CREATE TABLE public."AcademicYear" (
   "name" varchar(40) NOT NULL,
   "startsOn" date NOT NULL,
   "endsOn" date NOT NULL,
-  "status" public."AcademicYearStatus" NOT NULL DEFAULT 'ACTIVE',
+  "status" public."AcademicYearStatus" NOT NULL DEFAULT 'PLANNED',
   "createdAt" timestamptz NOT NULL DEFAULT now(),
   "updatedAt" timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT "AcademicYear_tenant_id_key" UNIQUE ("organizationId","id"),
