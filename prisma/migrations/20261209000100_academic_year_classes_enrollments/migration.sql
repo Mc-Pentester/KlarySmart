@@ -27,6 +27,7 @@ CREATE TABLE public."SchoolClass" (
   "campusId" uuid,
   "name" varchar(100) NOT NULL,
   "code" varchar(32) NOT NULL,
+  "educationStage" varchar(30) NOT NULL DEFAULT 'FUNDAMENTAL_1',
   "gradeLevel" varchar(40) NOT NULL,
   "capacity" integer,
   "createdAt" timestamptz NOT NULL DEFAULT now(),
@@ -39,6 +40,7 @@ CREATE TABLE public."SchoolClass" (
   CONSTRAINT "SchoolClass_name_check" CHECK (length(btrim("name")) BETWEEN 1 AND 100),
   CONSTRAINT "SchoolClass_code_check" CHECK (length(btrim("code")) BETWEEN 1 AND 32),
   CONSTRAINT "SchoolClass_grade_check" CHECK (length(btrim("gradeLevel")) BETWEEN 1 AND 40),
+  CONSTRAINT "SchoolClass_education_stage_check" CHECK ("educationStage" IN ('PRESCHOOL','FUNDAMENTAL_1','FUNDAMENTAL_2','FUNDAMENTAL_3','SECONDARY','OTHER')),
   CONSTRAINT "SchoolClass_capacity_check" CHECK ("capacity" IS NULL OR "capacity" BETWEEN 1 AND 5000)
 );
 CREATE INDEX "SchoolClass_tenant_year_campus_idx" ON public."SchoolClass" ("organizationId","academicYearId","campusId");
