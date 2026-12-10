@@ -112,3 +112,101 @@ test("user.update cannot be used to suspend a member without user.suspend", asyn
   assert.equal(response.status, 400);
   assert.equal(statements.some(sql => sql.includes('UPDATE public."Membership"')), false);
 });
+
+
+test("Direction bootstrap includes the complete synchronization permission set", async () => {
+  const f = setup([principal.membershipId]);
+  const response = await f.handlers.bootstrap(request());
+  const payload = await response.json() as { role: { permissions: string[] } };
+  assert.equal(response.status, 201);
+  assert.ok(payload.role.permissions.includes("sync.read"));
+  assert.ok(payload.role.permissions.includes("sync.push"));
+  assert.ok(payload.role.permissions.includes("sync.pull"));
+});
+
+function accessRequest(path: string, method: string, body: unknown) {
+  return new Request("https://school.example" + path, {
+    method,
+    headers: {
+      Cookie: `__Host-klarysmart_session=${token}`,
+      Origin: "https://school.example",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+function accessHarness(query: (sql: string) => unknown[] = () => []) {
+  const statements: string[] = [];
+  const tx: TenantTransaction = {
+    async $queryRaw<T>(strings: TemplateStringsArray): Promise<T> {
+      const sql = strings.join(" ");
+      statements.push(sql);
+      if (sql.includes('FROM public."Membership" AS m')) return [{ id: principal.membershipId }] as T;
+      if (sql.includes('COUNT(DISTINCT permission."key")')) return [{ grantedCount: 1 }] as T;
+      return query(sql) as T;
+    },
+  };
+  const database: TenantDatabase = {
+    async $transaction<T>(callback: (transaction: TenantTransaction) => Promise<T>): Promise<T> {
+      return callback(tx);
+    },
+  };
+  return {
+    handlers: createAccessControlHandlers({ async authenticate() { return principal; } }, database),
+    statements,
+  };
+}
+
+test("custom role creation persists only permissions from the official catalogue", async () => {
+  const f = accessHarness(sql => sql.includes('SELECT "key" FROM public."Permission"')
+    ? [{ key: "student.read" }]
+    : []);
+  const response = await f.handlers.createRole(accessRequest(
+    "/api/school/access/roles", "POST", { name: "Secrétariat", permissions: ["student.read"] },
+  ));
+  assert.equal(response.status, 201);
+  assert.ok(f.statements.some(sql => sql.includes('INSERT INTO public."Role"')));
+  assert.ok(f.statements.some(sql => sql.includes('INSERT INTO public."RolePermission"')));
+  assert.ok(f.statements.some(sql => sql.includes("'role.created'")));
+});
+
+test("custom role creation rejects permissions outside the official catalogue", async () => {
+  const f = accessHarness();
+  const response = await f.handlers.createRole(accessRequest(
+    "/api/school/access/roles", "POST", { name: "Administrateur", permissions: ["unknown.permission"] },
+  ));
+  assert.equal(response.status, 400);
+  assert.equal(f.statements.some(sql => sql.includes('INSERT INTO public."Role"')), false);
+});
+
+test("role assignment refuses a role belonging to another school", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
+    if (sql.includes('SELECT "id" FROM public."Role"')) return [];
+    return [];
+  });
+  const response = await f.handlers.assignRole(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002/roles",
+    "POST",
+    { roleId: "50000000-0000-4000-8000-000000000001" },
+  ));
+  assert.equal(response.status, 404);
+  assert.equal(f.statements.some(sql => sql.includes('INSERT INTO public."MembershipRole"')), false);
+});
+
+test("role assignment records a tenant-scoped membership grant and audit event", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
+    if (sql.includes('SELECT "id" FROM public."Role"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    return [];
+  });
+  const response = await f.handlers.assignRole(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002/roles",
+    "POST",
+    { roleId: "50000000-0000-4000-8000-000000000001" },
+  ));
+  assert.equal(response.status, 200);
+  assert.ok(f.statements.some(sql => sql.includes('INSERT INTO public."MembershipRole"')));
+  assert.ok(f.statements.some(sql => sql.includes("'membership.role_assigned'")));
+});
