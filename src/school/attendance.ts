@@ -20,7 +20,14 @@ async function readBody(request: Request): Promise<Obj | null> {
 function sameOrigin(request: Request): boolean { const origin = request.headers.get("Origin"); try { return !!origin && origin === new URL(request.url).origin; } catch { return false; } }
 function validDate(value: unknown): value is string { if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false; const date = new Date(value + "T00:00:00Z"); return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value; }
 function validRecords(value: unknown): value is Array<{ enrollmentId: string; status: Status; reason?: string }> {
-  return Array.isArray(value) && value.length > 0 && value.length <= 500 && value.every((item) => item !== null && typeof item === "object" && !Array.isArray(item) && UUID.test((item as Obj).enrollmentId as string) && STATUSES.includes((item as Obj).status as Status) && ((item as Obj).reason === undefined || (typeof (item as Obj).reason === "string" && (item as Obj).reason.length <= 500)));
+  if (!Array.isArray(value) || value.length === 0 || value.length > 500) return false;
+  return value.every((item) => {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) return false;
+    const row = item as Obj;
+    return typeof row.enrollmentId === "string" && UUID.test(row.enrollmentId)
+      && typeof row.status === "string" && STATUSES.includes(row.status as Status)
+      && (row.reason === undefined || (typeof row.reason === "string" && row.reason.length <= 500));
+  });
 }
 async function validateClassAndEnrollments(tx: Parameters<TenantRoute>[2], organizationId: string, classId: string, date: string, records: Array<{ enrollmentId: string; status: Status; reason?: string }>) {
   await tx.$queryRaw<unknown[]> `SELECT pg_advisory_xact_lock(hashtextextended(${organizationId + classId + date}, 0))`;
@@ -30,18 +37,18 @@ async function validateClassAndEnrollments(tx: Parameters<TenantRoute>[2], organ
     JOIN public."AcademicYear" ay ON ay."organizationId" = cl."organizationId" AND ay."id" = cl."academicYearId"
     WHERE cl."id" = ${classId}::uuid AND cl."organizationId" = ${organizationId}::uuid
     FOR UPDATE OF cl`;
-  if (!classes.length) return { error: json(404, { error: "Classe introuvable dans cet établissement." }) };
+  if (!classes.length) return { ok: false as const, error: json(404, { error: "Classe introuvable dans cet établissement." }) };
   const schoolClass = classes[0];
-  if (date < schoolClass.startsOn.slice(0, 10) || date > schoolClass.endsOn.slice(0, 10)) return { error: json(400, { error: "La date doit appartenir à l'année scolaire de la classe." }) };
+  if (date < schoolClass.startsOn.slice(0, 10) || date > schoolClass.endsOn.slice(0, 10)) return { ok: false as const, error: json(400, { error: "Date hors de l'année scolaire de la classe." }) };
   const ids = records.map((record) => record.enrollmentId);
-  if (new Set(ids).size !== ids.length) return { error: json(400, { error: "Un élève ne peut apparaître qu'une seule fois dans une feuille." }) };
+  if (new Set(ids).size !== ids.length) return { ok: false as const, error: json(400, { error: "Un élève apparaît plusieurs fois dans la feuille." }) };
   const enrolled = await tx.$queryRaw<Array<{ id: string }>> `
     SELECT e."id" FROM public."StudentEnrollment" e
     WHERE e."organizationId" = ${organizationId}::uuid AND e."schoolClassId" = ${classId}::uuid
       AND e."academicYearId" = ${schoolClass.academicYearId}::uuid AND e."status" = 'ACTIVE'
       AND e."id" = ANY(${ids}::uuid[]) FOR SHARE`;
-  if (enrolled.length !== ids.length) return { error: json(400, { error: "La feuille contient un élève qui n'est pas inscrit activement dans cette classe." }) };
-  return { schoolClass };
+  if (enrolled.length !== ids.length) return { ok: false as const, error: json(400, { error: "Un élève n'est pas inscrit activement dans cette classe." }) };
+  return { ok: true as const, schoolClass };
 }
 const list: TenantRoute = async (request, context, tx) => {
   const params = new URL(request.url).searchParams; const classId = params.get("classId"); const date = params.get("date");
@@ -72,7 +79,7 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
   const body = await readBody(request);
   if (!body || Object.keys(body).sort().join(",") !== "classId,date,records" || typeof body.classId !== "string" || !UUID.test(body.classId) || !validDate(body.date) || !validRecords(body.records)) return json(400, { error: "Feuille de présence invalide." });
   const checked = await validateClassAndEnrollments(tx, context.organizationId, body.classId, body.date, body.records);
-  if ("error" in checked) return checked.error;
+  if (!checked.ok) return checked.error;
   const existing = await tx.$queryRaw<Array<{ enrollmentId: string; status: string; reason: string | null }>> `
     SELECT "enrollmentId", "status"::text AS "status", "reason" FROM public."AttendanceRecord"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "attendanceDate" = ${body.date}::date
