@@ -131,7 +131,7 @@ const updateRoleRoute: TenantRoute = async (request, context, tx) => {
           JOIN public."Permission" other_p ON other_p."id"=other_rp."permissionId"
           WHERE other_mr."organizationId"=m."organizationId" AND other_mr."membershipId"=m."id"
             AND other_mr."roleId"<>${id}::uuid AND other_p."key" IN ('user.read','role.assign')
-          GROUP BY other_mr."roleId" HAVING COUNT(DISTINCT other_p."key")=2
+          GROUP BY other_mr."membershipId" HAVING COUNT(DISTINCT other_p."key")=2
         )
     `;
     if ((affected[0]?.count ?? 0) > 0) return json(409, { error: "Ce rôle est nécessaire à un administrateur actif. Attribuez d’abord un autre rôle administratif." });
