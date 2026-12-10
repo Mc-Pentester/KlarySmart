@@ -1,0 +1,5 @@
+import {Sidebar} from "../components/sidebar";
+import {requireServerSession} from "@/src/server/runtime";
+import {FinanceManager} from "./finance-manager";
+export const dynamic="force-dynamic";
+export default async function FinancePage(){await requireServerSession();return <div className="app-shell"><Sidebar/><main className="main-area"><header className="topbar"><div className="breadcrumb">Établissement / <strong>Finances scolaires</strong></div><div className="top-actions"><span className="date-label">Comptabilité & encaissements</span></div></header><div className="content"><p className="eyebrow">GESTION COMPTABLE ET FINANCIÈRE</p><h1>Finances scolaires</h1><p className="subtitle">Frais, factures, paiements, dépenses et suivi des comptes avec historique traçable.</p><FinanceManager/></div></main></div>;}
