@@ -23,8 +23,10 @@ Livrer un espace web mobile-first permettant aux parents/tuteurs et aux élèves
 
 ### 7.3 — Espace élève
 - Vue personnelle en lecture seule, activable uniquement après une association explicite et vérifiée par l'établissement.
-- Accès limité à son propre dossier, ses résultats publiés, ses présences et son emploi du temps.
+- Table `StudentPortalLink` distincte du rattachement parent, avec activation/révocation auditée et membership actif du même établissement.
+- Accès limité à un seul dossier élève, ses résultats publiés, ses présences, ses bulletins émis et son emploi du temps.
 - Pas d'accès aux données des frères/sœurs ni aux données financières familiales.
+- En cas de rattachements multiples au même compte, l'accès échoue de manière fermée jusqu'à correction administrative.
 
 ### 7.4 — Sécurité et confidentialité
 - Chaque requête est authentifiée côté serveur et limitée à l'utilisateur connecté.

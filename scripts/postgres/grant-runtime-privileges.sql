@@ -77,3 +77,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."Grade" TO klarysmart_runtime;
 
 -- Official report-card snapshots are writable only through authorized tenant routes.
 GRANT SELECT, INSERT, UPDATE ON TABLE public."ReportCard" TO klarysmart_runtime;
+
+-- Explicit account-link permissions for the read-only family/student portals.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."ParentPortalLink" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."StudentPortalLink" TO klarysmart_runtime;
