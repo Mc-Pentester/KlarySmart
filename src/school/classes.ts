@@ -97,7 +97,7 @@ const updateClass:TenantRoute=async(r,c,tx)=>{
  FROM public."SchoolClass" cl WHERE cl."id"=${id}::uuid AND cl."organizationId"=${c.organizationId}::uuid FOR UPDATE OF cl`;
  if(!locked.length)return json(404,{error:"Classe introuvable."});
  const effectiveStage=stage??locked[0].educationStage,effectiveGrade=grade??locked[0].gradeLevel;
- if((stage!==undefined||grade!==undefined)&&!validGradeForStage(effectiveStage,effectiveGrade))return json(400,{error:"L'année d'étude ne correspond pas au cycle sélectionné."});
+ if((stage!==undefined||b.gradeLevel!==undefined)&&!validGradeForStage(effectiveStage,effectiveGrade))return json(400,{error:"L'année d'étude ne correspond pas au cycle sélectionné."});
  if(cap!==undefined&&cap!==null&&Number(cap)<locked[0].enrolledCount)return json(409,{error:"La capacité ne peut pas être inférieure à l'effectif actuel ("+locked[0].enrolledCount+")."});
  if(campus){const cp=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Campus" WHERE "id"=${campus}::uuid AND "organizationId"=${c.organizationId}::uuid`;if(!cp.length)return json(400,{error:"Campus non valide."});}
  const rows=await tx.$queryRaw<unknown[]> `UPDATE public."SchoolClass" SET "name"=COALESCE(${name},"name"),"gradeLevel"=COALESCE(${grade},"gradeLevel"),"educationStage"=COALESCE(${stage??null},"educationStage"),"capacity"=CASE WHEN ${cap!==undefined} THEN ${cap??null}::int ELSE "capacity" END,"campusId"=CASE WHEN ${campus!==undefined} THEN ${campus??null}::uuid ELSE "campusId" END,"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid RETURNING "id","name","code","educationStage","gradeLevel","capacity","campusId","academicYearId"`;
