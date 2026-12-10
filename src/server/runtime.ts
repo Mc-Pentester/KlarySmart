@@ -111,3 +111,6 @@ export function handleAssessmentCreate(request: Request): Promise<Response> { re
 export function handleAssessmentGradesList(request: Request): Promise<Response> { return getRuntime().grades.gradesList(request); }
 export function handleAssessmentGradesSave(request: Request): Promise<Response> { return getRuntime().grades.gradesSave(request); }
 export function handleAssessmentPublish(request: Request): Promise<Response> { return getRuntime().grades.publish(request); }
+
+export function handleClassSubjectsList(request: Request): Promise<Response> { return getRuntime().grades.classSubjectsList(request); }
+export function handleClassSubjectAssign(request: Request): Promise<Response> { return getRuntime().grades.classSubjectAssign(request); }
