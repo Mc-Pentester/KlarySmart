@@ -140,6 +140,7 @@ export function handleRoomsList(request: Request): Promise<Response> { return ge
 export function handleRoomCreate(request: Request): Promise<Response> { return getRuntime().timetable.roomCreate(request); }
 
 export function handleFinanceDashboard(request: Request): Promise<Response> { return getRuntime().finance.dashboard(request); }
+export function handleFinanceReport(request: Request): Promise<Response> { return getRuntime().finance.report(request); }
 export function handleFinanceAccountCreate(request: Request): Promise<Response> { return getRuntime().finance.accountCreate(request); }
 export function handleFinanceFeeCreate(request: Request): Promise<Response> { return getRuntime().finance.feeCreate(request); }
 export function handleFinanceInvoiceCreate(request: Request): Promise<Response> { return getRuntime().finance.invoiceCreate(request); }
