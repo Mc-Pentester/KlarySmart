@@ -23,6 +23,7 @@ const DIRECTION_PERMISSIONS = [
   "academic_year.read", "academic_year.create", "academic_year.update", "academic_year.close",
   "fee.read", "fee.create", "fee.update",
   "payment.read", "payment.create", "payment.refund",
+  "finance.read", "finance.account.manage", "invoice.read", "invoice.create", "expense.read", "expense.create",
   "report.academic.read", "report.academic.create", "report.academic.publish", "report.attendance.read", "report.financial.read", "report.export",
   "user.read", "user.invite", "user.update", "user.suspend",
   "role.read", "role.create", "role.update", "role.assign", "audit.read",
@@ -114,7 +115,7 @@ const createRoleRoute: TenantRoute = async (request, context, tx) => {
   if (!body || Object.keys(body).sort().join(",") !== "name,permissions" || typeof body.name !== "string" || !Array.isArray(body.permissions)) return json(400, { error: "Données du rôle invalides." });
   const name = body.name.trim();
   const permissions = [...new Set(body.permissions)];
-  if (name.length < 2 || name.length > 80 || permissions.length < 1 || permissions.length > 65 || permissions.some((p) => typeof p !== "string" || !/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(p))) return json(400, { error: "Nom ou permissions invalides." });
+  if (name.length < 2 || name.length > 80 || permissions.length < 1 || permissions.length > 100 || permissions.some((p) => typeof p !== "string" || !/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(p))) return json(400, { error: "Nom ou permissions invalides." });
   const valid = await tx.$queryRaw<Array<{ key: string }>>`SELECT "key" FROM public."Permission" WHERE "key" = ANY(${permissions}::text[])`;
   if (valid.length !== permissions.length) return json(400, { error: "Une ou plusieurs permissions ne figurent pas au catalogue officiel." });
   if (!(await actorCanGrantPermissions(tx, context, permissions))) return json(403, { error: "Vous ne pouvez attribuer que les permissions que vous détenez déjà." });
@@ -136,7 +137,7 @@ const updateRoleRoute: TenantRoute = async (request, context, tx) => {
   const id = roleId(request); const body = await readBody(request);
   if (!id || !body || Object.keys(body).sort().join(",") !== "name,permissions" || typeof body.name !== "string" || !Array.isArray(body.permissions)) return json(400, { error: "Données invalides." });
   const name = body.name.trim(); const permissions = [...new Set(body.permissions)];
-  if (name.length < 2 || name.length > 80 || permissions.length < 1 || permissions.length > 65 || permissions.some((p) => typeof p !== "string" || p.length > 100 || !/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(p))) return json(400, { error: "Nom ou permissions invalides." });
+  if (name.length < 2 || name.length > 80 || permissions.length < 1 || permissions.length > 100 || permissions.some((p) => typeof p !== "string" || p.length > 100 || !/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(p))) return json(400, { error: "Nom ou permissions invalides." });
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
   const existing = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Role" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   if (!existing.length) return json(404, { error: "Rôle local introuvable. Les rôles globaux sont en lecture seule." });

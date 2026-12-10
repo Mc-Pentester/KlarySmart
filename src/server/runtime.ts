@@ -13,6 +13,7 @@ import { createAttendanceRouteHandlers } from "../school/attendance.js";
 import { createGradeRouteHandlers } from "../school/grades.js";
 import { createReportCardHandlers } from "../school/report-cards.js";
 import { createTimetableHandlers } from "../school/timetable.js";
+import { createFinanceHandlers } from "../school/finance.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -36,6 +37,7 @@ function createRuntime() {
   const grades = createGradeRouteHandlers(authService, runtimePrisma);
   const reportCards = createReportCardHandlers(authService, runtimePrisma);
   const timetable = createTimetableHandlers(authService, runtimePrisma);
+  const finance = createFinanceHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -46,6 +48,7 @@ function createRuntime() {
     grades,
     reportCards,
     timetable,
+    finance,
     authService,
   };
 }
@@ -135,3 +138,11 @@ export function handleTeachersList(request: Request): Promise<Response> { return
 export function handleTeacherCreate(request: Request): Promise<Response> { return getRuntime().timetable.teacherCreate(request); }
 export function handleRoomsList(request: Request): Promise<Response> { return getRuntime().timetable.roomsList(request); }
 export function handleRoomCreate(request: Request): Promise<Response> { return getRuntime().timetable.roomCreate(request); }
+
+export function handleFinanceDashboard(request: Request): Promise<Response> { return getRuntime().finance.dashboard(request); }
+export function handleFinanceReport(request: Request): Promise<Response> { return getRuntime().finance.report(request); }
+export function handleFinanceAccountCreate(request: Request): Promise<Response> { return getRuntime().finance.accountCreate(request); }
+export function handleFinanceFeeCreate(request: Request): Promise<Response> { return getRuntime().finance.feeCreate(request); }
+export function handleFinanceInvoiceCreate(request: Request): Promise<Response> { return getRuntime().finance.invoiceCreate(request); }
+export function handleFinancePaymentCreate(request: Request): Promise<Response> { return getRuntime().finance.paymentCreate(request); }
+export function handleFinanceExpenseCreate(request: Request): Promise<Response> { return getRuntime().finance.expenseCreate(request); }
