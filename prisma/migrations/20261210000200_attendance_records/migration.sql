@@ -12,6 +12,8 @@ CREATE TABLE public."AttendanceRecord" (
   "createdAt" timestamptz NOT NULL DEFAULT now(),
   "updatedAt" timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT "AttendanceRecord_tenant_id_key" UNIQUE ("organizationId", "id"),
+  CONSTRAINT "AttendanceRecord_organization_fkey"
+    FOREIGN KEY ("organizationId") REFERENCES public."Organization"("id") ON DELETE CASCADE,
   CONSTRAINT "AttendanceRecord_enrollment_date_key" UNIQUE ("organizationId", "enrollmentId", "attendanceDate"),
   CONSTRAINT "AttendanceRecord_enrollment_fkey"
     FOREIGN KEY ("organizationId", "enrollmentId")
@@ -31,4 +33,3 @@ CREATE POLICY "AttendanceRecord_tenant_isolation" ON public."AttendanceRecord"
   USING ("organizationId" = app_current_organization_id())
   WITH CHECK ("organizationId" = app_current_organization_id());
 
-GRANT SELECT, INSERT, UPDATE ON TABLE public."AttendanceRecord" TO klarysmart_runtime;
