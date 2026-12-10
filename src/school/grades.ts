@@ -137,5 +137,12 @@ const classSubjectAssign:TenantRoute=async(r,c,tx)=>{
 
 export function createGradeRouteHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){
  const protect=(permission:string,route:TenantRoute)=>createTenantContextMiddleware(auth,database,requirePermissions([permission],route));
- return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),classSubjectsList:protect("subject.read",classSubjectsList),classSubjectAssign:protect("subject.update",classSubjectAssign),assessmentsList:protect("assessment.read",assessmentList),averagesList:protect("grade.read",averagesList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:protect("grade.create",gradesSave),publish:protect("grade.publish",publish)};
+ const gradesSaveAuthorized:TenantRoute=async(r,c,tx)=>{
+  const id=pathId(r,"assessments");
+  if(!id)return gradesSave(r,c,tx);
+  const existing=await tx.$queryRaw<Array<{count:number}>> `SELECT COUNT(*)::int AS "count" FROM public."Grade" WHERE "organizationId"=${c.organizationId}::uuid AND "assessmentId"=${id}::uuid`;
+  const permission=existing[0]?.count>0?"grade.update":"grade.create";
+  return requirePermissions([permission],gradesSave)(r,c,tx);
+ };
+ return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),classSubjectsList:protect("subject.read",classSubjectsList),classSubjectAssign:protect("subject.update",classSubjectAssign),assessmentsList:protect("assessment.read",assessmentList),averagesList:protect("grade.read",averagesList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:createTenantContextMiddleware(auth,database,gradesSaveAuthorized),publish:protect("grade.publish",publish)};
 }
