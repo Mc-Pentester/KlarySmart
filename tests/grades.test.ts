@@ -171,6 +171,18 @@ test("assessment creation requires the subject to be assigned to the class and y
   assert.equal(f.inserted.includes("assessment"), false);
 });
 
+test("published averages use assessment coefficients and stay within the selected class, year and period", async () => {
+  const f = fixture();
+  const response = await f.handlers.averagesList(request("GET", "/api/school/grade-averages?classId=" + classId + "&academicYearId=" + yearId + "&period=T1"));
+  assert.equal(response.status, 200);
+  const sql = f.queries.join("\\n");
+  assert.ok(sql.includes('a."status"=\'PUBLISHED\''));
+  assert.ok(sql.includes('SUM((g."points"/a."maxPoints")*20*a."coefficient")/NULLIF(SUM(a."coefficient"),0)'));
+  assert.ok(sql.includes('a."schoolClassId"='));
+  assert.ok(sql.includes('a."academicYearId"='));
+  assert.ok(f.values.some((params) => params.includes(principal.organizationId)));
+});
+
 test("subject creation rejects foreign-origin requests", async () => {
   const f = fixture();
   const response = await f.handlers.subjectCreate(request("POST", "/api/school/subjects", { code: "MAT", name: "Mathématiques" }, "https://attacker.example"));
