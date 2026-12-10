@@ -368,6 +368,7 @@ model StudentEnrollment {
   schoolClass    SchoolClass @relation(fields: [organizationId, schoolClassId, academicYearId], references: [organizationId, id, academicYearId], onDelete: Restrict)
   attendanceRecords AttendanceRecord[]
   @@unique([organizationId, id])
+  @@unique([organizationId, id, schoolClassId, academicYearId])
   @@index([organizationId, academicYearId, schoolClassId, status])
   @@index([organizationId, studentId, academicYearId, status])
 }
@@ -395,4 +396,74 @@ model AttendanceRecord {
   @@unique([organizationId, id])
   @@unique([organizationId, enrollmentId, attendanceDate])
   @@index([organizationId, attendanceDate])
+}
+
+enum AssessmentStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model Subject {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  code           String   @db.VarChar(32)
+  name           String   @db.VarChar(120)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  @@unique([organizationId, id])
+  @@unique([organizationId, code])
+  @@index([organizationId, name])
+}
+
+model ClassSubject {
+  organizationId String   @db.Uuid
+  schoolClassId  String   @db.Uuid
+  academicYearId String   @db.Uuid
+  subjectId      String   @db.Uuid
+  createdAt      DateTime @default(now())
+  @@id([organizationId, schoolClassId, academicYearId, subjectId])
+  @@index([organizationId, subjectId])
+}
+
+model Assessment {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  schoolClassId  String           @db.Uuid
+  academicYearId String           @db.Uuid
+  subjectId      String           @db.Uuid
+  title          String           @db.VarChar(160)
+  assessmentType String           @db.VarChar(40)
+  period         String           @db.VarChar(40)
+  heldOn         DateTime         @db.Date
+  maxPoints      Decimal          @db.Decimal(7, 2)
+  coefficient    Decimal          @default(1) @db.Decimal(5, 2)
+  status         AssessmentStatus @default(DRAFT)
+  createdByUserId String          @db.Uuid
+  publishedByUserId String?       @db.Uuid
+  publishedAt    DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  @@unique([organizationId, id])
+  @@unique([organizationId, id, schoolClassId, academicYearId])
+  @@index([organizationId, schoolClassId, academicYearId, heldOn])
+  @@index([organizationId, subjectId, period])
+}
+
+model Grade {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  assessmentId   String   @db.Uuid
+  enrollmentId   String   @db.Uuid
+  schoolClassId  String   @db.Uuid
+  academicYearId String   @db.Uuid
+  points         Decimal  @db.Decimal(7, 2)
+  comment        String?  @db.VarChar(500)
+  recordedByUserId String @db.Uuid
+  updatedByUserId String? @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  @@unique([organizationId, id])
+  @@unique([organizationId, assessmentId, enrollmentId])
+  @@index([organizationId, enrollmentId, academicYearId])
+  @@index([organizationId, assessmentId])
 }

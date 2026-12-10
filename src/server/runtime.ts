@@ -10,6 +10,7 @@ import { createStudentRouteHandlers } from "../school/students.js";
 import { createClassRouteHandlers } from "../school/classes.js";
 import { createAccessControlHandlers } from "../school/access-control.js";
 import { createAttendanceRouteHandlers } from "../school/attendance.js";
+import { createGradeRouteHandlers } from "../school/grades.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -30,6 +31,7 @@ function createRuntime() {
   const classes = createClassRouteHandlers(authService, runtimePrisma);
   const access = createAccessControlHandlers(authService, runtimePrisma);
   const attendance = createAttendanceRouteHandlers(authService, runtimePrisma);
+  const grades = createGradeRouteHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -37,6 +39,7 @@ function createRuntime() {
     classes,
     access,
     attendance,
+    grades,
     authService,
   };
 }
@@ -101,3 +104,16 @@ export function handleAccessRoleUnassign(request: Request): Promise<Response> { 
 export function handleAttendanceList(request: Request): Promise<Response> { return getRuntime().attendance.list(request); }
 export function handleAttendanceCreate(request: Request): Promise<Response> { return getRuntime().attendance.create(request); }
 export function handleAttendanceUpdate(request: Request): Promise<Response> { return getRuntime().attendance.update(request); }
+
+export function handleSubjectsList(request: Request): Promise<Response> { return getRuntime().grades.subjectsList(request); }
+export function handleSubjectCreate(request: Request): Promise<Response> { return getRuntime().grades.subjectCreate(request); }
+export function handleAssessmentsList(request: Request): Promise<Response> { return getRuntime().grades.assessmentsList(request); }
+export function handleAssessmentCreate(request: Request): Promise<Response> { return getRuntime().grades.assessmentCreate(request); }
+export function handleAssessmentGradesList(request: Request): Promise<Response> { return getRuntime().grades.gradesList(request); }
+export function handleAssessmentGradesSave(request: Request): Promise<Response> { return getRuntime().grades.gradesSave(request); }
+export function handleAssessmentPublish(request: Request): Promise<Response> { return getRuntime().grades.publish(request); }
+
+export function handleClassSubjectsList(request: Request): Promise<Response> { return getRuntime().grades.classSubjectsList(request); }
+export function handleClassSubjectAssign(request: Request): Promise<Response> { return getRuntime().grades.classSubjectAssign(request); }
+
+export function handleGradeAveragesList(request: Request): Promise<Response> { return getRuntime().grades.averagesList(request); }
