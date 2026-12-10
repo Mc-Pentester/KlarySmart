@@ -34,8 +34,19 @@ ALTER TABLE public."SchoolMessageThread" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."SchoolMessageThread" FORCE ROW LEVEL SECURITY;
 ALTER TABLE public."SchoolMessage" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."SchoolMessage" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "SchoolMessageThread_tenant_staff_or_parent" ON public."SchoolMessageThread"
-  FOR SELECT USING ("organizationId"=app_current_organization_id());
+CREATE POLICY "SchoolMessageThread_staff_or_parent" ON public."SchoolMessageThread"
+  FOR SELECT USING (
+    "organizationId"=app_current_organization_id()
+    AND ("parentUserId"=NULLIF(current_setting('app.current_user_id',true),'')::uuid
+      OR EXISTS (
+        SELECT 1 FROM public."MembershipRole" mr
+        JOIN public."Role" r ON r."id"=mr."roleId" AND (r."organizationId" IS NULL OR r."organizationId"=mr."organizationId")
+        JOIN public."RolePermission" rp ON rp."roleId"=r."id"
+        JOIN public."Permission" p ON p."id"=rp."permissionId" AND p."key"='message.read'
+        WHERE mr."organizationId"="SchoolMessageThread"."organizationId"
+          AND mr."membershipId"=NULLIF(current_setting('app.current_membership_id',true),'')::uuid
+      ))
+  );
 CREATE POLICY "SchoolMessageThread_parent_insert" ON public."SchoolMessageThread"
   FOR INSERT WITH CHECK (
     "organizationId"=app_current_organization_id()
@@ -44,16 +55,33 @@ CREATE POLICY "SchoolMessageThread_parent_insert" ON public."SchoolMessageThread
       WHERE l."organizationId"="SchoolMessageThread"."organizationId"
         AND l."userId"="SchoolMessageThread"."parentUserId" AND l."status"='ACTIVE')
   );
-CREATE POLICY "SchoolMessageThread_tenant_update" ON public."SchoolMessageThread"
-  FOR UPDATE USING ("organizationId"=app_current_organization_id())
-  WITH CHECK ("organizationId"=app_current_organization_id());
+CREATE POLICY "SchoolMessageThread_owner_or_staff_update" ON public."SchoolMessageThread"
+  FOR UPDATE USING (
+    "organizationId"=app_current_organization_id()
+    AND ("parentUserId"=NULLIF(current_setting('app.current_user_id',true),'')::uuid
+      OR EXISTS (
+        SELECT 1 FROM public."MembershipRole" mr
+        JOIN public."Role" r ON r."id"=mr."roleId" AND (r."organizationId" IS NULL OR r."organizationId"=mr."organizationId")
+        JOIN public."RolePermission" rp ON rp."roleId"=r."id"
+        JOIN public."Permission" p ON p."id"=rp."permissionId" AND p."key"='message.reply'
+        WHERE mr."organizationId"="SchoolMessageThread"."organizationId"
+          AND mr."membershipId"=NULLIF(current_setting('app.current_membership_id',true),'')::uuid
+      ))
+  ) WITH CHECK ("organizationId"=app_current_organization_id());
 CREATE POLICY "SchoolMessage_tenant_select" ON public."SchoolMessage"
   FOR SELECT USING (
     "organizationId"=app_current_organization_id()
     AND EXISTS (SELECT 1 FROM public."SchoolMessageThread" t
       WHERE t."organizationId"="SchoolMessage"."organizationId" AND t."id"="SchoolMessage"."threadId"
         AND (t."parentUserId"=NULLIF(current_setting('app.current_user_id',true),'')::uuid
-          OR "SchoolMessage"."senderType" IN ('PARENT','STAFF')))
+          OR EXISTS (
+            SELECT 1 FROM public."MembershipRole" mr
+            JOIN public."Role" r ON r."id"=mr."roleId" AND (r."organizationId" IS NULL OR r."organizationId"=mr."organizationId")
+            JOIN public."RolePermission" rp ON rp."roleId"=r."id"
+            JOIN public."Permission" p ON p."id"=rp."permissionId" AND p."key"='message.read'
+            WHERE mr."organizationId"=t."organizationId"
+              AND mr."membershipId"=NULLIF(current_setting('app.current_membership_id',true),'')::uuid
+          )))
   );
 CREATE POLICY "SchoolMessage_tenant_insert" ON public."SchoolMessage"
   FOR INSERT WITH CHECK (
@@ -61,13 +89,19 @@ CREATE POLICY "SchoolMessage_tenant_insert" ON public."SchoolMessage"
     AND "senderUserId"=NULLIF(current_setting('app.current_user_id',true),'')::uuid
     AND EXISTS (SELECT 1 FROM public."SchoolMessageThread" t
       WHERE t."organizationId"="SchoolMessage"."organizationId" AND t."id"="SchoolMessage"."threadId"
-        AND (t."parentUserId"="SchoolMessage"."senderUserId" OR t."status"='OPEN'))
+        AND ((t."parentUserId"="SchoolMessage"."senderUserId" AND "SchoolMessage"."senderType"='PARENT')
+          OR (t."status"='OPEN' AND "SchoolMessage"."senderType"='STAFF'
+            AND EXISTS (
+              SELECT 1 FROM public."MembershipRole" mr
+              JOIN public."Role" r ON r."id"=mr."roleId" AND (r."organizationId" IS NULL OR r."organizationId"=mr."organizationId")
+              JOIN public."RolePermission" rp ON rp."roleId"=r."id"
+              JOIN public."Permission" p ON p."id"=rp."permissionId" AND p."key"='message.reply'
+              WHERE mr."organizationId"=t."organizationId"
+                AND mr."membershipId"=NULLIF(current_setting('app.current_membership_id',true),'')::uuid
+            ))))
   );
-CREATE POLICY "SchoolMessage_recipient_read" ON public."SchoolMessage"
-  FOR UPDATE USING ("organizationId"=app_current_organization_id())
-  WITH CHECK ("organizationId"=app_current_organization_id());
 GRANT SELECT,INSERT,UPDATE ON public."SchoolMessageThread" TO klarysmart_runtime;
-GRANT SELECT,INSERT,UPDATE ON public."SchoolMessage" TO klarysmart_runtime;
+GRANT SELECT,INSERT ON public."SchoolMessage" TO klarysmart_runtime;
 
 INSERT INTO public."Permission" ("id","key","description") VALUES
  ('61000000-0000-4000-8000-000000000079','message.read','Consulter les conversations des parents avec l’établissement.'),
