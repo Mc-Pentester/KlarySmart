@@ -1,0 +1,128 @@
+import { randomUUID } from "node:crypto";
+import type { AuthHttpService } from "../auth/http.js";
+import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
+import { requirePermissions } from "../auth/permissions.js";
+
+type Obj=Record<string,unknown>;
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function json(status:number,body:unknown):Response{return new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});}
+async function body(request:Request):Promise<Obj|null>{
+ if(!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("Content-Type")??"")||!request.body)return null;
+ const reader=request.body.getReader();const chunks:Uint8Array[]=[];let total=0;
+ try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>8192){await reader.cancel();return null;}chunks.push(value);}}
+ catch{return null;}finally{reader.releaseLock();}
+ try{const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}const parsed:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));return parsed!==null&&typeof parsed==="object"&&!Array.isArray(parsed)?parsed as Obj:null;}catch{return null;}
+}
+function sameOrigin(r:Request){const o=r.headers.get("Origin");try{return !!o&&o===new URL(r.url).origin;}catch{return false;}}
+function validDate(v:unknown):v is string {if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const d=new Date(v+"T00:00:00Z");return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v;}
+function idFrom(r:Request,segment:string):string|null{const m=new URL(r.url).pathname.match(new RegExp("/"+segment+"/("+UUID.source.slice(1,-1)+")$","i"));return m?.[1]??null;}
+
+const listYears:TenantRoute=async(_r,c,tx)=>{const rows=await tx.$queryRaw<unknown[]> `
+ SELECT "id","name","startsOn","endsOn","status"::text AS "status","createdAt"
+ FROM public."AcademicYear" WHERE "organizationId"=${c.organizationId}::uuid
+ ORDER BY "startsOn" DESC,"name" DESC`;return json(200,{academicYears:rows});};
+const createYear:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const b=await body(r);if(!b||Object.keys(b).sort().join(",")!=="endsOn,name,startsOn"||typeof b.name!=="string"||!validDate(b.startsOn)||!validDate(b.endsOn))return json(400,{error:"Année scolaire invalide."});
+ const name=b.name.trim();if(name.length<1||name.length>40||b.startsOn>=b.endsOn)return json(400,{error:"Nom ou période scolaire invalide."});
+ const rows=await tx.$queryRaw<unknown[]> `
+ INSERT INTO public."AcademicYear" ("id","organizationId","name","startsOn","endsOn","status")
+ VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${name},${b.startsOn}::date,${b.endsOn}::date,'PLANNED')
+ ON CONFLICT ("organizationId","name") DO NOTHING
+ RETURNING "id","name","startsOn","endsOn","status"::text AS "status"`;
+ return rows.length?json(201,{academicYear:rows[0]}):json(409,{error:"Cette année scolaire existe déjà."});
+};
+const closeYear:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const id=idFrom(r,"academic-years");if(!id)return json(400,{error:"Identifiant invalide."});
+ const b=await body(r);if(!b||Object.keys(b).length!==1||!(b.status==="CLOSED"||b.status==="ACTIVE"))return json(400,{error:"Statut d'année scolaire invalide."});
+ if(b.status==="ACTIVE"){
+  // Serialize activations per organization so concurrent requests cannot race the partial unique index.
+  await tx.$queryRaw<unknown[]> `SELECT pg_advisory_xact_lock(hashtextextended(${c.organizationId}, 0))`;
+  const target=await tx.$queryRaw<Array<{id:string;status:string}>> `SELECT "id","status"::text AS "status" FROM public."AcademicYear" WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid FOR UPDATE`;
+  if(!target.length)return json(404,{error:"Année scolaire introuvable."});
+  if(target[0].status==="ACTIVE")return json(200,{academicYear:target[0]});
+  if(target[0].status!=="PLANNED")return json(409,{error:"Seule une année planifiée peut être activée."});
+  await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='CLOSED',"updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'`;
+  const activated=await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='ACTIVE',"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='PLANNED' RETURNING "id","name","status"::text AS "status"`;
+  return activated.length?json(200,{academicYear:activated[0]}):json(409,{error:"Activation impossible; rechargez les années scolaires."});
+ }
+ const rows=await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='CLOSED',"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status" IN ('ACTIVE','PLANNED') RETURNING "id","name","status"::text AS "status"`;
+ return rows.length?json(200,{academicYear:rows[0]}):json(404,{error:"Année scolaire introuvable ou déjà clôturée."});
+};
+const listClasses:TenantRoute=async(r,c,tx)=>{
+ const year=new URL(r.url).searchParams.get("academicYearId");if(year&&!UUID.test(year))return json(400,{error:"Année scolaire invalide."});
+ const rows=await tx.$queryRaw<unknown[]> `
+ SELECT cl."id",cl."name",cl."code",cl."gradeLevel",cl."capacity",cl."campusId",cp."name" AS "campusName",cl."academicYearId",ay."name" AS "academicYearName",
+ (SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE') AS "enrolledCount"
+ FROM public."SchoolClass" cl JOIN public."AcademicYear" ay ON ay."organizationId"=cl."organizationId" AND ay."id"=cl."academicYearId"
+ LEFT JOIN public."Campus" cp ON cp."organizationId"=cl."organizationId" AND cp."id"=cl."campusId"
+ WHERE cl."organizationId"=${c.organizationId}::uuid AND (${year}::uuid IS NULL OR cl."academicYearId"=${year}::uuid)
+ ORDER BY ay."startsOn" DESC,cl."gradeLevel",cl."name"`;
+ return json(200,{classes:rows});};
+const createClass:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const b=await body(r);if(!b||Object.keys(b).some(k=>!["academicYearId","campusId","name","code","gradeLevel","capacity"].includes(k))||!["academicYearId","name","code","gradeLevel"].every(k=>Object.hasOwn(b,k)))return json(400,{error:"Données de classe invalides."});
+ const year=b.academicYearId;const campus=b.campusId===undefined||b.campusId===null||b.campusId===""?null:b.campusId;
+ const name=typeof b.name==="string"?b.name.trim():"";const code=typeof b.code==="string"?b.code.trim().toUpperCase():"";const grade=typeof b.gradeLevel==="string"?b.gradeLevel.trim():"";const cap=b.capacity===undefined||b.capacity===null||b.capacity===""?null:b.capacity;
+ if(typeof year!=="string"||!UUID.test(year)||(campus!==null&&(typeof campus!=="string"||!UUID.test(campus)))||name.length<1||name.length>100||!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code)||grade.length<1||grade.length>40||(cap!==null&&(!Number.isInteger(cap)||Number(cap)<1||Number(cap)>5000)))return json(400,{error:"Nom, code, niveau, capacité ou rattachement invalide."});
+ const years=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."AcademicYear" WHERE "id"=${year}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' FOR SHARE`;
+ if(!years.length)return json(409,{error:"L'année scolaire est introuvable ou clôturée."});
+ if(campus!==null){const campuses=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Campus" WHERE "id"=${campus}::uuid AND "organizationId"=${c.organizationId}::uuid`;if(!campuses.length)return json(400,{error:"Campus non valide pour cet établissement."});}
+ const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."SchoolClass" ("id","organizationId","academicYearId","campusId","name","code","gradeLevel","capacity") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${year}::uuid,${campus}::uuid,${name},${code},${grade},${cap}::int) ON CONFLICT ("organizationId","academicYearId","code") DO NOTHING RETURNING "id","name","code","gradeLevel","capacity","campusId","academicYearId"`;
+ return rows.length?json(201,{schoolClass:rows[0]}):json(409,{error:"Ce code existe déjà pour cette année scolaire."});
+};
+const updateClass:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const id=idFrom(r,"classes");if(!id)return json(400,{error:"Identifiant de classe invalide."});
+ const b=await body(r);const allowed=["name","gradeLevel","capacity","campusId"];if(!b||!Object.keys(b).length||Object.keys(b).some(k=>!allowed.includes(k)))return json(400,{error:"Données de modification invalides."});
+ const name=b.name===undefined?null:typeof b.name==="string"?b.name.trim():"";const grade=b.gradeLevel===undefined?null:typeof b.gradeLevel==="string"?b.gradeLevel.trim():"";const cap=b.capacity===undefined?undefined:b.capacity===null||b.capacity===""?null:b.capacity;const campus=b.campusId===undefined?undefined:b.campusId===null||b.campusId===""?null:b.campusId;
+ if(name===""||(name!==null&&name!==undefined&&name.length>100)||grade===""||(grade!==null&&grade!==undefined&&grade.length>40)||(cap!==undefined&&cap!==null&&(!Number.isInteger(cap)||Number(cap)<1||Number(cap)>5000))||(campus!==undefined&&campus!==null&&(typeof campus!=="string"||!UUID.test(campus))))return json(400,{error:"Valeurs de classe invalides."});
+ const locked=await tx.$queryRaw<Array<{id:string;enrolledCount:number}>> `
+ SELECT cl."id",(SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE') AS "enrolledCount"
+ FROM public."SchoolClass" cl WHERE cl."id"=${id}::uuid AND cl."organizationId"=${c.organizationId}::uuid FOR UPDATE OF cl`;
+ if(!locked.length)return json(404,{error:"Classe introuvable."});
+ if(cap!==undefined&&cap!==null&&Number(cap)<locked[0].enrolledCount)return json(409,{error:"La capacité ne peut pas être inférieure à l'effectif actuel ("+locked[0].enrolledCount+")."});
+ if(campus){const cp=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Campus" WHERE "id"=${campus}::uuid AND "organizationId"=${c.organizationId}::uuid`;if(!cp.length)return json(400,{error:"Campus non valide."});}
+ const rows=await tx.$queryRaw<unknown[]> `UPDATE public."SchoolClass" SET "name"=COALESCE(${name},"name"),"gradeLevel"=COALESCE(${grade},"gradeLevel"),"capacity"=CASE WHEN ${cap!==undefined} THEN ${cap??null}::int ELSE "capacity" END,"campusId"=CASE WHEN ${campus!==undefined} THEN ${campus??null}::uuid ELSE "campusId" END,"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid RETURNING "id","name","code","gradeLevel","capacity","campusId","academicYearId"`;
+ return rows.length?json(200,{schoolClass:rows[0]}):json(404,{error:"Classe introuvable."});
+};
+const listEnrollments:TenantRoute=async(r,c,tx)=>{
+ const classId=new URL(r.url).searchParams.get("classId");if(classId&&!UUID.test(classId))return json(400,{error:"Classe invalide."});
+ const rows=await tx.$queryRaw<unknown[]> `
+ SELECT e."id",e."studentId",e."schoolClassId",e."academicYearId",e."status"::text AS "status",e."enrolledAt",e."withdrawnAt",s."admissionNumber",s."firstName",s."lastName",cl."name" AS "className",ay."name" AS "academicYearName"
+ FROM public."StudentEnrollment" e JOIN public."Student" s ON s."organizationId"=e."organizationId" AND s."id"=e."studentId"
+ JOIN public."SchoolClass" cl ON cl."organizationId"=e."organizationId" AND cl."id"=e."schoolClassId"
+ JOIN public."AcademicYear" ay ON ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId"
+ WHERE e."organizationId"=${c.organizationId}::uuid AND (${classId}::uuid IS NULL OR e."schoolClassId"=${classId}::uuid)
+ ORDER BY e."enrolledAt" DESC,s."lastName",s."firstName" LIMIT 500`;
+ return json(200,{enrollments:rows});};
+const assignStudent:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const b=await body(r);if(!b||Object.keys(b).sort().join(",")!=="schoolClassId,studentId"||typeof b.studentId!=="string"||!UUID.test(b.studentId)||typeof b.schoolClassId!=="string"||!UUID.test(b.schoolClassId))return json(400,{error:"Affectation invalide."});
+ const classes=await tx.$queryRaw<Array<{id:string;academicYearId:string;capacity:number|null;enrolledCount:number}>> `
+ SELECT cl."id",cl."academicYearId",cl."capacity",(SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE') AS "enrolledCount"
+ FROM public."SchoolClass" cl JOIN public."AcademicYear" ay ON ay."organizationId"=cl."organizationId" AND ay."id"=cl."academicYearId"
+ WHERE cl."id"=${b.schoolClassId}::uuid AND cl."organizationId"=${c.organizationId}::uuid AND ay."status"='ACTIVE' FOR UPDATE OF cl`;
+ if(!classes.length)return json(404,{error:"Classe ou année scolaire active introuvable."});
+ const cls=classes[0];if(cls.capacity!==null&&cls.enrolledCount>=cls.capacity)return json(409,{error:"La capacité maximale de cette classe est atteinte."});
+ const students=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Student" WHERE "id"=${b.studentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' FOR SHARE`;
+ if(!students.length)return json(404,{error:"Élève actif introuvable dans cet établissement."});
+ const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."StudentEnrollment" ("id","organizationId","studentId","academicYearId","schoolClassId") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${b.studentId}::uuid,${cls.academicYearId}::uuid,${cls.id}::uuid) ON CONFLICT DO NOTHING RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","enrolledAt"`;
+ return rows.length?json(201,{enrollment:rows[0]}):json(409,{error:"Cet élève possède déjà une affectation active pour cette année scolaire."});
+};
+const withdrawEnrollment:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const id=idFrom(r,"enrollments");if(!id)return json(400,{error:"Affectation invalide."});
+ const b=await body(r);if(!b||Object.keys(b).length!==1||b.status!=="WITHDRAWN")return json(400,{error:"Retrait explicite requis."});
+ const rows=await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='WITHDRAWN',"withdrawnAt"=now(),"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","withdrawnAt"`;
+ return rows.length?json(200,{enrollment:rows[0]}):json(404,{error:"Affectation active introuvable."});
+};
+export function createClassRouteHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){
+ const protect=(permission:string,route:TenantRoute)=>createTenantContextMiddleware(auth,database,requirePermissions([permission],route));
+ return {
+  yearsList:protect("academic_year.read",listYears),yearCreate:protect("academic_year.create",createYear),yearClose:protect("academic_year.close",closeYear),
+  classesList:protect("class.read",listClasses),classCreate:protect("class.create",createClass),classUpdate:protect("class.update",updateClass),
+  enrollmentsList:protect("enrollment.read",listEnrollments),enrollmentCreate:protect("enrollment.create",assignStudent),enrollmentWithdraw:protect("enrollment.withdraw",withdrawEnrollment),
+ };
+}

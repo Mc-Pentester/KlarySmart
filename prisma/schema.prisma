@@ -55,6 +55,9 @@ model Organization {
   auditEvents AuditEvent[]
   students Student[]
   guardians Guardian[]
+  academicYears AcademicYear[]
+  schoolClasses SchoolClass[]
+  studentEnrollments StudentEnrollment[]
 }
 
 model Campus {
@@ -68,6 +71,7 @@ model Campus {
   @@unique([organizationId, code])
   @@index([organizationId])
   students Student[]
+  schoolClasses SchoolClass[]
 }
 
 model User {
@@ -260,6 +264,7 @@ model Student {
   organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   campus         Campus?       @relation(fields: [organizationId, campusId], references: [organizationId, id], onDelete: Restrict)
   guardians      StudentGuardian[]
+  enrollments    StudentEnrollment[]
   @@unique([organizationId, id])
   @@unique([organizationId, admissionNumber])
   @@index([organizationId, lastName, firstName])
@@ -292,4 +297,73 @@ model StudentGuardian {
   guardian       Guardian @relation(fields: [organizationId, guardianId], references: [organizationId, id], onDelete: Cascade)
   @@id([organizationId, studentId, guardianId])
   @@index([organizationId, guardianId])
+}
+
+
+enum AcademicYearStatus {
+  PLANNED
+  ACTIVE
+  CLOSED
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  WITHDRAWN
+}
+
+model AcademicYear {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  name           String @db.VarChar(40)
+  startsOn       DateTime @db.Date
+  endsOn         DateTime @db.Date
+  status         AcademicYearStatus @default(PLANNED)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  classes        SchoolClass[]
+  enrollments    StudentEnrollment[]
+  @@unique([organizationId, id])
+  @@unique([organizationId, name])
+  @@index([organizationId, status, startsOn])
+}
+
+model SchoolClass {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  academicYearId String @db.Uuid
+  campusId       String? @db.Uuid
+  name           String @db.VarChar(100)
+  code           String @db.VarChar(32)
+  gradeLevel     String @db.VarChar(40)
+  capacity       Int?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  academicYear   AcademicYear @relation(fields: [organizationId, academicYearId], references: [organizationId, id], onDelete: Restrict)
+  campus         Campus? @relation(fields: [organizationId, campusId], references: [organizationId, id], onDelete: Restrict)
+  enrollments    StudentEnrollment[]
+  @@unique([organizationId, id])
+  @@unique([organizationId, academicYearId, code])
+  @@index([organizationId, academicYearId, campusId])
+}
+
+model StudentEnrollment {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  studentId      String @db.Uuid
+  academicYearId String @db.Uuid
+  schoolClassId  String @db.Uuid
+  status         EnrollmentStatus @default(ACTIVE)
+  enrolledAt     DateTime @default(now())
+  withdrawnAt    DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  student        Student @relation(fields: [organizationId, studentId], references: [organizationId, id], onDelete: Restrict)
+  academicYear   AcademicYear @relation(fields: [organizationId, academicYearId], references: [organizationId, id], onDelete: Restrict)
+  schoolClass    SchoolClass @relation(fields: [organizationId, schoolClassId], references: [organizationId, id], onDelete: Restrict)
+  @@unique([organizationId, id])
+  @@index([organizationId, academicYearId, schoolClassId, status])
+  @@index([organizationId, studentId, academicYearId, status])
 }
