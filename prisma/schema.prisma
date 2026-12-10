@@ -60,6 +60,7 @@ model Organization {
   studentEnrollments StudentEnrollment[]
   reportCards ReportCard[]
   attendanceRecords AttendanceRecord[]
+  staffMembers StaffMember[]
 }
 
 model Campus {
@@ -74,6 +75,7 @@ model Campus {
   @@index([organizationId])
   students Student[]
   schoolClasses SchoolClass[]
+  staffMembers StaffMember[]
 }
 
 model User {
@@ -598,4 +600,35 @@ model NotificationPreference {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   @@id([organizationId, userId])
+}
+
+
+enum StaffStatus {
+  ACTIVE
+  ON_LEAVE
+  INACTIVE
+  TERMINATED
+}
+
+model StaffMember {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  campusId       String? @db.Uuid
+  employeeNumber String @db.VarChar(40)
+  firstName      String @db.VarChar(100)
+  lastName       String @db.VarChar(100)
+  email          String? @db.VarChar(254)
+  phone          String? @db.VarChar(30)
+  position       String @db.VarChar(120)
+  department     String? @db.VarChar(120)
+  hireDate       DateTime? @db.Date
+  status         StaffStatus @default(ACTIVE)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campus         Campus? @relation(fields: [organizationId, campusId], references: [organizationId, id], onDelete: Restrict)
+  @@unique([organizationId, id])
+  @@unique([organizationId, employeeNumber])
+  @@index([organizationId, lastName, firstName])
+  @@index([organizationId, campusId, status])
 }
