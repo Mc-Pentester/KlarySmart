@@ -58,6 +58,7 @@ model Organization {
   academicYears AcademicYear[]
   schoolClasses SchoolClass[]
   studentEnrollments StudentEnrollment[]
+  reportCards ReportCard[]
   attendanceRecords AttendanceRecord[]
 }
 
@@ -366,6 +367,7 @@ model StudentEnrollment {
   student        Student @relation(fields: [organizationId, studentId], references: [organizationId, id], onDelete: Restrict)
   academicYear   AcademicYear @relation(fields: [organizationId, academicYearId], references: [organizationId, id], onDelete: Restrict)
   schoolClass    SchoolClass @relation(fields: [organizationId, schoolClassId, academicYearId], references: [organizationId, id, academicYearId], onDelete: Restrict)
+  reportCards ReportCard[]
   attendanceRecords AttendanceRecord[]
   @@unique([organizationId, id])
   @@unique([organizationId, id, schoolClassId, academicYearId])
