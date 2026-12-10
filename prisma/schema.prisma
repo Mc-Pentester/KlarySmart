@@ -317,7 +317,7 @@ model AcademicYear {
   name           String @db.VarChar(40)
   startsOn       DateTime @db.Date
   endsOn         DateTime @db.Date
-  status         AcademicYearStatus @default(ACTIVE)
+  status         AcademicYearStatus @default(PLANNED)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
