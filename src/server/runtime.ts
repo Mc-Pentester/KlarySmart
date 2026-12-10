@@ -114,3 +114,5 @@ export function handleAssessmentPublish(request: Request): Promise<Response> { r
 
 export function handleClassSubjectsList(request: Request): Promise<Response> { return getRuntime().grades.classSubjectsList(request); }
 export function handleClassSubjectAssign(request: Request): Promise<Response> { return getRuntime().grades.classSubjectAssign(request); }
+
+export function handleGradeAveragesList(request: Request): Promise<Response> { return getRuntime().grades.averagesList(request); }
