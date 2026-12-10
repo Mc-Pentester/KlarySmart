@@ -33,6 +33,7 @@ export function AnnouncementsManager() {
   const [body, setBody] = useState("");
   const [audience, setAudience] = useState<Announcement["audience"]>("ALL_FAMILIES");
   const [expiresAt, setExpiresAt] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState("");
@@ -68,10 +69,11 @@ export function AnnouncementsManager() {
     setNotice("");
     try {
       const response = await fetch("/api/school/announcements", {
-        method: "POST",
+        method: editingId ? "PATCH" : "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...(editingId ? { announcementId: editingId } : {}),
           title,
           body,
           audience,
@@ -84,7 +86,8 @@ export function AnnouncementsManager() {
       setBody("");
       setExpiresAt("");
       setAudience("ALL_FAMILIES");
-      setNotice("Le brouillon a été enregistré.");
+      setEditingId(null);
+      setNotice(editingId ? "Le brouillon a été modifié." : "Le brouillon a été enregistré.");
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Service indisponible.");
@@ -93,6 +96,12 @@ export function AnnouncementsManager() {
     }
   }
 
+  function editDraft(item: Announcement) {
+    setEditingId(item.id); setTitle(item.title); setBody(item.body); setAudience(item.audience);
+    setExpiresAt(item.expiresAt ? new Date(item.expiresAt).toISOString().slice(0, 16) : "");
+    setNotice(""); setError(""); document.getElementById("announcement-title")?.focus();
+  }
+  function cancelEdit() { setEditingId(null); setTitle(""); setBody(""); setAudience("ALL_FAMILIES"); setExpiresAt(""); }
   async function mutate(id: string, action: "publish" | "archive") {
     const prompt = action === "publish"
       ? "Publier cette annonce et créer les notifications des destinataires actifs ?"
@@ -124,7 +133,7 @@ export function AnnouncementsManager() {
   return (
     <div className="communications-admin">
       <section className="panel communications-compose">
-        <div className="panel-head"><h2>Rédiger une annonce</h2><span>Brouillon avant publication</span></div>
+        <div className="panel-head"><h2>{editingId ? "Modifier le brouillon" : "Rédiger une annonce"}</h2><span>Brouillon avant publication</span></div>
         <form onSubmit={createDraft}>
           <label htmlFor="announcement-title">Titre</label>
           <input id="announcement-title" value={title} onChange={event => setTitle(event.target.value)} maxLength={160} required />
@@ -142,7 +151,8 @@ export function AnnouncementsManager() {
               <input id="announcement-expiry" type="datetime-local" value={expiresAt} onChange={event => setExpiresAt(event.target.value)} min={new Date().toISOString().slice(0, 16)} />
             </div>
           </div>
-          <button className="primary-button" type="submit" disabled={saving}>{saving ? "Enregistrement…" : "Enregistrer le brouillon"}</button>
+          <button className="primary-button" type="submit" disabled={saving}>{saving ? "Enregistrement…" : editingId ? "Enregistrer les modifications" : "Enregistrer le brouillon"}</button>
+          {editingId ? <button type="button" disabled={saving} onClick={cancelEdit}>Annuler la modification</button> : null}
         </form>
       </section>
 
@@ -162,6 +172,7 @@ export function AnnouncementsManager() {
                 {item.publishedAt ? <small>Publiée le {formatDate(item.publishedAt)}</small> : null}
               </div>
               <div className="communications-actions">
+                {item.status === "DRAFT" ? <button type="button" disabled={busyId === item.id || saving} onClick={() => editDraft(item)}>Modifier</button> : null}
                 {item.status === "DRAFT" ? <button type="button" disabled={busyId === item.id} onClick={() => void mutate(item.id, "publish")}>{busyId === item.id ? "…" : "Publier"}</button> : null}
                 {item.status === "PUBLISHED" ? <button type="button" disabled={busyId === item.id} onClick={() => void mutate(item.id, "archive")}>{busyId === item.id ? "…" : "Archiver"}</button> : null}
               </div>
