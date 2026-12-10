@@ -112,7 +112,7 @@ const updateRoleRoute: TenantRoute = async (request, context, tx) => {
   const id = roleId(request); const body = await readBody(request);
   if (!id || !body || Object.keys(body).sort().join(",") !== "name,permissions" || typeof body.name !== "string" || !Array.isArray(body.permissions)) return json(400, { error: "Données invalides." });
   const name = body.name.trim(); const permissions = [...new Set(body.permissions)];
-  if (name.length < 2 || name.length > 80 || permissions.length < 1 || permissions.length > 65 || permissions.some((p) => typeof p !== "string")) return json(400, { error: "Nom ou permissions invalides." });
+  if (name.length < 2 || name.length > 80 || permissions.length < 1 || permissions.length > 65 || permissions.some((p) => typeof p !== "string" || p.length > 100 || !/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(p))) return json(400, { error: "Nom ou permissions invalides." });
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
   const existing = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Role" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   if (!existing.length) return json(404, { error: "Rôle local introuvable. Les rôles globaux sont en lecture seule." });
@@ -151,9 +151,11 @@ const assignRoleRoute: TenantRoute = async (request, context, tx) => {
   const role = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Role" WHERE "id"=${body.roleId}::uuid AND ("organizationId"=${context.organizationId}::uuid OR "organizationId" IS NULL)`;
   if (!member.length || !role.length) return json(404, { error: "Membre ou rôle introuvable dans cet établissement." });
   if (!["ACTIVE", "INVITED"].includes(member[0].status)) return json(409, { error: "Un rôle ne peut être attribué qu’à un membre actif ou invité." });
-  await tx.$queryRaw`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") SELECT ${context.organizationId}::uuid,${id}::uuid,r."id",r."scopeOrganizationId" FROM public."Role" r WHERE r."id"=${body.roleId}::uuid ON CONFLICT DO NOTHING`;
-  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_assigned','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
-  return json(200, { assigned: true });
+  const inserted = await tx.$queryRaw<Array<{ roleId: string }>>`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") SELECT ${context.organizationId}::uuid,${id}::uuid,r."id",r."scopeOrganizationId" FROM public."Role" r WHERE r."id"=${body.roleId}::uuid ON CONFLICT DO NOTHING RETURNING "roleId"`;
+  if (inserted.length > 0) {
+    await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_assigned','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
+  }
+  return json(200, { assigned: inserted.length > 0, unchanged: inserted.length === 0 });
 };
 
 const unassignRoleRoute: TenantRoute = async (request, context, tx) => {
@@ -196,6 +198,9 @@ function memberStatusRoute(allowedStatus: "ACTIVE" | "SUSPENDED"): TenantRoute {
   const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>`SELECT "id","status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   if (!rows.length) return json(404, { error: "Membre introuvable." });
   if (id === context.membershipId && body.status === "SUSPENDED") return json(409, { error: "Vous ne pouvez pas suspendre votre propre accès." });
+  if (body.status === "ACTIVE" && rows[0].status !== "SUSPENDED") {
+    return json(409, { error: "Seuls les membres suspendus peuvent être réactivés. Un membre ayant quitté l’établissement doit suivre un nouveau processus d’adhésion." });
+  }
   if (rows[0].status === "ACTIVE" && body.status === "SUSPENDED") {
     const activeAdmins = await tx.$queryRaw<Array<{ count: number }>>`
       SELECT COUNT(*)::int AS count FROM (
