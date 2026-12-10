@@ -11,6 +11,7 @@ import { createClassRouteHandlers } from "../school/classes.js";
 import { createAccessControlHandlers } from "../school/access-control.js";
 import { createAttendanceRouteHandlers } from "../school/attendance.js";
 import { createGradeRouteHandlers } from "../school/grades.js";
+import { createReportCardHandlers } from "../school/report-cards.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -32,6 +33,7 @@ function createRuntime() {
   const access = createAccessControlHandlers(authService, runtimePrisma);
   const attendance = createAttendanceRouteHandlers(authService, runtimePrisma);
   const grades = createGradeRouteHandlers(authService, runtimePrisma);
+  const reportCards = createReportCardHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -40,6 +42,7 @@ function createRuntime() {
     access,
     attendance,
     grades,
+    reportCards,
     authService,
   };
 }
@@ -117,3 +120,7 @@ export function handleClassSubjectsList(request: Request): Promise<Response> { r
 export function handleClassSubjectAssign(request: Request): Promise<Response> { return getRuntime().grades.classSubjectAssign(request); }
 
 export function handleGradeAveragesList(request: Request): Promise<Response> { return getRuntime().grades.averagesList(request); }
+
+export function handleReportCardsPreview(request: Request): Promise<Response> { return getRuntime().reportCards.preview(request); }
+export function handleReportCardsIssue(request: Request): Promise<Response> { return getRuntime().reportCards.issue(request); }
+export function handleReportCardsHistory(request: Request): Promise<Response> { return getRuntime().reportCards.history(request); }
