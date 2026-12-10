@@ -19,7 +19,7 @@ CREATE TABLE public."ReportCard" (
   CONSTRAINT "ReportCard_enrollment_fkey" FOREIGN KEY ("organizationId", "enrollmentId", "academicYearId")
     REFERENCES public."StudentEnrollment"("organizationId", "id", "academicYearId") ON DELETE RESTRICT,
   CONSTRAINT "ReportCard_organization_fkey" FOREIGN KEY ("organizationId")
-    REFERENCES public."Organization"("id") ON DELETE CASCADE,
+    REFERENCES public."Organization"("id") ON DELETE RESTRICT,
   CONSTRAINT "ReportCard_period_check" CHECK (length(trim("period")) BETWEEN 1 AND 40),
   CONSTRAINT "ReportCard_snapshot_object_check" CHECK (jsonb_typeof("snapshot") = 'object'),
   CONSTRAINT "ReportCard_void_state_check" CHECK (
