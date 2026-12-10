@@ -117,6 +117,24 @@ const updateRoleRoute: TenantRoute = async (request, context, tx) => {
   if (!existing.length) return json(404, { error: "Rôle local introuvable. Les rôles globaux sont en lecture seule." });
   const valid = await tx.$queryRaw<Array<{ key: string }>>`SELECT "key" FROM public."Permission" WHERE "key" = ANY(${permissions}::text[])`;
   if (valid.length !== permissions.length) return json(400, { error: "Permission inconnue." });
+  const roleIsAdmin = await tx.$queryRaw<Array<{ admin: boolean }>>`SELECT EXISTS (SELECT 1 FROM public."RolePermission" rp JOIN public."Permission" p ON p."id"=rp."permissionId WHERE rp."roleId"=${id}::uuid AND p."key" IN ('user.read','role.assign')) AS admin`;
+  if (roleIsAdmin[0]?.admin && (!permissions.includes("user.read") || !permissions.includes("role.assign"))) {
+    const affected = await tx.$queryRaw<Array<{ count: number }>>`
+      SELECT COUNT(DISTINCT m."id")::int AS count
+      FROM public."Membership" m
+      JOIN public."MembershipRole" current_mr ON current_mr."organizationId"=m."organizationId" AND current_mr."membershipId"=m."id" AND current_mr."roleId"=${id}::uuid
+      WHERE m."organizationId"=${context.organizationId}::uuid AND m."status"='ACTIVE'
+        AND NOT EXISTS (
+          SELECT 1 FROM public."MembershipRole" other_mr
+          JOIN public."RolePermission" other_rp ON other_rp."roleId"=other_mr."roleId"
+          JOIN public."Permission" other_p ON other_p."id"=other_rp."permissionId"
+          WHERE other_mr."organizationId"=m."organizationId" AND other_mr."membershipId"=m."id"
+            AND other_mr."roleId"<>${id}::uuid AND other_p."key" IN ('user.read','role.assign')
+          GROUP BY other_mr."roleId" HAVING COUNT(DISTINCT other_p."key")=2
+        )
+    `;
+    if ((affected[0]?.count ?? 0) > 0) return json(409, { error: "Ce rôle est nécessaire à un administrateur actif. Attribuez d’abord un autre rôle administratif." });
+  }
   await tx.$queryRaw`UPDATE public."Role" SET "name"=${name} WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
   await tx.$queryRaw`DELETE FROM public."RolePermission" WHERE "roleId"=${id}::uuid`;
   await tx.$queryRaw`INSERT INTO public."RolePermission" ("roleId","permissionId") SELECT ${id}::uuid,p."id" FROM public."Permission" p WHERE p."key"=ANY(${permissions}::text[])`;
