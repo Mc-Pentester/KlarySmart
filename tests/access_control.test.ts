@@ -86,3 +86,29 @@ test("an active member cannot be suspended when they are the last effective admi
   assert.equal(response.status, 409);
   assert.equal(statements.some(sql => sql.includes('UPDATE public."Membership"')), false);
 });
+
+test("user.update cannot be used to suspend a member without user.suspend", async () => {
+  const statements: string[] = [];
+  const tx: TenantTransaction = {
+    async $queryRaw<T>(strings: TemplateStringsArray): Promise<T> {
+      const sql = strings.join(" ");
+      statements.push(sql);
+      if (sql.includes('FROM public."Membership" AS m')) return [{ id: principal.membershipId }] as T;
+      if (sql.includes('COUNT(DISTINCT permission."key")')) return [{ grantedCount: 1 }] as T;
+      return [] as T;
+    },
+  };
+  const database: TenantDatabase = {
+    async $transaction<T>(callback: (transaction: TenantTransaction) => Promise<T>): Promise<T> {
+      return callback(tx);
+    },
+  };
+  const handlers = createAccessControlHandlers({ async authenticate() { return principal; } }, database);
+  const response = await handlers.updateMember(new Request("https://school.example/api/school/access/members/" + principal.membershipId, {
+    method: "PATCH",
+    headers: { Cookie: `__Host-klarysmart_session=${token}`, Origin: "https://school.example", "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "SUSPENDED" }),
+  }));
+  assert.equal(response.status, 400);
+  assert.equal(statements.some(sql => sql.includes('UPDATE public."Membership"')), false);
+});
