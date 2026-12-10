@@ -77,7 +77,7 @@ export function AnnouncementsManager() {
           title,
           body,
           audience,
-          ...(expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
+          ...(editingId ? { expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null } : expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
         }),
       });
       const data = await response.json() as { error?: string };

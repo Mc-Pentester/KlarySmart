@@ -31,8 +31,8 @@ const parentRoute:TenantRoute=async(r,c,tx)=>{
     SELECT DISTINCT gen_random_uuid(),${c.organizationId}::uuid,m."userId",'MESSAGE','Nouveau message d’un parent',${b.subject.trim().slice(0,500)},'/communications',${"message:"+messageId+":staff:"}||m."userId"::text
     FROM public."Membership" m JOIN public."MembershipRole" mr ON mr."organizationId"=m."organizationId" AND mr."membershipId"=m."id"
     JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId" JOIN public."Permission" p ON p."id"=rp."permissionId" AND p."key"='message.read'
-    LEFT JOIN public."NotificationPreference" pref ON pref."organizationId"=m."organizationId" AND pref."userId"=m."userId'
-    WHERE m."organizationId"=${c.organizationId}::uuid AND m."status"='ACTIVE' AND m."userId"<>${c.userId}::uuid AND COALESCE(pref."system",true)
+    WHERE m."organizationId"=${c.organizationId}::uuid AND m."status"='ACTIVE' AND m."userId"<>${c.userId}::uuid
+      AND public.notification_preference_enabled(${c.organizationId}::uuid,m."userId",'MESSAGE')
     ON CONFLICT ("organizationId","userId","dedupeKey") WHERE "dedupeKey" IS NOT NULL DO NOTHING`;
   await tx.$queryRaw`INSERT INTO public."AuditEvent"("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'message.thread.created','SchoolMessageThread',${id}::uuid,'{}'::jsonb)`;
   return json(201,{threadId:id,messageId});
