@@ -210,3 +210,39 @@ test("role assignment records a tenant-scoped membership grant and audit event",
   assert.ok(f.statements.some(sql => sql.includes('INSERT INTO public."MembershipRole"')));
   assert.ok(f.statements.some(sql => sql.includes("'membership.role_assigned'")));
 });
+
+
+test("editing an administrative role preserves an administrator whose grants span multiple roles", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "id" FROM public."Role"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    if (sql.includes('SELECT "key" FROM public."Permission"')) return [{ key: "student.read" }];
+    if (sql.includes("AS admin")) return [{ admin: true }];
+    if (sql.includes('GROUP BY other_mr."membershipId"')) return [{ count: 1 }];
+    return [];
+  });
+  const response = await f.handlers.updateRole(accessRequest(
+    "/api/school/access/roles/50000000-0000-4000-8000-000000000001",
+    "PATCH",
+    { name: "Secrétariat", permissions: ["student.read"] },
+  ));
+  assert.equal(response.status, 409);
+  assert.ok(f.statements.some(sql => sql.includes('GROUP BY other_mr."membershipId"')));
+  assert.equal(f.statements.some(sql => sql.includes('DELETE FROM public."RolePermission"')), false);
+});
+
+test("role removal deletes only an existing assignment and writes an audit event", async () => {
+  const f = accessHarness(sql => {
+    if (sql.includes('SELECT "status" FROM public."Membership"')) return [{ status: "ACTIVE" }];
+    if (sql.includes('SELECT "roleId" AS id FROM public."MembershipRole"')) return [{ id: "50000000-0000-4000-8000-000000000001" }];
+    if (sql.includes("AS admin")) return [{ admin: false }];
+    return [];
+  });
+  const response = await f.handlers.unassignRole(accessRequest(
+    "/api/school/access/members/40000000-0000-4000-8000-000000000002/roles",
+    "DELETE",
+    { roleId: "50000000-0000-4000-8000-000000000001" },
+  ));
+  assert.equal(response.status, 200);
+  assert.ok(f.statements.some(sql => sql.includes('DELETE FROM public."MembershipRole"')));
+  assert.ok(f.statements.some(sql => sql.includes("'membership.role_removed'")));
+});
