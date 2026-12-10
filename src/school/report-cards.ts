@@ -52,6 +52,9 @@ const issue:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const b=await readBody(r);if(!validBody(b))return json(400,{error:"Données d'émission invalides."});
  await tx.$queryRaw<unknown[]> `SELECT pg_advisory_xact_lock(hashtextextended(${c.organizationId+b.classId+b.academicYearId+b.period},0))`;
+ const lockedClass=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."SchoolClass" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid FOR UPDATE`;
+ if(!lockedClass.length)return json(404,{error:"Classe introuvable."});
+ await tx.$queryRaw<unknown[]> `SELECT "id" FROM public."StudentEnrollment" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "status"='ACTIVE' FOR SHARE`;
  const data=await preview(tx,c.organizationId,b);if(!data)return json(404,{error:"Classe introuvable."});
  const eligible=data.students.filter(x=>x.assessmentsCount>0);
  if(!eligible.length)return json(409,{error:"Aucune note publiée pour cette période."});
