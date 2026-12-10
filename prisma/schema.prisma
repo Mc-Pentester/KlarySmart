@@ -273,6 +273,21 @@ model Student {
   @@index([organizationId, campusId, status])
 }
 
+model ParentPortalLink {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  guardianId     String   @db.Uuid
+  userId         String   @db.Uuid
+  status         String   @default("ACTIVE") @db.VarChar(16)
+  createdByUserId String  @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  revokedAt      DateTime?
+  @@unique([organizationId, guardianId, userId])
+  @@index([organizationId, userId, status])
+  @@index([organizationId, guardianId, status])
+}
+
 model Guardian {
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @db.Uuid
