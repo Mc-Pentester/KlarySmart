@@ -1,6 +1,7 @@
 import { Sidebar } from "../components/sidebar";
 import { requireServerSession } from "@/src/server/runtime";
 import { AnnouncementsManager } from "./announcements-manager";
+import { SchoolMessagesManager } from "./messages-manager";
 
 export default async function CommunicationsPage() {
   await requireServerSession();
@@ -9,6 +10,7 @@ export default async function CommunicationsPage() {
     <div className="content"><p className="eyebrow">COMMUNICATION SCOLAIRE</p><h1>Communications</h1>
       <p className="subtitle">Informez les parents et les élèves depuis un espace unique. Les annonces sont enregistrées en brouillon et ne sont envoyées qu'après publication.</p>
       <AnnouncementsManager />
+      <SchoolMessagesManager />
     </div>
   </main></div>;
 }
