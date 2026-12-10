@@ -14,7 +14,8 @@ AS $$
     ELSE COALESCE((SELECT np."system" FROM public."NotificationPreference" np WHERE np."organizationId"=p_organization_id AND np."userId"=p_user_id),true)
   END;
 $$;
-ALTER FUNCTION public.notification_preference_enabled(uuid,uuid,text) OWNER TO postgres;
+GRANT SELECT ON public."NotificationPreference" TO klarysmart_auth_definer;
+ALTER FUNCTION public.notification_preference_enabled(uuid,uuid,text) OWNER TO klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) TO klarysmart_runtime;
 
