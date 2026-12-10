@@ -18,7 +18,7 @@ const stages=[
 async function call<T>(url:string,init?:RequestInit):Promise<T>{const r=await fetch(url,{credentials:"same-origin",cache:"no-store",...init});const d=await r.json() as T&Err;if(!r.ok)throw new Error(d.error||"Opération impossible.");return d;}
 export function ClassManager(){
  const [years,setYears]=useState<Year[]>([]),[classes,setClasses]=useState<Cls[]>([]),[assignableClasses,setAssignableClasses]=useState<Cls[]>([]),[students,setStudents]=useState<Student[]>([]),[enrollments,setEnrollments]=useState<Enrollment[]>([]),[campuses,setCampuses]=useState<Campus[]>([]);
- const [yearId,setYearId]=useState(""),[filterYear,setFilterYear]=useState(""),[studentId,setStudentId]=useState(""),[classId,setClassId]=useState(""),[name,setName]=useState(""),[start,setStart]=useState(""),[end,setEnd]=useState("");
+ const [yearId,setYearId]=useState(""),[filterYear,setFilterYear]=useState<string|null>(null),[studentId,setStudentId]=useState(""),[classId,setClassId]=useState(""),[name,setName]=useState(""),[start,setStart]=useState(""),[end,setEnd]=useState("");
  const [className,setClassName]=useState(""),[code,setCode]=useState(""),[grade,setGrade]=useState(""),[stage,setStage]=useState("FUNDAMENTAL_1"),[capacity,setCapacity]=useState(""),[campus,setCampus]=useState(""),[editingId,setEditingId]=useState("");
  const [classSearch,setClassSearch]=useState(""),[classPage,setClassPage]=useState(1),[classTotal,setClassTotal]=useState(0),[stageFilter,setStageFilter]=useState("");
  const [studentSearch,setStudentSearch]=useState(""),[studentPage,setStudentPage]=useState(1),[studentTotal,setStudentTotal]=useState(0);
@@ -39,7 +39,7 @@ export function ClassManager(){
    ]);
    setYears(a.academicYears);setClasses(b.classes);setClassTotal(b.total);setStudents(c.students);setStudentTotal(c.total);setEnrollments(d.enrollments);setHistoryTotal(d.total);setCampuses(e.campuses);
    if(!yearId){const active=a.academicYears.find(y=>y.status==="ACTIVE");if(active)setYearId(active.id);}
-   if(!filterYear){const active=a.academicYears.find(y=>y.status==="ACTIVE");if(active)setFilterYear(active.id);}
+   if(filterYear===null){const active=a.academicYears.find(y=>y.status==="ACTIVE");setFilterYear(active?.id??"");}
    const activeYear=a.academicYears.find(y=>y.status==="ACTIVE");
    const assignable=activeYear?await call<{classes:Cls[]}>(`/api/school/classes?academicYearId=${encodeURIComponent(activeYear.id)}&page=1&limit=1000`):{classes:[]};
    setAssignableClasses(assignable.classes);
