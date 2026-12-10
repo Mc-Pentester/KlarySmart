@@ -55,6 +55,9 @@ model Organization {
   auditEvents AuditEvent[]
   students Student[]
   guardians Guardian[]
+  academicYears AcademicYear[]
+  schoolClasses SchoolClass[]
+  studentEnrollments StudentEnrollment[]
 }
 
 model Campus {
@@ -68,6 +71,7 @@ model Campus {
   @@unique([organizationId, code])
   @@index([organizationId])
   students Student[]
+  schoolClasses SchoolClass[]
 }
 
 model User {
@@ -260,6 +264,7 @@ model Student {
   organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   campus         Campus?       @relation(fields: [organizationId, campusId], references: [organizationId, id], onDelete: Restrict)
   guardians      StudentGuardian[]
+  enrollments    StudentEnrollment[]
   @@unique([organizationId, id])
   @@unique([organizationId, admissionNumber])
   @@index([organizationId, lastName, firstName])
