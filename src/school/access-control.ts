@@ -85,6 +85,29 @@ const listRoute: TenantRoute = async (_request, context, tx) => {
   return json(200, { members, roles, permissions, invitation: { available: false, reason: "Le canal d’invitation par e-mail sécurisé n’est pas encore configuré. Aucun envoi fictif n’est effectué." } });
 };
 
+async function actorCanGrantPermissions(
+  tx: Parameters<TenantRoute>[2],
+  context: Parameters<TenantRoute>[1],
+  permissions: readonly string[],
+): Promise<boolean> {
+  if (permissions.length === 0) return true;
+  const rows = await tx.$queryRaw<Array<{ grantableCount: number }>>`
+    SELECT COUNT(DISTINCT permission."key")::int AS "grantableCount"
+    FROM public."MembershipRole" AS membership_role
+    INNER JOIN public."Role" AS role
+      ON role."id" = membership_role."roleId"
+     AND (role."organizationId" IS NULL OR role."organizationId" = ${context.organizationId}::uuid)
+    INNER JOIN public."RolePermission" AS role_permission
+      ON role_permission."roleId" = role."id"
+    INNER JOIN public."Permission" AS permission
+      ON permission."id" = role_permission."permissionId"
+    WHERE membership_role."organizationId" = ${context.organizationId}::uuid
+      AND membership_role."membershipId" = ${context.membershipId}::uuid
+      AND permission."key" = ANY(${[...permissions]}::text[])
+  `;
+  return rows.length === 1 && rows[0].grantableCount === permissions.length;
+}
+
 const createRoleRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
   const body = await readBody(request);
@@ -94,6 +117,7 @@ const createRoleRoute: TenantRoute = async (request, context, tx) => {
   if (name.length < 2 || name.length > 80 || permissions.length < 1 || permissions.length > 65 || permissions.some((p) => typeof p !== "string" || !/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(p))) return json(400, { error: "Nom ou permissions invalides." });
   const valid = await tx.$queryRaw<Array<{ key: string }>>`SELECT "key" FROM public."Permission" WHERE "key" = ANY(${permissions}::text[])`;
   if (valid.length !== permissions.length) return json(400, { error: "Une ou plusieurs permissions ne figurent pas au catalogue officiel." });
+  if (!(await actorCanGrantPermissions(tx, context, permissions))) return json(403, { error: "Vous ne pouvez attribuer que les permissions que vous détenez déjà." });
   const id = randomUUID(); const key = `school_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
   await tx.$queryRaw`
     INSERT INTO public."Role" ("id", "organizationId", "scopeOrganizationId", "key", "name")
@@ -118,6 +142,7 @@ const updateRoleRoute: TenantRoute = async (request, context, tx) => {
   if (!existing.length) return json(404, { error: "Rôle local introuvable. Les rôles globaux sont en lecture seule." });
   const valid = await tx.$queryRaw<Array<{ key: string }>>`SELECT "key" FROM public."Permission" WHERE "key" = ANY(${permissions}::text[])`;
   if (valid.length !== permissions.length) return json(400, { error: "Permission inconnue." });
+  if (!(await actorCanGrantPermissions(tx, context, permissions))) return json(403, { error: "Vous ne pouvez attribuer que les permissions que vous détenez déjà." });
   const roleIsAdmin = await tx.$queryRaw<Array<{ admin: boolean }>>`SELECT EXISTS (SELECT 1 FROM public."RolePermission" rp JOIN public."Permission" p ON p."id"=rp."permissionId WHERE rp."roleId"=${id}::uuid AND p."key" IN ('user.read','role.assign')) AS admin`;
   if (roleIsAdmin[0]?.admin && (!permissions.includes("user.read") || !permissions.includes("role.assign"))) {
     const affected = await tx.$queryRaw<Array<{ count: number }>>`
@@ -147,10 +172,13 @@ const assignRoleRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
   const id = memberId(request); const body = await readBody(request);
   if (!id || !body || Object.keys(body).sort().join(",") !== "roleId" || !uuid(body.roleId)) return json(400, { error: "Affectation invalide." });
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
   const member = await tx.$queryRaw<Array<{ status: string }>>`SELECT "status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   const role = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Role" WHERE "id"=${body.roleId}::uuid AND ("organizationId"=${context.organizationId}::uuid OR "organizationId" IS NULL)`;
   if (!member.length || !role.length) return json(404, { error: "Membre ou rôle introuvable dans cet établissement." });
   if (!["ACTIVE", "INVITED"].includes(member[0].status)) return json(409, { error: "Un rôle ne peut être attribué qu’à un membre actif ou invité." });
+  const rolePermissions = await tx.$queryRaw<Array<{ key: string }>>`SELECT p."key" FROM public."RolePermission" rp INNER JOIN public."Permission" p ON p."id"=rp."permissionId" WHERE rp."roleId"=${body.roleId}::uuid`;
+  if (!(await actorCanGrantPermissions(tx, context, rolePermissions.map((permission) => permission.key)))) return json(403, { error: "Vous ne pouvez affecter que des rôles dont toutes les permissions vous sont déjà accordées." });
   const inserted = await tx.$queryRaw<Array<{ roleId: string }>>`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") SELECT ${context.organizationId}::uuid,${id}::uuid,r."id",r."scopeOrganizationId" FROM public."Role" r WHERE r."id"=${body.roleId}::uuid ON CONFLICT DO NOTHING RETURNING "roleId"`;
   if (inserted.length > 0) {
     await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_assigned','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
