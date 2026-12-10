@@ -4,7 +4,7 @@ import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } 
 import { requirePermissions } from "../auth/permissions.js";
 
 type JsonObject = Record<string, unknown>;
-type MemberRow = { membershipId: string; userId: string; email: string; displayName: string; status: string; createdAt: Date | string; roles: string[] };
+type MemberRow = { membershipId: string; userId: string; email: string; displayName: string; status: string; createdAt: Date | string; roles: string[]; roleIds: string[] };
 type RoleRow = { id: string; key: string; name: string; permissions: string[]; memberCount: number };
 
 const DIRECTION_PERMISSIONS = [
@@ -55,7 +55,8 @@ const listRoute: TenantRoute = async (_request, context, tx) => {
     tx.$queryRaw<MemberRow[]> `
       SELECT m."id" AS "membershipId", u."id" AS "userId", u."email", u."displayName",
              m."status", m."createdAt",
-             COALESCE(array_agg(DISTINCT r."name") FILTER (WHERE r."id" IS NOT NULL), ARRAY[]::text[]) AS "roles"
+             COALESCE(array_agg(DISTINCT r."name") FILTER (WHERE r."id" IS NOT NULL), ARRAY[]::text[]) AS "roles",
+             COALESCE(array_agg(DISTINCT r."id"::text) FILTER (WHERE r."id" IS NOT NULL), ARRAY[]::text[]) AS "roleIds"
       FROM public."Membership" m
       JOIN public."User" u ON u."id" = m."userId"
       LEFT JOIN public."MembershipRole" mr ON mr."organizationId" = m."organizationId" AND mr."membershipId" = m."id"
@@ -135,6 +136,35 @@ const assignRoleRoute: TenantRoute = async (request, context, tx) => {
   return json(200, { assigned: true });
 };
 
+const unassignRoleRoute: TenantRoute = async (request, context, tx) => {
+  if (request.method !== "DELETE" || !sameOrigin(request)) return json(request.method !== "DELETE" ? 405 : 403, { error: "Requête non autorisée." });
+  const id = memberId(request); const body = await readBody(request);
+  if (!id || !body || Object.keys(body).sort().join(",") !== "roleId" || !uuid(body.roleId)) return json(400, { error: "Retrait de rôle invalide." });
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
+  const member = await tx.$queryRaw<Array<{ status: string }>>`SELECT "status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
+  if (!member.length) return json(404, { error: "Membre introuvable." });
+  const role = await tx.$queryRaw<Array<{ admin: boolean }>>`
+    SELECT EXISTS(SELECT 1 FROM public."RolePermission" rp JOIN public."Permission" p ON p."id"=rp."permissionId
+    WHERE rp."roleId"=${body.roleId}::uuid AND p."key" IN ('user.read','role.assign')) AS admin
+  `;
+  if (role[0]?.admin && member[0].status === "ACTIVE") {
+    const admins = await tx.$queryRaw<Array<{ count: number }>>`
+      SELECT COUNT(*)::int AS count FROM (
+        SELECT m."id" FROM public."Membership" m
+        JOIN public."MembershipRole" mr ON mr."organizationId"=m."organizationId" AND mr."membershipId"=m."id"
+        JOIN public."RolePermission" rp ON rp."roleId"=mr."roleId"
+        JOIN public."Permission" p ON p."id"=rp."permissionId"
+        WHERE m."organizationId"=${context.organizationId}::uuid AND m."status"='ACTIVE'
+        GROUP BY m."id" HAVING COUNT(DISTINCT p."key") FILTER (WHERE p."key" IN ('user.read','role.assign'))=2
+      ) active_admins
+    `;
+    if ((admins[0]?.count ?? 0) <= 1) return json(409, { error: "Impossible de retirer le dernier rôle administrateur actif." });
+  }
+  await tx.$queryRaw`DELETE FROM public."MembershipRole" WHERE "organizationId"=${context.organizationId}::uuid AND "membershipId"=${id}::uuid AND "roleId"=${body.roleId}::uuid`;
+  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_removed','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
+  return json(200, { removed: true });
+};
+
 const memberStatusRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "PATCH" || !sameOrigin(request)) return json(request.method !== "PATCH" ? 405 : 403, { error: "Requête non autorisée." });
   const id = memberId(request); const body = await readBody(request);
@@ -189,6 +219,7 @@ export function createAccessControlHandlers(auth: Pick<AuthHttpService, "authent
     createRole: protect("role.create", createRoleRoute),
     updateRole: protect("role.update", updateRoleRoute),
     assignRole: protect("role.assign", assignRoleRoute),
+    unassignRole: protect("role.assign", unassignRoleRoute),
     updateMember: protect("user.update", memberStatusRoute),
     suspendMember: protect("user.suspend", memberStatusRoute),
     bootstrap: createTenantContextMiddleware(auth, database, bootstrapRoute),
