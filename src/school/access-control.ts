@@ -162,6 +162,8 @@ const unassignRoleRoute: TenantRoute = async (request, context, tx) => {
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
   const member = await tx.$queryRaw<Array<{ status: string }>>`SELECT "status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   if (!member.length) return json(404, { error: "Membre introuvable." });
+  const assigned = await tx.$queryRaw<Array<{ id: string }>>`SELECT "roleId" AS id FROM public."MembershipRole" WHERE "organizationId"=${context.organizationId}::uuid AND "membershipId"=${id}::uuid AND "roleId"=${body.roleId}::uuid`;
+  if (!assigned.length) return json(404, { error: "Ce rôle n’est pas affecté à ce membre." });
   const role = await tx.$queryRaw<Array<{ admin: boolean }>>`
     SELECT EXISTS(SELECT 1 FROM public."RolePermission" rp JOIN public."Permission" p ON p."id"=rp."permissionId
     WHERE rp."roleId"=${body.roleId}::uuid AND p."key" IN ('user.read','role.assign')) AS admin
