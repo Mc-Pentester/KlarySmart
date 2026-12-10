@@ -1,41 +1,29 @@
-import { LogoutButton } from "./logout-button";
+"use client";
+import {useEffect,useState} from "react";
+import {usePathname} from "next/navigation";
+import {LogoutButton} from "./logout-button";
 
-const navigation = [
-  { title: "Vue d'ensemble", href: "/", icon: "⌂" },
-  { title: "Élèves", href: "/eleves", icon: "♙" },
-  { title: "Présences", href: "/presences", icon: "◷" },
-  { title: "Notes & évaluations", href: "/notes", icon: "▤" },
-  { title: "Finances", href: "/finances", icon: "＄" },
-  { title: "Campus", href: "/campus", icon: "⌂" },
-  { title: "Classes & affectations", href: "/classes", icon: "▦" },
+const navigation=[
+ {title:"Vue d'ensemble",href:"/",icon:"⌂"},
+ {title:"Élèves",href:"/eleves",icon:"♙"},
+ {title:"Présences",href:"/presences",icon:"◷"},
+ {title:"Notes & évaluations",href:"/notes",icon:"▤"},
+ {title:"Finances",href:"/finances",icon:"＄"},
+ {title:"Campus",href:"/campus",icon:"⌂"},
+ {title:"Classes & affectations",href:"/classes",icon:"▦"},
 ];
-
-export function Sidebar() {
-  return (
-    <aside className="sidebar">
-      <a className="brand" href="/" aria-label="KlarySmart accueil">
-        <img className="brand-logo" src="/brand/klarysmart-logo.svg" alt="KlarySmart — La gestion scolaire, intelligemment simplifiée." />
-      </a>
-      <div className="school-switcher">
-        <span className="school-avatar">É</span>
-        <span><strong>Mon établissement</strong><small>Espace établissement</small></span>
-        <span className="switch-chevron">⌄</span>
-      </div>
-      <p className="nav-caption">ESPACE DE TRAVAIL</p>
-      <nav aria-label="Navigation principale">
-        {navigation.map((item, index) => (
-          <a className={index === 0 ? "nav-link active" : "nav-link"} href={item.href} key={item.href}>
-            <span className="nav-icon" aria-hidden="true">{item.icon}</span>
-            <span>{item.title}</span>
-            {index === 0 ? <span className="active-dot" /> : null}
-          </a>
-        ))}
-      </nav>
-      <div className="sidebar-bottom">
-        <div className="connection"><span className="connection-dot" /><span><strong>Mode local</strong><small>Synchronisation cloud facultative</small></span></div>
-        <a className="nav-link settings-link" href="/parametres"><span className="nav-icon">⚙</span><span>Paramètres</span></a>
-        <div className="profile"><span className="profile-avatar">AD</span><span><strong>Compte connecté</strong><small>Session active</small></span><span className="profile-menu">•••</span><LogoutButton /></div>
-      </div>
-    </aside>
-  );
+export function Sidebar(){
+ const pathname=usePathname();const [online,setOnline]=useState(true);
+ useEffect(()=>{const update=()=>setOnline(navigator.onLine);update();window.addEventListener("online",update);window.addEventListener("offline",update);return()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};},[]);
+ return <aside className="sidebar">
+  <a className="brand" href="/" aria-label="KlarySmart accueil"><img className="brand-logo" src="/brand/klarysmart-logo.svg" alt="KlarySmart — La gestion scolaire, intelligemment simplifiée."/></a>
+  <div className="school-switcher"><span className="school-avatar">É</span><span><strong>Mon établissement</strong><small>Espace établissement</small></span><span className="switch-chevron">⌄</span></div>
+  <p className="nav-caption">ESPACE DE TRAVAIL</p>
+  <nav aria-label="Navigation principale">{navigation.map(item=>{const active=item.href==="/" ? pathname==="/" : pathname===item.href||pathname.startsWith(item.href+"/");return <a aria-current={active?"page":undefined} className={active?"nav-link active":"nav-link"} href={item.href} key={item.href}><span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.title}</span>{active?<span className="active-dot"/>:null}</a>;})}</nav>
+  <div className="sidebar-bottom">
+   <div className="connection" role="status"><span className="connection-dot" style={{background:online?"var(--teal)":"#c17b35"}}/><span><strong>Réseau {online?"disponible":"hors ligne"}</strong><small>Cloud facultatif · état réseau du navigateur</small></span></div>
+   <a className="nav-link settings-link" aria-current={pathname==="/parametres"?"page":undefined} href="/parametres"><span className="nav-icon">⚙</span><span>Paramètres</span></a>
+   <div className="profile"><span className="profile-avatar">AD</span><span><strong>Compte connecté</strong><small>Session active</small></span><span className="profile-menu">•••</span><LogoutButton/></div>
+  </div>
+ </aside>;
 }
