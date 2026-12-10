@@ -584,3 +584,18 @@ model SchoolMessage {
  @@unique([organizationId, id])
  @@index([organizationId, threadId, createdAt])
 }
+
+
+model NotificationPreference {
+  organizationId String   @db.Uuid
+  userId         String   @db.Uuid
+  announcements  Boolean  @default(true)
+  attendance     Boolean  @default(true)
+  grades         Boolean  @default(true)
+  finance        Boolean  @default(true)
+  messages       Boolean  @default(true)
+  system         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  @@id([organizationId, userId])
+}

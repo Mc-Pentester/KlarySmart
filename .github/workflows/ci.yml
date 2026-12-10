@@ -91,5 +91,7 @@ jobs:
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/grades_integrity.sql
       - name: Verify report-card permissions and database guards
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/report_card_permissions.sql
+      - name: Verify communications triggers and database guards
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/communications_integrity.sql
       - name: Check whitespace
         run: git diff --check
