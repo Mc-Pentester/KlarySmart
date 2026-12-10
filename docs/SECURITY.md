@@ -27,6 +27,8 @@
 ## Données et audit
 - Activer et forcer RLS sur les tables tenant-scoped.
 - Journaliser les accès sensibles, changements de rôles, opérations financières et exports.
+- Les événements d'audit sont append-only pour le runtime: aucune permission UPDATE/DELETE ne lui est accordée.
+- Un trigger PostgreSQL vérifie qu'un acteur non nul est membre de la même organisation que l'événement; les événements système peuvent conserver un acteur NULL.
 - Minimiser les données personnelles; chiffrer les sauvegardes et protéger les clés hors dépôt.
 - Prévoir politiques de rétention, export, rectification et suppression conformes aux obligations applicables.
 - Les données des mineurs exigent contrôle d'accès strict, audit et divulgation minimale.
