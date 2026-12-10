@@ -95,6 +95,30 @@ const publish:TenantRoute=async(r,c,tx)=>{
  return json(200,{assessment:rows[0]});
 };
 
+
+const averagesList:TenantRoute=async(r,c,tx)=>{
+ const p=new URL(r.url).searchParams,classId=p.get("classId"),yearId=p.get("academicYearId"),period=p.get("period");
+ if(!classId||!UUID.test(classId)||!yearId||!UUID.test(yearId)||(period!==null&&(period.trim().length<1||period.length>40)))return json(400,{error:"Classe et année scolaire obligatoires."});
+ const rows=await tx.$queryRaw<unknown[]> `SELECT e."id" AS "enrollmentId",st."admissionNumber",st."firstName",st."lastName",s."id" AS "subjectId",s."name" AS "subjectName",
+ ROUND((SUM((g."points"/a."maxPoints")*20*a."coefficient")/NULLIF(SUM(a."coefficient"),0))::numeric,2) AS "averageOn20",
+ COUNT(g."id")::int AS "assessmentsCount"
+ FROM public."StudentEnrollment" e JOIN public."Student" st ON st."organizationId"=e."organizationId" AND st."id"=e."studentId"
+ JOIN public."Grade" g ON g."organizationId"=e."organizationId" AND g."enrollmentId"=e."id"
+ JOIN public."Assessment" a ON a."organizationId"=g."organizationId" AND a."id"=g."assessmentId" AND a."status"='PUBLISHED'
+ JOIN public."Subject" s ON s."organizationId"=a."organizationId" AND s."id"=a."subjectId"
+ WHERE e."organizationId"=${c.organizationId}::uuid AND e."schoolClassId"=${classId}::uuid AND e."academicYearId"=${yearId}::uuid AND e."status"='ACTIVE' AND a."schoolClassId"=${classId}::uuid AND a."academicYearId"=${yearId}::uuid AND (${period}::text IS NULL OR a."period"=${period})
+ GROUP BY e."id",st."admissionNumber",st."firstName",st."lastName",s."id",s."name"
+ ORDER BY st."lastName",st."firstName",s."name"`;
+ const overall=await tx.$queryRaw<unknown[]> `SELECT e."id" AS "enrollmentId",
+ ROUND((SUM((g."points"/a."maxPoints")*20*a."coefficient")/NULLIF(SUM(a."coefficient"),0))::numeric,2) AS "overallAverageOn20",
+ COUNT(g."id")::int AS "assessmentsCount"
+ FROM public."StudentEnrollment" e JOIN public."Grade" g ON g."organizationId"=e."organizationId" AND g."enrollmentId"=e."id"
+ JOIN public."Assessment" a ON a."organizationId"=g."organizationId" AND a."id"=g."assessmentId" AND a."status"='PUBLISHED'
+ WHERE e."organizationId"=${c.organizationId}::uuid AND e."schoolClassId"=${classId}::uuid AND e."academicYearId"=${yearId}::uuid AND e."status"='ACTIVE' AND a."schoolClassId"=${classId}::uuid AND a."academicYearId"=${yearId}::uuid AND (${period}::text IS NULL OR a."period"=${period})
+ GROUP BY e."id" ORDER BY e."id"`;
+ return json(200,{averages:rows,overall});
+};
+
 const classSubjectsList:TenantRoute=async(r,c,tx)=>{
  const p=new URL(r.url).searchParams, classId=p.get("classId"), yearId=p.get("academicYearId");
  if(!classId||!UUID.test(classId)||!yearId||!UUID.test(yearId))return json(400,{error:"Classe et année scolaire obligatoires."});
@@ -113,5 +137,5 @@ const classSubjectAssign:TenantRoute=async(r,c,tx)=>{
 
 export function createGradeRouteHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){
  const protect=(permission:string,route:TenantRoute)=>createTenantContextMiddleware(auth,database,requirePermissions([permission],route));
- return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),classSubjectsList:protect("subject.read",classSubjectsList),classSubjectAssign:protect("subject.update",classSubjectAssign),assessmentsList:protect("assessment.read",assessmentList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:protect("grade.create",gradesSave),publish:protect("grade.publish",publish)};
+ return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),classSubjectsList:protect("subject.read",classSubjectsList),classSubjectAssign:protect("subject.update",classSubjectAssign),assessmentsList:protect("assessment.read",assessmentList),averagesList:protect("grade.read",averagesList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:protect("grade.create",gradesSave),publish:protect("grade.publish",publish)};
 }
