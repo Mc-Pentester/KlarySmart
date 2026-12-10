@@ -368,6 +368,7 @@ model StudentEnrollment {
   schoolClass    SchoolClass @relation(fields: [organizationId, schoolClassId, academicYearId], references: [organizationId, id, academicYearId], onDelete: Restrict)
   attendanceRecords AttendanceRecord[]
   @@unique([organizationId, id])
+  @@unique([organizationId, id, schoolClassId, academicYearId])
   @@index([organizationId, academicYearId, schoolClassId, status])
   @@index([organizationId, studentId, academicYearId, status])
 }
