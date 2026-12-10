@@ -11,7 +11,7 @@ type Year={id:string;name:string;status:string};
 type Data={accounts:Account[];fees:Fee[];invoices:Invoice[];payments:Payment[];expenses:Expense[]};
 type Err={error?:string;remaining?:string};
 async function call<T>(url:string,init?:RequestInit):Promise<T>{const r=await fetch(url,{credentials:"same-origin",cache:"no-store",...init});const d=await r.json() as T&Err;if(!r.ok)throw new Error(d.error||"Opération impossible.");return d;}
-const money=(v:string,c:string)=>new Intl.NumberFormat("fr-FR",{style:"currency",currency:c}).format(Number(v||0));
+const money=(v:string,c:string)=>{const amount=Number(v||0);try{return new Intl.NumberFormat("fr-FR",{style:"currency",currency:c}).format(amount);}catch{return `${amount.toFixed(2)} ${c}`;}};
 function summarize(items:{amount:string;currency:string}[]){const totals=new Map<string,number>();for(const item of items)totals.set(item.currency,(totals.get(item.currency)||0)+Number(item.amount));return [...totals.entries()].map(([c,v])=>money(String(v),c)).join(" · ")||"—";}
 export function FinanceManager(){
  const [data,setData]=useState<Data>({accounts:[],fees:[],invoices:[],payments:[],expenses:[]});
