@@ -8,7 +8,7 @@ Produire un bulletin individuel par élève et période à partir des seules év
 - Les moyennes par matière sont normalisées sur 20 et pondérées par le coefficient des évaluations publiées.
 - La moyenne générale est pondérée par les coefficients des évaluations publiées, sans inventer de note pour une matière sans résultat.
 - Les évaluations brouillon sont exclues.
-- Le classement est calculé dans la classe et la même période, avec rang ex æquo pour les moyennes identiques. Il ne sera affiché que si l'établissement le décide dans une évolution ultérieure; aucun classement implicite dans la première version.
+- Le classement n'est ni calculé ni affiché dans cette première version; il nécessitera une règle de publication définie par l'établissement.
 - Les appréciations par matière proviennent des commentaires déjà enregistrés sur les notes; une appréciation générale sera saisie par l'administration au moment de l'émission.
 - L'émission fige identité, classe, année, période, matières, moyennes, moyenne générale, absences disponibles et appréciation dans un instantané JSON.
 - Un bulletin émis n'est jamais recalculé silencieusement. Son instantané ne peut pas être modifié ni supprimé. L'annulation motivée et auditée sera ajoutée dans une évolution dédiée.
