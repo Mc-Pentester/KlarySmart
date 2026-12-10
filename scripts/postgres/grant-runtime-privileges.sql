@@ -59,8 +59,3 @@ REVOKE DELETE ON TABLE public."Organization", public."Membership",
 GRANT SELECT, INSERT, UPDATE ON TABLE public."Student" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."Guardian" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."StudentGuardian" TO klarysmart_runtime;
-
--- Academic years, classes and student assignments remain tenant-scoped under RLS.
-GRANT SELECT, INSERT, UPDATE ON TABLE public."AcademicYear" TO klarysmart_runtime;
-GRANT SELECT, INSERT, UPDATE ON TABLE public."SchoolClass" TO klarysmart_runtime;
-GRANT SELECT, INSERT, UPDATE ON TABLE public."StudentEnrollment" TO klarysmart_runtime;
