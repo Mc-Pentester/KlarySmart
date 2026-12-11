@@ -1,5 +1,8 @@
 -- Opportunistic, bounded cleanup keeps the shared login throttle table small
 -- without requiring pg_cron or an external scheduler in local-first installs.
+-- The function is already owned by auth_definer, so perform replacement and
+-- ACL changes under that role rather than relying on NOINHERIT membership.
+SET ROLE klarysmart_auth_definer;
 CREATE OR REPLACE FUNCTION public.auth_consume_login_attempt(p_key_hash text, p_now timestamptz)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, public
@@ -27,10 +30,6 @@ BEGIN
   RETURN current_count <= 5;
 END
 $function$;
-ALTER FUNCTION public.auth_consume_login_attempt(text, timestamptz) OWNER TO klarysmart_auth_definer;
-
--- The function owner applies its own ACL after the ownership transfer.
-SET ROLE klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.auth_consume_login_attempt(text, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.auth_consume_login_attempt(text, timestamptz) TO klarysmart_auth_service;
 RESET ROLE;
