@@ -4,7 +4,8 @@ import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } 
 import { requirePermissions } from "../auth/permissions.js";
 
 type Platform = "WEB" | "ANDROID" | "IOS" | "WINDOWS" | "LINUX";
-type DeviceRow = { id: string; platform: Platform; createdAt: Date | string; lastSeenAt: Date | string | null };
+type DeviceRow = { id: string; platform: Platform; createdAt: Date | string; lastSeenAt: Date | string | null; revokedAt: Date | string | null };
+const MAX_ACTIVE_DEVICES_PER_MEMBERSHIP = 10;
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
@@ -40,39 +41,87 @@ const registerRoute: TenantRoute = async (request, context, tx) => {
       !["WEB", "ANDROID", "IOS", "WINDOWS", "LINUX"].includes(String(body.platform))) {
     return json(400, { error: "Identifiant ou plateforme de l’appareil invalide." });
   }
-  const rows = await tx.$queryRaw<DeviceRow[]> `
-    INSERT INTO public."Device" ("id", "organizationId", "membershipId", "deviceKey", "platform", "lastSeenAt", "createdAt")
-    VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.membershipId}::uuid, ${String(body.deviceKey)}, ${String(body.platform)}::"DevicePlatform", now(), now())
-    ON CONFLICT ("organizationId", "deviceKey") DO UPDATE
-      SET "lastSeenAt" = now()
-      WHERE public."Device"."membershipId" = EXCLUDED."membershipId"
-        AND public."Device"."platform" = EXCLUDED."platform"
-    RETURNING "id", "platform", "createdAt", "lastSeenAt"
+  // Lock the membership row so concurrent registrations cannot exceed the cap.
+  const memberships = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM public."Membership"
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "id" = ${context.membershipId}::uuid FOR UPDATE
   `;
-  if (rows.length !== 1) return json(409, { error: "Cet identifiant d’appareil est déjà associé à une autre adhésion ou plateforme." });
+  if (memberships.length !== 1) return json(403, { error: "Adhésion inactive." });
+  const existing = await tx.$queryRaw<Array<DeviceRow & { membershipId: string }>>`
+    SELECT "id", "membershipId", "platform", "createdAt", "lastSeenAt", "revokedAt"
+    FROM public."Device"
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "deviceKey" = ${String(body.deviceKey)} FOR UPDATE
+  `;
+  if (existing.length) {
+    const current = existing[0];
+    if (current.membershipId !== context.membershipId || current.platform !== body.platform || current.revokedAt !== null) {
+      return json(409, { error: "Cet identifiant est déjà utilisé, associé à une autre adhésion ou révoqué." });
+    }
+    const updated = await tx.$queryRaw<DeviceRow[]>`
+      UPDATE public."Device" SET "lastSeenAt" = now()
+      WHERE "organizationId" = ${context.organizationId}::uuid AND "id" = ${current.id}::uuid AND "revokedAt" IS NULL
+      RETURNING "id", "platform", "createdAt", "lastSeenAt", "revokedAt"
+    `;
+    return updated.length === 1 ? json(200, { device: updated[0] }) : json(409, { error: "Cet appareil n’est plus actif." });
+  }
+  const counts = await tx.$queryRaw<Array<{ count: number }>>`
+    SELECT COUNT(*)::int AS count FROM public."Device"
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid AND "revokedAt" IS NULL
+  `;
+  if ((counts[0]?.count ?? 0) >= MAX_ACTIVE_DEVICES_PER_MEMBERSHIP) return json(429, { error: "La limite de 10 appareils actifs par adhésion est atteinte." });
+  const rows = await tx.$queryRaw<DeviceRow[]>`
+    INSERT INTO public."Device" ("id", "organizationId", "membershipId", "deviceKey", "platform", "lastSeenAt", "createdAt", "revokedAt")
+    VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.membershipId}::uuid, ${String(body.deviceKey)}, ${String(body.platform)}::"DevicePlatform", now(), now(), NULL)
+    RETURNING "id", "platform", "createdAt", "lastSeenAt", "revokedAt"
+  `;
   const device = rows[0];
+  if (!device) return json(500, { error: "Enregistrement de l’appareil impossible." });
   await tx.$queryRaw`
     INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
     VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid, 'sync.device.registered', 'Device', ${device.id}, jsonb_build_object('platform', ${device.platform}))
-    ON CONFLICT DO NOTHING
   `;
-  return json(200, { device });
+  return json(201, { device });
 };
 
 const listRoute: TenantRoute = async (_request, context, tx) => {
   const devices = await tx.$queryRaw<DeviceRow[]>`
-    SELECT "id", "platform", "createdAt", "lastSeenAt"
-    FROM public."Device"
-    WHERE "organizationId" = ${context.organizationId}::uuid
-      AND "membershipId" = ${context.membershipId}::uuid
+    SELECT "id", "platform", "createdAt", "lastSeenAt", "revokedAt"
+    FROM public."Device" WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
     ORDER BY "createdAt" DESC, "id" ASC
   `;
   return json(200, { devices });
+};
+
+const revokeRoute: TenantRoute = async (request, context, tx) => {
+  if (request.method !== "DELETE" || !sameOrigin(request)) return json(request.method !== "DELETE" ? 405 : 403, { error: "Requête non autorisée." });
+  const match = new URL(request.url).pathname.match(/\/api\/school\/sync\/devices\/([0-9a-f-]{36})\/?$/i);
+  const id = match && isUuid(match[1]) ? match[1] : null;
+  if (!id) return json(400, { error: "Identifiant d’appareil invalide." });
+  const existing = await tx.$queryRaw<Array<DeviceRow & { membershipId: string }>>`
+    SELECT "id", "membershipId", "platform", "createdAt", "lastSeenAt", "revokedAt"
+    FROM public."Device" WHERE "organizationId" = ${context.organizationId}::uuid
+      AND "membershipId" = ${context.membershipId}::uuid AND "id" = ${id}::uuid FOR UPDATE
+  `;
+  if (!existing.length) return json(404, { error: "Appareil introuvable." });
+  if (existing[0].revokedAt !== null) return json(200, { revoked: true, alreadyRevoked: true });
+  const rows = await tx.$queryRaw<DeviceRow[]>`
+    UPDATE public."Device" SET "revokedAt" = now()
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
+      AND "id" = ${id}::uuid AND "revokedAt" IS NULL
+    RETURNING "id", "platform", "createdAt", "lastSeenAt", "revokedAt"
+  `;
+  if (rows.length !== 1) return json(409, { error: "L’appareil a changé d’état. Rechargez la liste." });
+  await tx.$queryRaw`
+    INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
+    VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid, 'sync.device.revoked', 'Device', ${id}, jsonb_build_object('platform', ${rows[0].platform}))
+  `;
+  return json(200, { revoked: true, alreadyRevoked: false });
 };
 
 export function createSyncDeviceHandlers(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase) {
   return {
     register: createTenantContextMiddleware(auth, database, requirePermissions(["sync.push"], registerRoute)),
     list: createTenantContextMiddleware(auth, database, requirePermissions(["sync.read"], listRoute)),
+    revoke: createTenantContextMiddleware(auth, database, requirePermissions(["sync.push"], revokeRoute)),
   };
 }
