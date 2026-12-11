@@ -627,6 +627,7 @@ model StaffMember {
   updatedAt      DateTime @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   campus         Campus? @relation(fields: [organizationId, campusId], references: [organizationId, id], onDelete: Restrict)
+  contracts      StaffContract[]
   @@unique([organizationId, id])
   @@unique([organizationId, employeeNumber])
   @@index([organizationId, lastName, firstName])
