@@ -197,7 +197,7 @@ export class SyncOutbox {
 }
 
 const DB_NAME = "klarysmart-sync";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = "outbox";
 
 export class IndexedDbSyncQueueStore implements SyncQueueStore {
@@ -215,6 +215,21 @@ export class IndexedDbSyncQueueStore implements SyncQueueStore {
           : db.createObjectStore(STORE_NAME, { keyPath: "id" });
         if (!store.indexNames.contains("idempotencyKey")) store.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
         if (!store.indexNames.contains("aggregateSequence")) store.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
+        if (request.oldVersion < 3) {
+          const cursorRequest = store.openCursor();
+          cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result;
+            if (!cursor) return;
+            const entry = cursor.value as Partial<SyncQueueEntry>;
+            if (!entry.operationKind) {
+              const payload = entry.payload && typeof entry.payload === "object" ? entry.payload : {};
+              const emptyPayload = Object.keys(payload).length === 0;
+              const operationKind = entry.baseVersion === 0 ? "CREATE" : emptyPayload ? "DELETE" : "UPDATE";
+              cursor.update({ ...entry, operationKind });
+            }
+            cursor.continue();
+          };
+        }
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error ?? new Error("IndexedDB unavailable."));
