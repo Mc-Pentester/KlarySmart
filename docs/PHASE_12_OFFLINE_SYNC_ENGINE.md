@@ -17,8 +17,8 @@ Construire la première brique exécutable du moteur de synchronisation côté c
 
 ## Limites de sécurité et de périmètre
 
-- Le module de file est une primitive client; aucun écran métier ne doit y placer des données avant qu'un adaptateur de domaine validé soit livré.
-- L'API serveur de push/pull n'est pas encore activée dans cette livraison. Les identifiants d'organisation, utilisateur, adhésion et appareil devront être dérivés exclusivement de la session et de l'appareil enregistré.
+- Le module de file est une primitive client; seuls les écrans couverts par un adaptateur de domaine validé peuvent y placer des données.
+- L'API serveur de push est activée; le tenant et l'identité utilisateur sont dérivés de la session, puis l'appareil est vérifié dans l'adhésion courante. L'API pull reste à livrer.
 - Les opérations concernant les paiements, notes, présences et permissions nécessitent des adaptateurs dédiés, une validation de version et une piste d'audit. Aucun « dernier timestamp gagnant ».
 - Les payloads peuvent être chiffrés avant stockage avec AES-GCM-256, un IV aléatoire de 96 bits et une authentification du contexte (clé d'idempotence, agrégat, séquence et version de base). La clé est non exportable et conservée dans un magasin IndexedDB distinct; sa destruction rend les payloads existants irrécupérables.
 - Le chiffrement local réduit l'exposition des données au repos, mais ne protège pas contre un navigateur compromis, un XSS ou un script exécuté dans la même origine. Il ne remplace ni le contrôle d'accès serveur ni la gestion sécurisée des sessions.
@@ -27,7 +27,7 @@ Construire la première brique exécutable du moteur de synchronisation côté c
 ## Étapes restantes de la phase 12
 
 1. **Livré dans cette suite :** chiffrement AES-GCM-256 des payloads, clé d'appareil non exportable, liaison cryptographique du contexte et destruction explicite de la clé.
-2. API push authentifiée, tenant-scoped, idempotente et limitée aux adaptateurs métiers explicitement autorisés.
+2. **Livré dans cette suite :** API push authentifiée, tenant-scoped, idempotente; premier worker serveur et adaptateur de création d'élève.
 3. Journal de changements et API pull avec curseurs opaques sans saut.
 4. Résolution humaine et auditée des conflits par domaine.
 5. Tests PostgreSQL concurrents et tests navigateur réels (mode avion, redémarrage, reprise).
@@ -57,7 +57,7 @@ Route : `POST /api/school/sync/push`.
 - Inbox dédiée `SyncInboxOperation`, avec RLS tenant forcée, contrainte d'unicité et audit de chaque nouvelle opération. Le lot est validé avant insertion afin qu'un conflit ne produise pas de demi-lot.
 - Réponse 202 = opération durablement mise en attente (`PENDING`), pas confirmation d'application métier.
 
-**Limite fonctionnelle explicite :** cette tranche sécurise l'authentification, l'autorisation, l'acceptation durable et l'idempotence du transport. Elle ne modifie pas encore les dossiers élèves, présences, notes, finances ou autres données métier. Un worker/dispatch et des adaptateurs par domaine devront contrôler la version de base, les règles métier, les droits fins et l'audit avant toute application. Aucune donnée n'est appliquée automatiquement par cette route.
+**Limite fonctionnelle explicite :** l'API push ne modifie aucune donnée métier. Le worker serveur applique uniquement la création d'élève après contrôle de version, de droits et de règles métier; les autres agrégats restent rejetés jusqu'à livraison de leurs adaptateurs.
 
 
 ## Worker serveur — premier adaptateur métier

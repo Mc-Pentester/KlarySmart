@@ -178,6 +178,13 @@ export async function processSyncInboxBatch(
       const operation = rows[0];
       if (!operation) return "empty" as const;
 
+      // Rebind tenant-local identity to the device's current membership before
+      // evaluating fine-grained RLS and persisted permissions.
+      await tx.$queryRaw`
+        SELECT set_config('app.current_user_id', ${operation.actorUserId ?? ""}, true),
+          set_config('app.current_membership_id', ${operation.membershipId}, true)
+      `;
+
       if (!operation.deviceActive || !operation.membershipActive) {
         await fail(tx, operation, "DEVICE_OR_MEMBERSHIP_INACTIVE");
         return "failed" as const;
