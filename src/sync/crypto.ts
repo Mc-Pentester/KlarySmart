@@ -38,6 +38,12 @@ interface StoredDeviceKey {
   createdAt: number;
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 function encodeBase64(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -190,9 +196,9 @@ export class SyncPayloadCipher {
     const iv = this.cryptoProvider.getRandomValues(new Uint8Array(IV_BYTES));
     const key = await this.keyStore.getOrCreate();
     const ciphertext = await this.cryptoProvider.subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
+      { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData: toArrayBuffer(aad), tagLength: 128 },
       key,
-      plaintext,
+      toArrayBuffer(plaintext),
     );
     return {
       version: 1,
@@ -220,9 +226,9 @@ export class SyncPayloadCipher {
     try {
       const key = await this.keyStore.getOrCreate();
       const plaintext = await this.cryptoProvider.subtle.decrypt(
-        { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
+        { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData: toArrayBuffer(aad), tagLength: 128 },
         key,
-        ciphertext,
+        toArrayBuffer(ciphertext),
       );
       const decoded: unknown = JSON.parse(new TextDecoder().decode(plaintext));
       if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
