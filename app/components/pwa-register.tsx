@@ -22,13 +22,15 @@ export function PwaRegister() {
       if (!connected) setSyncState("offline");
     };
     update();
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
     const recheckSession = () => setSessionCheck((value) => value + 1);
+    window.addEventListener("online", update);
+    window.addEventListener("online", recheckSession);
+    window.addEventListener("offline", update);
     window.addEventListener("focus", recheckSession);
     window.addEventListener("klarysmart:auth-changed", recheckSession);
     return () => {
       window.removeEventListener("online", update);
+      window.removeEventListener("online", recheckSession);
       window.removeEventListener("offline", update);
       window.removeEventListener("focus", recheckSession);
       window.removeEventListener("klarysmart:auth-changed", recheckSession);
