@@ -1,3 +1,5 @@
+import { isEncryptedSyncPayload, type EncryptedSyncPayload, type SyncEncryptionContext, SyncPayloadCipher } from "./crypto.js";
+
 export type SyncQueueState = "PENDING" | "IN_FLIGHT" | "BLOCKED";
 
 export interface SyncQueueEntry {
@@ -46,6 +48,7 @@ export class SyncOutbox {
     private readonly store: SyncQueueStore,
     private readonly now: () => number = Date.now,
     private readonly makeId: () => string = () => crypto.randomUUID(),
+    private readonly cipher?: SyncPayloadCipher,
   ) {}
 
   async enqueue(input: Omit<SyncQueueEntry, "id" | "state" | "attempts" | "nextAttemptAt" | "leaseUntil" | "lastError" | "createdAt">): Promise<SyncQueueEntry> {
@@ -58,13 +61,26 @@ export class SyncOutbox {
       throw new Error("Invalid or oversized offline operation.");
     }
 
+    const context: SyncEncryptionContext = {
+      idempotencyKey: input.idempotencyKey,
+      aggregateType: input.aggregateType,
+      aggregateId: input.aggregateId,
+      sequence: input.sequence,
+      baseVersion: input.baseVersion,
+    };
     const existing = await this.store.all();
     const duplicate = existing.find((entry) => entry.idempotencyKey === input.idempotencyKey);
     if (duplicate) {
+      const duplicatePayload = this.cipher
+        ? (isEncryptedSyncPayload(duplicate.payload)
+          ? await this.cipher.decrypt(duplicate.payload as unknown as EncryptedSyncPayload, context)
+          : duplicate.payload)
+        : duplicate.payload;
       if (duplicate.aggregateType !== input.aggregateType ||
           duplicate.aggregateId !== input.aggregateId ||
           duplicate.sequence !== input.sequence ||
-          JSON.stringify(duplicate.payload) !== JSON.stringify(input.payload)) {
+          duplicate.baseVersion !== input.baseVersion ||
+          JSON.stringify(duplicatePayload) !== JSON.stringify(input.payload)) {
         throw new Error("Idempotency key reused with different content.");
       }
       return duplicate;
@@ -76,6 +92,9 @@ export class SyncOutbox {
 
     const entry: SyncQueueEntry = {
       ...input,
+      payload: this.cipher
+        ? await this.cipher.encrypt(input.payload, context) as unknown as Record<string, unknown>
+        : input.payload,
       id: this.makeId(),
       createdAt: this.now(),
       state: "PENDING",
@@ -92,7 +111,12 @@ export class SyncOutbox {
       const racedDuplicate = latest.find((candidate) => candidate.idempotencyKey === input.idempotencyKey);
       if (racedDuplicate && racedDuplicate.aggregateType === input.aggregateType &&
           racedDuplicate.aggregateId === input.aggregateId && racedDuplicate.sequence === input.sequence &&
-          JSON.stringify(racedDuplicate.payload) === JSON.stringify(input.payload)) return racedDuplicate;
+          racedDuplicate.baseVersion === input.baseVersion) {
+        const racedPayload = this.cipher && isEncryptedSyncPayload(racedDuplicate.payload)
+          ? await this.cipher.decrypt(racedDuplicate.payload as unknown as EncryptedSyncPayload, context)
+          : racedDuplicate.payload;
+        if (JSON.stringify(racedPayload) === JSON.stringify(input.payload)) return racedDuplicate;
+      }
       throw error;
     }
   }
@@ -111,8 +135,29 @@ export class SyncOutbox {
 
     let accepted = 0, blocked = 0, retried = 0;
     for (const entry of due) {
+      let outbound = entry;
+      if (this.cipher) {
+        try {
+          const context: SyncEncryptionContext = {
+            idempotencyKey: entry.idempotencyKey,
+            aggregateType: entry.aggregateType,
+            aggregateId: entry.aggregateId,
+            sequence: entry.sequence,
+            baseVersion: entry.baseVersion,
+          };
+          if (!isEncryptedSyncPayload(entry.payload)) throw new Error("Missing encrypted envelope.");
+          outbound = {
+            ...entry,
+            payload: await this.cipher.decrypt(entry.payload as unknown as EncryptedSyncPayload, context),
+          };
+        } catch {
+          await this.store.put({ ...entry, state: "BLOCKED", leaseUntil: null, lastError: "ENCRYPTED_PAYLOAD_INVALID" });
+          blocked++;
+          continue;
+        }
+      }
       try {
-        const result = await send(entry);
+        const result = await send(outbound);
         if (result.status === "accepted") {
           await this.store.remove(entry.id);
           accepted++;
@@ -182,6 +227,7 @@ export class IndexedDbSyncQueueStore implements SyncQueueStore {
   }
 
   async put(entry: SyncQueueEntry): Promise<void> {
+    if (!isEncryptedSyncPayload(entry.payload)) throw new Error("IndexedDB sync queue accepts encrypted payloads only.");
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
@@ -194,6 +240,7 @@ export class IndexedDbSyncQueueStore implements SyncQueueStore {
 
 
   async insert(entry: SyncQueueEntry): Promise<void> {
+    if (!isEncryptedSyncPayload(entry.payload)) throw new Error("IndexedDB sync queue accepts encrypted payloads only.");
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
