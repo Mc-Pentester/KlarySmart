@@ -73,7 +73,10 @@ const dashboard: TenantRoute = async (request, context, tx) => {
     tx.$queryRaw<unknown[]>`
       SELECT p."currency", COUNT(*)::int AS count, SUM(p."amount")::text AS total
       FROM public."SchoolPayment" p
+      JOIN public."StudentInvoice" i ON i."organizationId" = p."organizationId" AND i."id" = p."invoiceId"
+      JOIN public."StudentEnrollment" e ON e."organizationId" = i."organizationId" AND e."id" = i."enrollmentId"
       WHERE p."organizationId" = ${organizationId}::uuid
+        AND (${yearId}::uuid IS NULL OR e."academicYearId" = ${yearId}::uuid)
         AND (${from}::date IS NULL OR p."receivedAt" >= ${from}::date)
         AND (${to}::date IS NULL OR p."receivedAt" < (${to}::date + 1))
       GROUP BY p."currency" ORDER BY p."currency"
@@ -90,11 +93,13 @@ const dashboard: TenantRoute = async (request, context, tx) => {
       SELECT i."currency", COUNT(*)::int AS count,
         SUM(i."amount" - COALESCE(p.paid, 0))::text AS total
       FROM public."StudentInvoice" i
+      JOIN public."StudentEnrollment" e ON e."organizationId" = i."organizationId" AND e."id" = i."enrollmentId"
       LEFT JOIN LATERAL (
         SELECT SUM(sp."amount") AS paid FROM public."SchoolPayment" sp
         WHERE sp."organizationId" = i."organizationId" AND sp."invoiceId" = i."id"
       ) p ON true
       WHERE i."organizationId" = ${organizationId}::uuid
+        AND (${yearId}::uuid IS NULL OR e."academicYearId" = ${yearId}::uuid)
         AND i."status" <> 'VOID' AND i."amount" > COALESCE(p.paid, 0)
       GROUP BY i."currency" ORDER BY i."currency"
     `,
