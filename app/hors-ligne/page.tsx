@@ -13,9 +13,9 @@ export default function OfflinePage() {
         <p className="subtitle" style={{ lineHeight: 1.7 }}>
           Rétablissez la connexion puis rechargez la page pour reprendre votre travail.
         </p>
-        <button className="primary-button" type="button" onClick={() => window.location.reload()}>
+        <a className="primary-button" href="/" style={{ display: "inline-block", marginTop: 12 }}>
           Réessayer
-        </button>
+        </a>
       </section>
     </main>
   );
