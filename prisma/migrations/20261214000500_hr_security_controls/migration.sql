@@ -8,6 +8,7 @@ ON CONFLICT ("key") DO NOTHING;
 INSERT INTO public."RolePermission"("roleId","permissionId")
 SELECT rp."roleId", settle."id"
 FROM public."RolePermission" rp
+JOIN public."Role" role ON role."id"=rp."roleId" AND role."key"='direction'
 JOIN public."Permission" approve ON approve."id"=rp."permissionId" AND approve."key"='staff.payroll.approve'
 JOIN public."Permission" settle ON settle."key"='staff.payroll.settle'
 ON CONFLICT DO NOTHING;
