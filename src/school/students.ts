@@ -63,16 +63,16 @@ async function recordOnlineStudentChange(tx: TenantTransaction, context: import(
       INSERT INTO public."SyncChange"
         ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
       VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${operationId}::uuid, 'student', ${student.id}, ${student.syncVersion},
-        jsonb_build_object('tombstone', jsonb_build_object('id', ${student.id}, 'version', ${student.syncVersion}, 'deletedAt', now())), now())
+        jsonb_build_object('tombstone', jsonb_build_object('id', ${student.id}::uuid, 'version', ${student.syncVersion}::integer, 'deletedAt', now())), now())
     `;
   } else {
     await tx.$queryRaw`
       INSERT INTO public."SyncChange"
         ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
       VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${operationId}::uuid, 'student', ${student.id}, ${student.syncVersion},
-        jsonb_build_object('student', jsonb_build_object('id', ${student.id}, 'admissionNumber', ${student.admissionNumber},
-          'firstName', ${student.firstName}, 'lastName', ${student.lastName}, 'dateOfBirth', ${student.dateOfBirth},
-          'campusId', ${student.campusId}, 'status', ${student.status}, 'syncVersion', ${student.syncVersion})), now())
+        jsonb_build_object('student', jsonb_build_object('id', ${student.id}::uuid, 'admissionNumber', ${student.admissionNumber}::text,
+          'firstName', ${student.firstName}::text, 'lastName', ${student.lastName}::text, 'dateOfBirth', ${student.dateOfBirth}::date,
+          'campusId', ${student.campusId}::uuid, 'status', ${student.status}::text, 'syncVersion', ${student.syncVersion}::integer)), now())
     `;
   }
   await tx.$queryRaw`
