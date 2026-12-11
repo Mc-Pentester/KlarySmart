@@ -16,7 +16,7 @@ function fixture(options: { aggregateType?: string; sequence?: number; baseVersi
   let inserted = 0;
   let status: string | null = null;
   const operation = {
-    id: operationId, organizationId, deviceId, membershipId,
+    id: operationId, idempotencyKey: "80000000-0000-4000-8000-000000000001", payloadHash: "a".repeat(64), organizationId, deviceId, membershipId,
     actorUserId: "30000000-0000-4000-8000-000000000001",
     deviceActive: options.active !== false, membershipActive: options.active !== false,
     aggregateType: options.aggregateType ?? "student", aggregateId: studentId,
@@ -37,7 +37,7 @@ function fixture(options: { aggregateType?: string; sequence?: number; baseVersi
       if (query.includes('UPDATE public."SyncInboxOperation" SET "status"')) {
         status = query.includes("'COMPLETED'") ? "COMPLETED" : "FAILED"; pending = false; return [] as T;
       }
-      if (query.includes('INSERT INTO public."AuditEvent"')) return [] as T;
+      if (query.includes('INSERT INTO public."SyncOperation"') || query.includes('INSERT INTO public."SyncChange"') || query.includes('INSERT INTO public."AuditEvent"')) return [] as T;
       throw new Error("Unexpected SQL: " + query);
     },
   };
@@ -55,6 +55,8 @@ test("worker applies a valid student creation atomically and audits it", async (
   assert.equal(f.status, "COMPLETED");
   assert.ok(f.sql.some((query) => query.includes("FOR UPDATE OF inbox SKIP LOCKED")));
   assert.ok(f.sql.some((query) => query.includes('INSERT INTO public."AuditEvent"')));
+  assert.ok(f.sql.some((query) => query.includes('INSERT INTO public."SyncOperation"')));
+  assert.ok(f.sql.some((query) => query.includes('INSERT INTO public."SyncChange"')));
   const insert = f.sql.findIndex((query) => query.includes('INSERT INTO public."Student"'));
   assert.ok(f.values[insert].includes(studentId));
   assert.ok(f.values[insert].includes(organizationId));
