@@ -81,3 +81,5 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 - Le nouvel endpoint authentifié `POST /api/school/sync/snapshot` verrouille le compteur de l'établissement, lit les élèves actifs et renvoie un curseur de reprise positionné sur le high-water mark. Les écritures journalisées attendent la fin du snapshot.
 - Le snapshot initial est actuellement plafonné à 5 000 élèves par réponse; au-delà, l'API renvoie `SYNC_SNAPSHOT_TOO_LARGE` au lieu de fournir un snapshot partiel trompeur. Un mécanisme de snapshot paginé/materialisé reste à prévoir pour les très grands établissements.
 - Le test PostgreSQL des tombstones vérifie maintenant la séquence du journal et l'accès tenant au verrou du high-water mark.
+
+- Un test d'intégration distinct appelle maintenant `processSyncInboxBatch` contre un vrai PostgreSQL sous le rôle `klarysmart_runtime`: création, modification, suppression, attribution des permissions, RLS, séquences 1→2→3 et rollback lorsque l'insertion du journal échoue.
