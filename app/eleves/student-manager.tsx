@@ -28,13 +28,14 @@ export function StudentManager(){
    if(!navigator.onLine)return;
    try{
     const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
-    if(response.status===401){if(!disposed)setSyncClient(null);return;}
+    if(response.status===401){if(!disposed){setSyncClient(null);setStudents([]);setSelected(null);setGuardians([]);}return;}
     if(!response.ok)return;
     const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
     const organizationId=session.principal?.organizationId;const membershipId=session.principal?.membershipId;
     if(typeof organizationId!=="string"||typeof membershipId!=="string")return;
     const client=createScopedPwaSyncClient(organizationId,membershipId);
     if(disposed)return;
+    setStudents([]);setSelected(null);setGuardians([]);
     setSyncClient(client);
     try{
      const lockName="klarysmart-sync:"+organizationId.toLowerCase()+":"+membershipId.toLowerCase();
