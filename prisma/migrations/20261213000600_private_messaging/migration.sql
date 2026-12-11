@@ -106,7 +106,19 @@ CREATE POLICY "SchoolMessage_tenant_insert" ON public."SchoolMessage"
 GRANT SELECT,INSERT,UPDATE ON public."SchoolMessageThread" TO klarysmart_runtime;
 GRANT SELECT,INSERT ON public."SchoolMessage" TO klarysmart_runtime;
 
+BEGIN;
+
+CREATE POLICY "Permission_catalog_migration_insert"
+  ON public."Permission"
+  FOR INSERT
+  TO klarysmart_migrator
+  WITH CHECK (true);
+
 INSERT INTO public."Permission" ("id","key","description") VALUES
  ('61000000-0000-4000-8000-000000000079','message.read','Consulter les conversations des parents avec l’établissement.'),
  ('61000000-0000-4000-8000-000000000080','message.reply','Répondre aux conversations des parents.')
 ON CONFLICT ("key") DO NOTHING;
+
+DROP POLICY "Permission_catalog_migration_insert" ON public."Permission";
+
+COMMIT;
