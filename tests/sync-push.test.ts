@@ -24,7 +24,7 @@ type Stored = {
   id: string; payloadHash: string; aggregateType: string; aggregateId: string;
   sequence: number; baseVersion: number; status: string; idempotencyKey: string;
 };
-function fixture(options: { allowed?: boolean; deviceActive?: boolean; initial?: Stored[] } = {}) {
+function fixture(options: { allowed?: boolean; deviceActive?: boolean; recentCount?: number; initial?: Stored[] } = {}) {
   const queries: string[] = [];
   const values: unknown[][] = [];
   const stored = [...(options.initial ?? [])];
@@ -40,6 +40,7 @@ function fixture(options: { allowed?: boolean; deviceActive?: boolean; initial?:
       if (sql.includes('FROM public."Device"') && sql.includes('"revokedAt" IS NULL')) {
         return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
       }
+      if (sql.includes('COUNT(*)::int AS count') && sql.includes('FROM public."SyncInboxOperation"')) return [{ count: options.recentCount ?? 0 }] as T;
       if (sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"idempotencyKey" = ?')) {
         return stored.filter((row) => row.idempotencyKey === params[1]) as T;
       }
@@ -148,4 +149,23 @@ test("permission is checked before any push is stored", async () => {
   const response = await f.handler(request(pushBody()));
   assert.equal(response.status, 403);
   assert.equal(f.inserts, 0);
+});
+
+
+test("per-device push rate limit rejects new operations without blocking idempotent retries", async () => {
+  const limited = fixture({ recentCount: 250 });
+  const response = await limited.handler(request(pushBody()));
+  assert.equal(response.status, 429);
+  assert.equal(limited.inserts, 0);
+
+  const existing: Stored = {
+    id: "50000000-0000-4000-8000-000000000001",
+    payloadHash: "0000000000000000000000000000000000000000000000000000000000000000",
+    aggregateType: operation.aggregateType, aggregateId: operation.aggregateId,
+    sequence: 1, baseVersion: 0, status: "PENDING", idempotencyKey: operation.idempotencyKey,
+  };
+  const retry = fixture({ recentCount: 250, initial: [existing] });
+  // Hash mismatch is intentionally a conflict, not a new rate-limited insert.
+  assert.equal((await retry.handler(request(pushBody()))).status, 409);
+  assert.equal(retry.inserts, 0);
 });
