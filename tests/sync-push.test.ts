@@ -106,7 +106,7 @@ test("idempotent retry returns the existing inbox operation without another inse
   const existing: Stored = {
     id: "50000000-0000-4000-8000-000000000001", payloadHash: "d8a9a6a9c7e4d4b7c7bba4c8a6c0a3a7d9a2f6f4a0b8c2d6e4f8a0b2c4d6e8f0",
     aggregateType: operation.aggregateType, aggregateId: operation.aggregateId, operationKind: operation.operationKind, sequence: 1,
-    baseVersion: 0, operationKind: operation.operationKind, status: "PENDING", idempotencyKey: operation.idempotencyKey,
+    baseVersion: 0, status: "PENDING", idempotencyKey: operation.idempotencyKey,
   };
   // Obtain the canonical hash through a first request, then retry against the persisted row.
   const first = fixture();
