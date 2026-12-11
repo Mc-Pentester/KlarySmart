@@ -32,7 +32,7 @@ class EmptyQueue implements SyncQueueStore {
   async all() { return this.rows; }
   async put(entry: SyncQueueEntry) { this.rows = this.rows.map(row => row.id === entry.id ? entry : row); }
   async insert(entry: SyncQueueEntry) { this.rows.push(entry); }
-  async claimDue() { return []; }
+  async claimDue() { const due = this.rows; this.rows = []; return due; }
   async remove(id: string) { this.rows = this.rows.filter(row => row.id !== id); }
 }
 function response(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }); }
