@@ -94,7 +94,7 @@ function listStudentsRoute():TenantRoute {
   if(status!==null&&!["ACTIVE","WITHDRAWN","GRADUATED","ARCHIVED"].includes(status))return json(400,{error:"Statut invalide."});
   const rows=await tx.$queryRaw<StudentRow[]> `
    SELECT s."id",s."admissionNumber",s."firstName",s."lastName",s."dateOfBirth",
-          s."status"::text AS "status",s."campusId",c."name" AS "campusName",s."createdAt",s."updatedAt"
+          s."status"::text AS "status",s."campusId",s."syncVersion",c."name" AS "campusName",s."createdAt",s."updatedAt"
    FROM public."Student" s
    LEFT JOIN public."Campus" c ON c."organizationId"=s."organizationId" AND c."id"=s."campusId"
    WHERE s."organizationId"=${context.organizationId}::uuid AND s."deletedAt" IS NULL
