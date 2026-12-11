@@ -90,3 +90,10 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 - Deux connexions distinctes sont obligatoires : `SYNC_WORKER_ENUM_DATABASE_URL` utilise le compte `klarysmart_sync_scheduler`, qui ne peut appeler que `list_active_sync_organizations()`; `DATABASE_URL` utilise le compte runtime à privilèges limités pour le traitement tenant par tenant.
 - Le compte d'énumération ne dispose pas de `BYPASSRLS` et n'a aucun droit direct sur les tables métier. La fonction de sécurité ne retourne que les identifiants des établissements actifs.
 - Le script est conçu pour être appelé par un ordonnanceur du serveur (Task Scheduler Windows ou cron/systemd Linux), par exemple toutes les minutes. Les mots de passe des deux connexions doivent être fournis par le gestionnaire de secrets du déploiement; les valeurs CI sont uniquement des secrets de test.
+
+Exemples d'appel périodique après configuration des variables secrètes :
+
+- Windows Task Scheduler : exécuter `npm run sync:worker` depuis le dossier d'installation, avec déclenchement toutes les minutes et les deux URL DB définies dans l'environnement du service.
+- Linux cron : `* * * * * cd /opt/klarysmart && npm run sync:worker`.
+
+Le dépôt fournit l'entrée de commande et le compte d'énumération restreint; il ne crée pas lui-même la tâche système sur le serveur de production.
