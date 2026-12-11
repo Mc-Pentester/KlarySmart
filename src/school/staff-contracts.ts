@@ -46,7 +46,7 @@ function createRoute():TenantRoute{return async(request,ctx,tx)=>{
  RETURNING "id","staffMemberId","contractNumber","contractType"::text AS "contractType","status"::text AS "status","startDate","endDate","renewalDate","signedAt","notes","createdAt","updatedAt"`;
  if(!rows.length)return json(409,{error:"Personnel introuvable dans cet établissement ou numéro de contrat déjà utilisé."});
  const c=rows[0];
- await tx.$queryRaw`INSERT INTO public."StaffContractHistory" ("id","organizationId","contractId","eventType","snapshot","actorUserId") VALUES (${randomUUID()}::uuid,${ctx.organizationId}::uuid,${c.id}::uuid,'CREATED',${JSON.stringify(c)}::jsonb,${ctx.userId}::uuid)`;
+ await tx.$queryRaw`INSERT INTO public."StaffContractHistory" ("id","organizationId","contractId","eventType","snapshot","actorUserId") VALUES (${randomUUID()}::uuid,${ctx.organizationId}::uuid,${c.id}::uuid,'CREATED',${JSON.stringify(c)}::jsonb,${ctx.userId}::uuid) RETURNING "id"`;
  return json(201,{contract:c});
 };}
 function updateRoute():TenantRoute{return async(request,ctx,tx)=>{
@@ -65,7 +65,7 @@ function updateRoute():TenantRoute{return async(request,ctx,tx)=>{
  WHERE "organizationId"=${ctx.organizationId}::uuid AND "id"=${id}::uuid
  RETURNING "id","staffMemberId","contractNumber","contractType"::text AS "contractType","status"::text AS "status","startDate","endDate","renewalDate","signedAt","notes","createdAt","updatedAt"`;
  const c=rows[0],event=c.status!==current.status?"STATUS_CHANGED":"UPDATED";
- await tx.$queryRaw`INSERT INTO public."StaffContractHistory" ("id","organizationId","contractId","eventType","snapshot","actorUserId") VALUES (${randomUUID()}::uuid,${ctx.organizationId}::uuid,${id}::uuid,${event},${JSON.stringify(c)}::jsonb,${ctx.userId}::uuid)`;
+ await tx.$queryRaw`INSERT INTO public."StaffContractHistory" ("id","organizationId","contractId","eventType","snapshot","actorUserId") VALUES (${randomUUID()}::uuid,${ctx.organizationId}::uuid,${id}::uuid,${event},${JSON.stringify(c)}::jsonb,${ctx.userId}::uuid) RETURNING "id"`;
  return json(200,{contract:c});
 };}
 function historyRoute():TenantRoute{return async(request,ctx,tx)=>{
