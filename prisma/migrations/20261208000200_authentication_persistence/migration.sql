@@ -141,9 +141,10 @@ ALTER FUNCTION public.auth_revoke_session(text,timestamptz) OWNER TO klarysmart_
 -- CREATE on public is revoked by the DBA after the complete migration batch.
 
 -- The migrator's USAGE/CREATE (including grant option) is provisioned
--- before migrations by the CI/deployment bootstrap. Do not re-grant it here:
+-- by the DBA before migrations. Do not re-grant it from this migration:
 -- PostgreSQL rejects granting a privilege back to the role that granted it.
--- Revoking CREATE from auth_definer above does not affect the migrator's ACL.
+-- auth_definer retains temporary CREATE until the DBA revokes it after the
+-- complete migration batch, preserving the migrator's own schema ACL.
 
 DO $migration_check$
 BEGIN
