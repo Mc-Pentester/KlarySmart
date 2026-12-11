@@ -54,7 +54,7 @@ npx prisma generate
 npx prisma migrate deploy
 ```
 
-Ne jamais exécuter les migrations avec le compte DBA ou le runtime. La migration d'authentification transfère la propriété des fonctions SECURITY DEFINER à `klarysmart_auth_definer`, puis applique leurs ACL en se plaçant explicitement sous ce rôle propriétaire. Le migrateur conserve ses propres droits de création dans `public`; aucun rôle applicatif ne reçoit ces droits.
+Ne jamais exécuter les migrations avec le compte DBA ou le runtime. La migration d'authentification transfère la propriété des fonctions SECURITY DEFINER à `klarysmart_auth_definer`, puis applique leurs ACL en se plaçant explicitement sous ce rôle propriétaire. `auth_definer` conserve temporairement `CREATE` sur `public` pendant l'ensemble du lot de migrations; le script DBA de provisionnement post-migration révoque ce droit, vérifie qu'il ne reste pas attribué et confirme que le migrateur conserve son propre droit pour les futures migrations. Aucun rôle applicatif ne reçoit ces droits.
 
 ## 3. Appliquer les privilèges minimaux
 
@@ -70,7 +70,7 @@ psql "$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
   -f scripts/postgres/provision-privileged-roles.sql
 ```
 
-Le premier script accorde les droits applicatifs minimaux au runtime et refuse les rôles dangereux ou membres d'un rôle privilégié. Le second configure les deux rôles NOLOGIN dédiés et leurs comptes LOGIN correspondants; il crée aussi `klarysmart_auth_definer` de manière idempotente et vérifie le compte d'authentification. Fournir les trois variables indiquées est obligatoire.
+Le premier script accorde les droits applicatifs minimaux au runtime et refuse les rôles dangereux ou membres d'un rôle privilégié. Le second configure les rôles NOLOGIN dédiés et leurs comptes LOGIN correspondants; il révoque également le `CREATE` temporaire de `klarysmart_auth_definer` après les migrations et vérifie l'ACL finale du migrateur. Fournir les trois variables indiquées est obligatoire.
 
 Les services d'onboarding, de plateforme et d'authentification doivent rester distincts et utiliser des connexions/pools dédiés. Onboarding et plateforme exécutent explicitement `SET ROLE` vers leur rôle NOLOGIN; l'authentification n'obtient aucun rôle privilégié. Aucun de ces comptes ne doit être réutilisé par le runtime.
 
