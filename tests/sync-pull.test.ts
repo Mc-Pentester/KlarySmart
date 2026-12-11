@@ -81,3 +81,36 @@ test("pull requires both sync.pull and student.read", async () => {
   assert.equal((await f.handler(request({ deviceId }))).status, 403);
   assert.equal(f.queries.some((sql) => sql.includes('FROM public."SyncChange"')), false);
 });
+
+test("pull delivers a PII-free student tombstone with its version and deletion timestamp", async () => {
+  const deletedAt = "2026-12-11T17:30:00.000Z";
+  const tombstone = {
+    tombstone: {
+      id: "60000000-0000-4000-8000-000000000099",
+      version: 3,
+      deletedAt,
+    },
+  };
+  const f = fixture([{
+    id: "80000000-0000-4000-8000-000000000099",
+    entityType: "student",
+    entityId: tombstone.tombstone.id,
+    changeVersion: 3,
+    metadata: tombstone,
+    createdAt: new Date("2026-12-11T17:30:01.000Z"),
+  }]);
+  const response = await f.handler(request({ deviceId }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as {
+    changes: Array<{ entityType: string; entityId: string; changeVersion: number; data: typeof tombstone }>;
+  };
+  assert.equal(body.changes.length, 1);
+  const delivered = body.changes[0];
+  assert.equal(delivered.entityType, "student");
+  assert.equal(delivered.entityId, tombstone.tombstone.id);
+  assert.equal(delivered.changeVersion, 3);
+  assert.deepEqual(delivered.data, tombstone);
+  assert.equal(JSON.stringify(delivered).includes("firstName"), false);
+  assert.equal(JSON.stringify(delivered).includes("admissionNumber"), false);
+  assert.equal(JSON.stringify(delivered).includes("lastName"), false);
+});
