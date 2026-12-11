@@ -9,7 +9,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const membershipId = "40000000-0000-4000-8000-000000000001";
 const studentId = "60000000-0000-4000-8000-000000000001";
 
-function fixture(options: { aggregateType?: string; sequence?: number; baseVersion?: number; active?: boolean; granted?: boolean; payload?: unknown; duplicateAdmission?: boolean } = {}) {
+function fixture(options: { aggregateType?: string; sequence?: number; baseVersion?: number; active?: boolean; granted?: boolean; payload?: unknown; duplicateAdmission?: boolean; casMiss?: boolean } = {}) {
   const sql: string[] = [];
   const values: unknown[][] = [];
   let pending = true;
@@ -30,6 +30,7 @@ function fixture(options: { aggregateType?: string; sequence?: number; baseVersi
       if (query.includes("set_config")) return [] as T;
       if (query.includes('FROM public."SyncInboxOperation" inbox')) return (pending ? [operation] : []) as T;
       if (query.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.granted === false ? 0 : 1 }] as T;
+      if (query.includes('UPDATE public."Student" SET')) return (options.casMiss ? [] : [{ syncVersion: operation.baseVersion + 1 }]) as T;
       if (query.includes('FROM public."Student"') && query.includes('"admissionNumber"')) return (options.duplicateAdmission ? [{ id: studentId }] : []) as T;
       if (query.includes('FROM public."Student"') && query.includes('"id" = ?')) return [] as T;
       if (query.includes('FROM public."Campus"')) return [{ id: "campus" }] as T;
@@ -97,4 +98,40 @@ test("worker validates tenant and batch bounds", async () => {
   const f = fixture();
   await assert.rejects(() => processSyncInboxBatch(f.database, "not-a-uuid", 1));
   await assert.rejects(() => processSyncInboxBatch(f.database, organizationId, 26));
+});
+
+
+test("worker applies a student update with compare-and-swap and publishes the incremented version", async () => {
+  const f = fixture({ baseVersion: 1, sequence: 2 });
+  const result = await processSyncInboxBatch(f.database, organizationId, 1);
+  assert.deepEqual(result, { processed: 1, applied: 1, failed: 0 });
+  const update = f.sql.findIndex((query) => query.includes('UPDATE public."Student" SET'));
+  assert.ok(update >= 0);
+  assert.ok(f.sql[update].includes('"syncVersion" = ?'));
+  assert.ok(f.sql[update].includes('"deletedAt" IS NULL'));
+  const change = f.sql.findIndex((query) => query.includes('INSERT INTO public."SyncChange"'));
+  assert.ok(change >= 0);
+  assert.ok(f.values[change].includes(2));
+});
+
+test("worker records a minimal PII-free tombstone in the same transaction as logical deletion", async () => {
+  const f = fixture({ baseVersion: 1, sequence: 2, payload: {} });
+  const result = await processSyncInboxBatch(f.database, organizationId, 1);
+  assert.deepEqual(result, { processed: 1, applied: 1, failed: 0 });
+  const deletion = f.sql.findIndex((query) => query.includes('UPDATE public."Student" SET') && query.includes('"deletedAt" = now()'));
+  const tombstone = f.sql.findIndex((query) => query.includes("'tombstone'"));
+  assert.ok(deletion >= 0);
+  assert.ok(tombstone > deletion);
+  assert.ok(f.sql[tombstone].includes("'id'"));
+  assert.ok(!f.sql[tombstone].includes("firstName"));
+  assert.ok(!f.sql[tombstone].includes("admissionNumber"));
+  assert.equal(f.status, "COMPLETED");
+});
+
+test("worker rejects a stale student update without publishing a change", async () => {
+  const f = fixture({ baseVersion: 1, sequence: 2, casMiss: true });
+  const result = await processSyncInboxBatch(f.database, organizationId, 1);
+  assert.deepEqual(result, { processed: 1, applied: 0, failed: 1 });
+  assert.equal(f.sql.some((query) => query.includes('INSERT INTO public."SyncChange"')), false);
+  assert.equal(f.status, "FAILED");
 });
