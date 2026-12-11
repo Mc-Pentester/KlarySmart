@@ -17,8 +17,9 @@ SET search_path = pg_catalog, public AS $$
     WHEN 'MESSAGE' THEN COALESCE((SELECT np."messages" FROM public."NotificationPreference" np WHERE np."organizationId"=p_organization_id AND np."userId"=p_user_id),true)
     ELSE COALESCE((SELECT np."system" FROM public."NotificationPreference" np WHERE np."organizationId"=p_organization_id AND np."userId"=p_user_id),true)
   END;
-$$;
-GRANT SELECT ON public."NotificationPreference" TO klarysmart_auth_definer;
+$;
+-- auth_definer already has SELECT from migration 009; only the function
+-- owner ACL is changed in this owner context.
 REVOKE ALL ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) TO klarysmart_runtime;
 RESET ROLE;
