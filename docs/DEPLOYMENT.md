@@ -25,16 +25,15 @@ CREATE ROLE klarysmart_auth_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCRE
 
 GRANT CONNECT ON DATABASE klarysmart TO klarysmart_migrator, klarysmart_runtime, klarysmart_onboarding_service, klarysmart_platform_service, klarysmart_auth_service;
 
--- Le migrateur crée les objets du schéma et doit pouvoir déléguer
--- temporairement USAGE à auth_definer pendant le transfert de propriété.
--- La délégation reste limitée au schéma public et au compte de migration.
-GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator WITH GRANT OPTION;
-
--- Autorise uniquement le migrateur dédié à transférer la propriété des
--- fonctions SECURITY DEFINER vers le rôle NOLOGIN BYPASSRLS.
--- INHERIT FALSE évite l'héritage automatique; SET TRUE permet SET ROLE.
-GRANT klarysmart_auth_definer TO klarysmart_migrator WITH INHERIT FALSE, SET TRUE;
 ```
+
+Après avoir créé les rôles et quitté la session interactive, établir les droits du migrateur avec le script contrôlé (à exécuter en tant que propriétaire de la base/DBA, avant toute migration):
+
+```sh
+psql "$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/postgres/provision-migration-roles.sql
+```
+
+Ce script vérifie les attributs de sécurité de `klarysmart_migrator` et `klarysmart_auth_definer`, accorde au seul migrateur le droit `USAGE, CREATE` avec délégation sur `public`, puis l'appartenance `SET TRUE / INHERIT FALSE` à `auth_definer`. Il échoue si un compte applicatif est membre de ce rôle. Ne pas remplacer cette étape par un `GRANT` exécuté depuis la migration elle-même: le DBA est l'autorité qui établit l'ACL initiale.
 
 Le migrateur est un compte de confiance réservé aux déploiements. Il peut temporairement exécuter `SET ROLE klarysmart_auth_definer`; ne jamais réutiliser son secret dans l'application. Le runtime, l'authentification, l'onboarding et l'administration plateforme ne doivent être membres ni du rôle migrateur ni d'un rôle privilégié autre que leur rôle dédié explicitement provisionné.
 
@@ -55,7 +54,7 @@ npx prisma generate
 npx prisma migrate deploy
 ```
 
-Ne jamais exécuter les migrations avec le compte DBA ou le runtime. La migration d'authentification délègue temporairement USAGE sur `public` à `klarysmart_auth_definer` avant de transférer la propriété des fonctions SECURITY DEFINER; le droit de délégation du migrateur et son appartenance SET-only à `auth_definer` sont donc nécessaires. Aucun compte applicatif ne reçoit ces droits.
+Ne jamais exécuter les migrations avec le compte DBA ou le runtime. La migration d'authentification transfère la propriété des fonctions SECURITY DEFINER à `klarysmart_auth_definer`, puis applique leurs ACL en se plaçant explicitement sous ce rôle propriétaire. Le migrateur conserve ses propres droits de création dans `public`; aucun rôle applicatif ne reçoit ces droits.
 
 ## 3. Appliquer les privilèges minimaux
 
