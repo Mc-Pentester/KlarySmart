@@ -31,15 +31,18 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/")) return;
 
   if (url.pathname.startsWith(STATIC_PREFIX) || url.pathname === "/icon.svg" || url.pathname === "/manifest.webmanifest") {
-    event.respondWith(
-      caches.match(request).then((cached) => cached || fetch(request).then((response) => {
-        if (response.ok && response.type === "basic") {
-          const copy = response.clone();
-          event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)));
-        }
-        return response;
-      })),
-    );
+    const assetResponse = caches.match(request).then(async (cached) => {
+      if (cached) return cached;
+      const response = await fetch(request);
+      if (response.ok && response.type === "basic") {
+        const copy = response.clone();
+        await caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+      }
+      return response;
+    });
+    event.respondWith(assetResponse);
+    // Register lifetime extension synchronously during fetch dispatch.
+    event.waitUntil(assetResponse.then(() => undefined).catch(() => undefined));
     return;
   }
 
