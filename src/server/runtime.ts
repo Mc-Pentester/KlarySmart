@@ -27,6 +27,7 @@ import { createStaffPayrollHandlers } from "../school/staff-payroll.js";
 import { createReportStatisticsHandlers } from "../school/reports.js";
 import { createSyncDeviceHandlers } from "../school/sync-devices.js";
 import { createSyncPushHandler } from "../sync/push.js";
+import { createSyncPullHandler } from "../sync/pull.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -64,6 +65,7 @@ function createRuntime() {
   const reports = createReportStatisticsHandlers(authService, runtimePrisma);
   const syncDevices = createSyncDeviceHandlers(authService, runtimePrisma);
   const syncPush = createSyncPushHandler(authService, runtimePrisma);
+  const syncPull = createSyncPullHandler(authService, runtimePrisma, process.env.SYNC_CURSOR_SECRET);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -88,6 +90,7 @@ function createRuntime() {
     reports,
     syncDevices,
     syncPush,
+    syncPull,
     authService,
   };
 }
@@ -237,3 +240,4 @@ export function handleSyncDeviceRegister(request: Request): Promise<Response> { 
 export function handleSyncDeviceRevoke(request: Request): Promise<Response> { return getRuntime().syncDevices.revoke(request); }
 
 export function handleSyncPush(request: Request): Promise<Response> { return getRuntime().syncPush(request); }
+export function handleSyncPull(request: Request): Promise<Response> { return getRuntime().syncPull(request); }
