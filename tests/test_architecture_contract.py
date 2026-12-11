@@ -1,4 +1,5 @@
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -45,9 +46,10 @@ class ArchitectureContractTests(unittest.TestCase):
         migrations = sorted((ROOT / "prisma/migrations").glob("*/migration.sql"))
         for path in migrations:
             sql = path.read_text(encoding="utf-8")
-            insert = 'INSERT INTO public."Permission"'
-            if insert not in sql:
+            insert_match = re.search(r'INSERT\s+INTO\s+(?:public\.)?"Permission"', sql, re.IGNORECASE)
+            if not insert_match:
                 continue
+            insert = insert_match.group(0)
             policy = 'CREATE POLICY "Permission_catalog_migration_insert"'
             drop = 'DROP POLICY "Permission_catalog_migration_insert"'
             self.assertIn(policy, sql, str(path))
@@ -61,9 +63,10 @@ class ArchitectureContractTests(unittest.TestCase):
         migrations = sorted((ROOT / "prisma/migrations").glob("*/migration.sql"))
         for path in migrations:
             sql = path.read_text(encoding="utf-8")
-            insert = 'INSERT INTO public."RolePermission"'
-            if insert not in sql:
+            insert_match = re.search(r'INSERT\s+INTO\s+(?:public\.)?"RolePermission"', sql, re.IGNORECASE)
+            if not insert_match:
                 continue
+            insert = insert_match.group(0)
             required = (
                 'CREATE POLICY "Role_migration_seed_select"',
                 'CREATE POLICY "RolePermission_migration_seed_insert"',
@@ -76,6 +79,20 @@ class ArchitectureContractTests(unittest.TestCase):
             self.assertLess(sql.index(required[0]), sql.index(insert), str(path))
             self.assertLess(sql.index(insert), sql.index(required[2]), str(path))
             self.assertLess(sql.index(required[2]), sql.index("COMMIT;"), str(path))
+
+    def test_auth_definer_function_acl_changes_run_as_owner(self):
+        migration_paths = (
+            "prisma/migrations/20261208000200_authentication_persistence/migration.sql",
+            "prisma/migrations/20261208000400_auth_login_rate_limit/migration.sql",
+            "prisma/migrations/20261208000600_auth_rate_limit_cleanup/migration.sql",
+            "prisma/migrations/20261213000900_communication_preference_delivery/migration.sql",
+            "prisma/migrations/20261213001000_private_message_thread_guard/migration.sql",
+            "prisma/migrations/20261213001100_communication_delivery_hardening/migration.sql",
+        )
+        for relative_path in migration_paths:
+            sql = (ROOT / relative_path).read_text(encoding="utf-8")
+            self.assertIn("SET ROLE klarysmart_auth_definer;", sql, relative_path)
+            self.assertIn("RESET ROLE;", sql, relative_path)
 
 if __name__ == "__main__":
     unittest.main()
