@@ -63,6 +63,7 @@ ALTER FUNCTION public.guard_school_message_thread_update()
 -- The owner, not the former creator, applies the function ACL.
 SET ROLE klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.guard_school_message_thread_update() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.guard_school_message_thread_update() TO klarysmart_runtime;
 RESET ROLE;
 
 REVOKE UPDATE ON public."SchoolMessageThread" FROM klarysmart_runtime;
