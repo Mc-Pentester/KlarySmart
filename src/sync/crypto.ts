@@ -20,6 +20,13 @@ export interface EncryptedSyncPayload {
   ciphertext: string;
 }
 
+export function isEncryptedSyncPayload(value: unknown): value is EncryptedSyncPayload {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const envelope = value as Partial<EncryptedSyncPayload>;
+  return envelope.version === 1 && envelope.algorithm === "AES-GCM-256" &&
+    typeof envelope.iv === "string" && typeof envelope.ciphertext === "string";
+}
+
 export interface DeviceKeyStore {
   getOrCreate(): Promise<CryptoKey>;
   destroy(): Promise<void>;
@@ -174,6 +181,7 @@ export class SyncPayloadCipher {
     } catch {
       throw new Error("Sync payload must be JSON serializable.");
     }
+    if (typeof serialized !== "string") throw new Error("Sync payload must be JSON serializable.");
     const plaintext = new TextEncoder().encode(serialized);
     if (plaintext.byteLength > MAX_PLAINTEXT_BYTES) {
       throw new Error("Sync payload exceeds the 64 KiB encryption limit.");
