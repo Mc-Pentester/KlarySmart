@@ -232,3 +232,4 @@ export function handleReportAcademicYears(request: Request): Promise<Response> {
 export function handleSyncDeviceList(request: Request): Promise<Response> { return getRuntime().syncDevices.list(request); }
 export function handleSyncDeviceRegister(request: Request): Promise<Response> { return getRuntime().syncDevices.register(request); }
 export function handleSyncDeviceRevoke(request: Request): Promise<Response> { return getRuntime().syncDevices.revoke(request); }
+export function handleSyncDeviceRevoke(request: Request): Promise<Response> { return getRuntime().syncDevices.revoke(request); }

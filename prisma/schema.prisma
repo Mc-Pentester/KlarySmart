@@ -182,6 +182,7 @@ model Device {
   deviceKey       String
   platform        DevicePlatform
   lastSeenAt      DateTime?
+  revokedAt       DateTime?
   createdAt       DateTime @default(now())
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   membership      Membership @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
