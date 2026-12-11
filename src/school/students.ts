@@ -51,7 +51,7 @@ function validDate(value:unknown):string|null|undefined {
 async function recordOnlineStudentChange(tx: TenantTransaction, context: import("../auth/tenant-context.js").TenantRequestContext, student: StudentRow, deleted = false): Promise<void> {
   const operationId = randomUUID();
   const idempotencyKey = "online:" + randomUUID();
-  const payloadHash = createHash("sha256").update(JSON.stringify({ id: student.id, syncVersion: student.syncVersion, deleted })).digest("hex");
+  const payloadHash = createHash("sha256").update(JSON.stringify({ id: student.id, admissionNumber: student.admissionNumber, firstName: student.firstName, lastName: student.lastName, dateOfBirth: student.dateOfBirth, campusId: student.campusId, status: student.status, syncVersion: student.syncVersion, deleted })).digest("hex");
   await tx.$queryRaw`
     INSERT INTO public."SyncOperation"
       ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType", "status", "receivedAt", "completedAt")
@@ -243,7 +243,7 @@ export function createStudentRouteHandlers(auth:Pick<AuthHttpService,"authentica
   list:protect(["student.read"],listStudentsRoute()),
   create:protect(["student.create"],createStudentRoute()),
   update:protect(["student.update"],updateStudentRoute()),
-  delete:protect(["student.delete"],deleteStudentRoute()),
+  delete:protect(["student.archive"],deleteStudentRoute()),
   listGuardians:protect(["guardian.read"],listGuardiansRoute()),
   createGuardian:protect(["guardian.create"],createGuardianRoute()),
  };
