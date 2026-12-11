@@ -149,8 +149,11 @@ ALTER FUNCTION public.auth_revoke_session(text,timestamptz) OWNER TO klarysmart_
 DO $migration_check$
 BEGIN
   IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
-     OR NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
-    RAISE EXCEPTION 'Migration principal % lost required USAGE/CREATE on schema public', current_user;
+     OR NOT has_schema_privilege(current_user, 'public', 'CREATE')
+     OR NOT has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE') THEN
+    RAISE EXCEPTION
+      'Migration schema ACL contract incomplete: current_user=%, public ACL=%',
+      current_user, (SELECT nspacl FROM pg_namespace WHERE nspname = 'public');
   END IF;
 END
 $migration_check$;
