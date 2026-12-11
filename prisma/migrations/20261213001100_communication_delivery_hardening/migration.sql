@@ -2,6 +2,9 @@
 ALTER TABLE public."NotificationPreference"
   ADD COLUMN "messages" boolean NOT NULL DEFAULT true;
 
+-- The function was transferred to auth_definer in migration 009.
+-- Replace it and update its ACL while acting as its actual owner.
+SET ROLE klarysmart_auth_definer;
 CREATE OR REPLACE FUNCTION public.notification_preference_enabled(
   p_organization_id uuid, p_user_id uuid, p_category text
 ) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
@@ -16,9 +19,9 @@ SET search_path = pg_catalog, public AS $$
   END;
 $$;
 GRANT SELECT ON public."NotificationPreference" TO klarysmart_auth_definer;
-ALTER FUNCTION public.notification_preference_enabled(uuid,uuid,text) OWNER TO klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) TO klarysmart_runtime;
+RESET ROLE;
 
 -- ReportCardStatus currently supports ISSUED and VOIDED; there is no draft state.
 -- Handle initial issuance and a future transition back to ISSUED. The existing
