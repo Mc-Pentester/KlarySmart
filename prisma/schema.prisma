@@ -292,6 +292,8 @@ model Student {
   lastName       String        @db.VarChar(100)
   dateOfBirth    DateTime?     @db.Date
   status         StudentStatus @default(ACTIVE)
+  syncVersion     Int           @default(1)
+  deletedAt       DateTime?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
   organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
