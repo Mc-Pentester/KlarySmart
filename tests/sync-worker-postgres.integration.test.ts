@@ -17,14 +17,15 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
   const deviceId = randomUUID();
   const roleId = randomUUID();
   const studentId = randomUUID();
+  const rollbackStudentId = randomUUID();
   const studentPayload = { admissionNumber: "SYNC-REAL-001", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null };
-  const enqueue = async (operationKind: "CREATE" | "UPDATE" | "DELETE", baseVersion: number, sequence: number, payload: Record<string, unknown>, idempotencyKey = randomUUID()) => {
+  const enqueue = async (operationKind: "CREATE" | "UPDATE" | "DELETE", baseVersion: number, sequence: number, payload: Record<string, unknown>, idempotencyKey = randomUUID(), aggregateId = studentId) => {
     const payloadHash = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
     await admin.$executeRaw`
       INSERT INTO public."SyncInboxOperation"
         ("id","organizationId","deviceId","idempotencyKey","aggregateType","aggregateId","sequence","baseVersion","operationKind","payloadHash","payload","status")
       VALUES (${randomUUID()}::uuid,${organizationId}::uuid,${deviceId}::uuid,${idempotencyKey},
-        'student',${studentId}::uuid,${sequence},${baseVersion},${operationKind},${payloadHash},${JSON.stringify(payload)}::jsonb,'PENDING'::"SyncOperationStatus")
+        'student',${aggregateId}::uuid,${sequence},${baseVersion},${operationKind},${payloadHash},${JSON.stringify(payload)}::jsonb,'PENDING'::"SyncOperationStatus")
     `;
     return idempotencyKey;
   };
@@ -45,6 +46,7 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     for (const permission of permissions) await admin.$executeRaw`INSERT INTO public."RolePermission" ("roleId","permissionId") VALUES (${roleId}::uuid,${permission.id}::uuid)`;
     await admin.$executeRaw`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") VALUES (${organizationId}::uuid,${membershipId}::uuid,${roleId}::uuid,${organizationId}::uuid)`;
 
+    await admin.$executeRaw`INSERT INTO public."Student" ("id","organizationId","admissionNumber","firstName","lastName","syncVersion") VALUES (${rollbackStudentId}::uuid,${organizationId}::uuid,'SYNC-ROLLBACK-001','RollbackOriginal','Student',1)`;
     await enqueue("CREATE", 0, 1, studentPayload);
     assert.deepEqual(await processSyncInboxBatch(database, organizationId, 1), { processed: 1, applied: 1, failed: 0 });
     let student = await admin.$queryRaw<Array<{ firstName: string; syncVersion: number; deletedAt: Date | null }>>`SELECT "firstName","syncVersion","deletedAt" FROM public."Student" WHERE "organizationId"=${organizationId}::uuid AND "id"=${studentId}::uuid`;
@@ -57,12 +59,15 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     assert.equal(student[0]?.firstName, "Marie-Claire");
     assert.equal(student[0]?.syncVersion, 2);
 
-    const rollbackKey = await enqueue("UPDATE", 2, 3, { ...studentPayload, firstName: "Must Roll Back" });
+    const rollbackKey = await enqueue("UPDATE", 1, 2, { admissionNumber: "SYNC-ROLLBACK-001", firstName: "Must Roll Back", lastName: "Student", dateOfBirth: null, campusId: null }, randomUUID(), rollbackStudentId);
     await admin.$executeRaw`INSERT INTO public."SyncOperation" ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","completedAt") VALUES (${randomUUID()}::uuid,${organizationId}::uuid,${deviceId}::uuid,${rollbackKey},${"a".repeat(64)},'PUSH'::"SyncOperationType",'COMPLETED'::"SyncOperationStatus",now())`;
     await assert.rejects(() => processSyncInboxBatch(database, organizationId, 1));
     student = await admin.$queryRaw<Array<{ firstName: string; syncVersion: number; deletedAt: Date | null }>>`SELECT "firstName","syncVersion","deletedAt" FROM public."Student" WHERE "organizationId"=${organizationId}::uuid AND "id"=${studentId}::uuid`;
-    assert.equal(student[0]?.firstName, "Marie-Claire", "domain mutation must roll back when journal insertion fails");
+    assert.equal(student[0]?.firstName, "Marie-Claire");
     assert.equal(student[0]?.syncVersion, 2);
+    const rollbackStudent = await admin.$queryRaw<Array<{ firstName: string; syncVersion: number }>>`SELECT "firstName","syncVersion" FROM public."Student" WHERE "organizationId"=${organizationId}::uuid AND "id"=${rollbackStudentId}::uuid`;
+    assert.equal(rollbackStudent[0]?.firstName, "RollbackOriginal", "domain mutation must roll back when journal insertion fails");
+    assert.equal(rollbackStudent[0]?.syncVersion, 1);
     await admin.$executeRaw`UPDATE public."SyncInboxOperation" SET "status"='FAILED'::"SyncOperationStatus" WHERE "organizationId"=${organizationId}::uuid AND "idempotencyKey"=${rollbackKey}`;
 
     await enqueue("DELETE", 2, 3, {});
