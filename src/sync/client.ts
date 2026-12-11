@@ -305,6 +305,8 @@ export class PwaSyncClient {
     });
     const awaiting = new Map((state.awaiting ?? []).map(item => [item.aggregateId + ":" + item.version, item]));
     for (const item of acceptedForPull) awaiting.set(item.aggregateId + ":" + item.version, item);
+    state = { ...state, awaiting: [...awaiting.values()] };
+    await this.store.saveState(state);
     let pulled = 0, pages = 0, hasMore = false;
     let cursor = state.cursor;
     do {
@@ -319,7 +321,10 @@ export class PwaSyncClient {
         }
       }
       await this.store.applyChanges(page.changes, page.nextCursor);
-      cursor = page.nextCursor; pulled += page.changes.length; pages++; hasMore = page.hasMore;
+      cursor = page.nextCursor;
+      state = { ...state, cursor, awaiting: [...awaiting.values()] };
+      await this.store.saveState(state);
+      pulled += page.changes.length; pages++; hasMore = page.hasMore;
       if (pages >= 50 && hasMore) break;
     } while (hasMore);
     state = { ...state, cursor, awaiting: [...awaiting.values()] }; await this.store.saveState(state);
