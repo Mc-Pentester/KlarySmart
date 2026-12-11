@@ -15,6 +15,13 @@ BEGIN
     RAISE EXCEPTION 'Expected privileged and service roles are missing';
   END IF;
 
+  IF has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE') THEN
+    RAISE EXCEPTION 'auth_definer must not retain CREATE on public after migrations';
+  END IF;
+  IF NOT has_schema_privilege('klarysmart_migrator', 'public', 'CREATE') THEN
+    RAISE EXCEPTION 'migrator must retain CREATE on public for future migrations';
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1 FROM pg_auth_members
     WHERE roleid = onboarding_oid AND member = onboarding_login
