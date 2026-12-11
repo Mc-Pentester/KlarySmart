@@ -158,14 +158,13 @@ test("per-device push rate limit rejects new operations without blocking idempot
   assert.equal(response.status, 429);
   assert.equal(limited.inserts, 0);
 
-  const existing: Stored = {
-    id: "50000000-0000-4000-8000-000000000001",
-    payloadHash: "0000000000000000000000000000000000000000000000000000000000000000",
-    aggregateType: operation.aggregateType, aggregateId: operation.aggregateId,
-    sequence: 1, baseVersion: 0, status: "PENDING", idempotencyKey: operation.idempotencyKey,
-  };
-  const retry = fixture({ recentCount: 250, initial: [existing] });
-  // Hash mismatch is intentionally a conflict, not a new rate-limited insert.
-  assert.equal((await retry.handler(request(pushBody()))).status, 409);
+  const seed = fixture();
+  const seedResponse = await seed.handler(request(pushBody()));
+  assert.equal(seedResponse.status, 202);
+  const retry = fixture({ recentCount: 250, initial: seed.stored });
+  const retryResponse = await retry.handler(request(pushBody()));
+  assert.equal(retryResponse.status, 202);
   assert.equal(retry.inserts, 0);
+  const result = await retryResponse.json() as { operations: Array<{ duplicate: boolean }> };
+  assert.equal(result.operations[0].duplicate, true);
 });
