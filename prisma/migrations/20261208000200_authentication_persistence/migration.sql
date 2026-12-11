@@ -125,7 +125,9 @@ AS $function$
 $function$;
 
 -- A non-login BYPASSRLS role owns only these narrow SECURITY DEFINER functions.
--- It is not granted to any login role and has no general schema-creation rights.
+-- CREATE is temporary during the migration batch: the DBA revokes it only
+-- after every pending migration has completed, so the migrator's own schema
+-- grant remains stable throughout the batch.
 GRANT USAGE ON SCHEMA public TO klarysmart_auth_definer;
 GRANT SELECT ON public."User", public."Membership", public."Organization",
   public."AuthCredential", public."AuthSession" TO klarysmart_auth_definer;
@@ -136,7 +138,7 @@ ALTER FUNCTION public.auth_create_session(text,uuid,uuid,uuid,timestamptz,timest
 ALTER FUNCTION public.auth_find_session(text) OWNER TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_touch_session(uuid,timestamptz) OWNER TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_revoke_session(text,timestamptz) OWNER TO klarysmart_auth_definer;
-REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer;
+-- CREATE on public is revoked by the DBA after the complete migration batch.
 
 -- The migrator's USAGE/CREATE (including grant option) is provisioned
 -- before migrations by the CI/deployment bootstrap. Do not re-grant it here:
