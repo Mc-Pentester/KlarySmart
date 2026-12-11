@@ -11,6 +11,7 @@ class MemoryStore implements SyncClientStore {
   async state() { return this.value; }
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
   async students() { return [...this.records.values()]; }
+  async upsertStudent(row: LocalStudent) { this.records.set(row.id, row); }
   async applySnapshot(rows: LocalStudent[], cursor: string) {
     this.records = new Map(rows.map(row => [row.id, row]));
     this.value = { ...this.value!, cursor, initialized: true };
@@ -115,6 +116,38 @@ nodeTest("PWA sync refuses an incomplete or oversized initial snapshot", async (
   assert.equal(store.value?.initialized, false);
 });
 
+
+nodeTest("student create mutations are encrypted in the outbox and update the local replica", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
+  const queue = new EmptyQueue();
+  const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue), 
+    () => "70000000-0000-4000-8000-000000000088");
+  await client.enqueueStudentMutation(student, "CREATE");
+  assert.equal(queue.rows.length, 1);
+  assert.equal(queue.rows[0].aggregateType, "student");
+  assert.equal(queue.rows[0].aggregateId, student.id);
+  assert.equal(queue.rows[0].operationKind, "CREATE");
+  assert.equal(queue.rows[0].sequence, 1);
+  assert.equal(queue.rows[0].baseVersion, 0);
+  assert.deepEqual(queue.rows[0].payload, {
+    admissionNumber: student.admissionNumber, firstName: student.firstName, lastName: student.lastName,
+    dateOfBirth: student.dateOfBirth, campusId: student.campusId,
+  });
+  assert.deepEqual(await client.localStudents(), [student]);
+  assert.equal(await client.isInitialized(), true);
+});
+
+nodeTest("student mutations are rejected until the first complete snapshot exists", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
+    deviceId: null, cursor: null, initialized: false };
+  const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(new EmptyQueue()));
+  await assert.rejects(() => client.enqueueStudentMutation(student, "CREATE"), /SYNC_INITIAL_SNAPSHOT_REQUIRED/);
+  assert.equal(await client.isInitialized(), false);
+  assert.equal((await client.localStudents()).length, 0);
+});
 
 nodeTest("PWA sync retries after another tab releases the shared Web Lock", async () => {
   let lockRequests = 0;
