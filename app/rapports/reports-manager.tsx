@@ -22,6 +22,7 @@ const statuses: Record<string, string> = {
   LATE: "En retard", EXCUSED: "Excusé", ON_LEAVE: "En congé", INACTIVE: "Inactif",
   TERMINATED: "Terminé", PLANNED: "Planifiée", CLOSED: "Clôturée", PUBLISHED: "Publiée",
 };
+function formatDate(value: string): string { return new Date(value.slice(0, 10) + "T12:00:00").toLocaleDateString("fr-HT"); }
 function display(value: unknown, key: string, row: Row): string {
   if (value === null || value === undefined) return "—";
   if (key === "status" && typeof value === "string") return statuses[value] ?? value;
@@ -82,12 +83,12 @@ export function ReportsManager() {
   useEffect(() => { void load(""); }, []);
   return <div style={{ display: "grid", gap: 24 }}>
     <section className="panel" style={{ padding: 20 }}>
-      <div className="panel-head"><h2>Filtres des rapports</h2><span>Indicateurs calculés à partir des données enregistrées.</span></div>
+      <div className="panel-head"><h2>Filtres des rapports</h2><span>L’année scolaire filtre les inscriptions, évaluations, présences et données de facturation. Les dépenses restent filtrées par dates.</span></div>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "end" }}>
         <label style={{ display: "grid", gap: 6 }}>Année scolaire
           <select value={academicYearId} onChange={event => setAcademicYearId(event.target.value)}>
             <option value="">Toutes les années</option>
-            {academicYears.map(year => <option key={year.id} value={year.id}>{year.name} ({new Date(year.startsOn).toLocaleDateString("fr-HT")} – {new Date(year.endsOn).toLocaleDateString("fr-HT")})</option>)}
+            {academicYears.map(year => <option key={year.id} value={year.id}>{year.name} ({formatDate(year.startsOn)} – {formatDate(year.endsOn)})</option>)}
           </select>
         </label>
         <label style={{ display: "grid", gap: 6 }}>Du<input type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
