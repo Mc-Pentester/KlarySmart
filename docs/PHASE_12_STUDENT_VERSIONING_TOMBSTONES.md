@@ -36,3 +36,22 @@ Aucun déploiement ni migration de production n'est autorisé par cette PR.
 - `tests/student_sync_tombstones_integration.sql` exerce PostgreSQL après migrations : rollback atomique de la mutation + journaux, suppression logique commitée, exclusion des snapshots actifs, forme PII-free du tombstone et visibilité RLS limitée au tenant.
 - Le workflow CI exécute ce test avec le rôle runtime `klarysmart_runtime` après les migrations et les grants de moindre privilège.
 - La livraison Pull reste limitée aux `SyncChange` de type `student` associés à une opération Push terminée; les changements en attente ou échoués ne sont pas livrés.
+
+## Contrat explicite des opérations — correctif complémentaire
+
+Les opérations Push portent désormais un champ obligatoire `operationKind` :
+- `CREATE` : `baseVersion = 0`, `sequence = 1`.
+- `UPDATE` : `baseVersion >= 1`, `sequence = baseVersion + 1`.
+- `DELETE` : mêmes règles que `UPDATE`, avec un payload objet vide.
+
+Le point d'entrée Push rejette les opérations dont le type et la version sont incohérents. Le type est stocké dans `SyncInboxOperation`, puis relu et revérifié par le worker. Le worker ne déduit plus une suppression à partir d'un payload vide et réutilise la clé d'idempotence reçue pour son journal `SyncOperation`.
+
+La migration IndexedDB met à niveau les opérations déjà présentes dans l'outbox locale en conservant leur sémantique historique (création, modification ou suppression).
+
+### Limites qui restent bloquantes avant fusion globale
+
+- Les mutations du CRUD étudiant en ligne ne partagent pas encore le journal transactionnel SyncOperation/SyncChange. Elles doivent être raccordées avant de garantir la cohérence de toutes les écritures.
+- Le Pull ne dispose pas encore d'un snapshot initial et sa pagination basée sur `createdAt,id` doit être protégée contre les commits concurrents tardifs.
+- Le test PostgreSQL actuel reste un test SQL direct; un test d'intégration doit appeler `processSyncInboxBatch` réel sur PostgreSQL.
+- Les permissions `student.update` et `student.delete` doivent encore être vérifiées dans le catalogue seedé et leurs rôles.
+- Aucun déploiement ni migration de production n'est autorisé par cette branche.
