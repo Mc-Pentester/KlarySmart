@@ -5,7 +5,6 @@ import { requirePermissions } from "../auth/permissions.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
-const EPOCH = "1970-01-01T00:00:00.000Z";
 const MAX_BODY_BYTES = 8 * 1024;
 const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 50;
@@ -83,7 +82,7 @@ function verifyCursor(value: string, secret: string, organizationId: string, dev
     decipher.setAuthTag(tag);
     const decoded = JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8")) as Record<string, unknown>;
     if (decoded.organizationId !== organizationId || decoded.deviceId !== deviceId) return null;
-    if (decoded.v === 2 && Object.keys(decoded).sort().join(",") === "deviceId,organizationId,sequence,v" && typeof decoded.sequence === "string" && /^(0|[1-9][0-9]{0,18})$/.test(decoded.sequence)) return decoded as CursorState;
+    if (decoded.v === 2 && Object.keys(decoded).sort().join(",") === "deviceId,organizationId,sequence,v" && typeof decoded.sequence === "string" && /^(0|[1-9][0-9]{0,18})$/.test(decoded.sequence) && BigInt(decoded.sequence) <= 9223372036854775807n) return decoded as CursorState;
     if (decoded.v === 1 && Object.keys(decoded).sort().join(",") === "after,deviceId,id,organizationId,v" && typeof decoded.after === "string" && typeof decoded.id === "string" && (decoded.id === ZERO_UUID || UUID.test(decoded.id))) {
       const date = new Date(decoded.after);
       if (!Number.isNaN(date.getTime()) && date.toISOString() === decoded.after) return decoded as LegacyCursorState;
