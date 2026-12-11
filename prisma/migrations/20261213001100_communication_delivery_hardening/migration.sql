@@ -28,22 +28,35 @@ RESET ROLE;
 -- Handle initial issuance and a future transition back to ISSUED. The existing
 -- per-report-card dedupe key prevents duplicate deliveries.
 CREATE OR REPLACE FUNCTION public.notify_issued_report_card()
-RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
-DECLARE student_id uuid;
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $report_card$
+DECLARE
+  student_id uuid;
 BEGIN
-  IF NEW."status"<>'ISSUED' OR
-     (TG_OP='UPDATE' AND OLD."status" IS NOT DISTINCT FROM NEW."status") THEN RETURN NEW; END IF;
-  SELECT e."studentId" INTO student_id FROM public."StudentEnrollment" e
-  WHERE e."organizationId"=NEW."organizationId" AND e."id"=NEW."enrollmentId";
+  IF NEW."status" <> 'ISSUED' OR
+     (TG_OP = 'UPDATE' AND OLD."status" IS NOT DISTINCT FROM NEW."status") THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT e."studentId"
+    INTO student_id
+    FROM public."StudentEnrollment" e
+   WHERE e."organizationId" = NEW."organizationId"
+     AND e."id" = NEW."enrollmentId";
+
   IF student_id IS NOT NULL THEN
     PERFORM public.notify_student_portal_event(
-      NEW."organizationId",student_id,'GRADE','Bulletin disponible',
+      NEW."organizationId", student_id, 'GRADE', 'Bulletin disponible',
       'Un bulletin scolaire a été émis. Connectez-vous à votre espace sécurisé pour le consulter.',
-      'report-card:'||NEW."id"::text,'/portail');
+      'report-card:' || NEW."id"::text, '/portail'
+    );
   END IF;
+
   RETURN NEW;
 END;
-$$;
+$report_card$;
 DROP TRIGGER IF EXISTS "ReportCard_notify_issued" ON public."ReportCard";
 CREATE TRIGGER "ReportCard_notify_issued"
 AFTER INSERT OR UPDATE OF "status" ON public."ReportCard"
