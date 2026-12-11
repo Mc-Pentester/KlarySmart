@@ -33,14 +33,24 @@ BEGIN
       'klarysmart_auth_definer must exist as NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS';
   END IF;
 
+  IF pg_has_role('klarysmart_migrator', 'klarysmart_runtime', 'MEMBER')
+     OR pg_has_role('klarysmart_migrator', 'klarysmart_provisioner', 'MEMBER')
+     OR pg_has_role('klarysmart_migrator', 'klarysmart_platform_admin', 'MEMBER')
+     OR pg_has_role('klarysmart_migrator', 'klarysmart_auth_service', 'MEMBER')
+     OR pg_has_role('klarysmart_migrator', 'klarysmart_onboarding_service', 'MEMBER')
+     OR pg_has_role('klarysmart_migrator', 'klarysmart_platform_service', 'MEMBER') THEN
+    RAISE EXCEPTION 'Migrator must not be a member of application or privileged service roles';
+  END IF;
+
   IF EXISTS (
     SELECT 1
       FROM pg_roles
      WHERE rolname IN ('klarysmart_runtime', 'klarysmart_auth_service',
                        'klarysmart_onboarding_service', 'klarysmart_platform_service')
-       AND pg_has_role(rolname, 'klarysmart_auth_definer', 'MEMBER')
+       AND (pg_has_role(rolname, 'klarysmart_auth_definer', 'MEMBER')
+            OR pg_has_role(rolname, 'klarysmart_migrator', 'MEMBER'))
   ) THEN
-    RAISE EXCEPTION 'Application service roles must not be members of klarysmart_auth_definer';
+    RAISE EXCEPTION 'Application service roles must not be members of migration or auth_definer roles';
   END IF;
 END
 $migration_roles$;
