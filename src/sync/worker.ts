@@ -305,7 +305,7 @@ export async function processSyncInboxBatch(
         await fail(tx, operation, "INVALID_VERSION_CONTRACT");
         return "failed" as const;
       }
-      const permission = isCreate ? "student.create" : isDelete ? "student.delete" : "student.update";
+      const permission = isCreate ? "student.create" : isDelete ? "student.archive" : "student.update";
       const grants = await tx.$queryRaw<Array<{ grantedCount: number }>>`
         SELECT COUNT(DISTINCT permission."key")::int AS "grantedCount"
         FROM public."MembershipRole" membership_role
