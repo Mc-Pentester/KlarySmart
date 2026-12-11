@@ -71,6 +71,12 @@ export function StudentManager(){
   finally{setLoading(false);}
  },[page,search,campusId,status,syncClient]);
  useEffect(()=>{void load();},[load]);
+ useEffect(()=>{
+  const refresh=()=>{void load();};
+  window.addEventListener("offline",refresh);
+  window.addEventListener("klarysmart:sync-settled",refresh);
+  return()=>{window.removeEventListener("offline",refresh);window.removeEventListener("klarysmart:sync-settled",refresh);};
+ },[load]);
  useEffect(()=>{fetch("/api/school/campuses",{credentials:"same-origin",cache:"no-store"}).then(r=>r.ok?r.json():{campuses:[]}).then(v=>setCampuses(v.campuses??[])).catch(()=>setCampuses([]));},[]);
  async function submitStudent(event:FormEvent<HTMLFormElement>){
   event.preventDefault();setSaving(true);setError("");setNotice("");
