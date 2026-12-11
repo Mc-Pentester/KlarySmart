@@ -100,7 +100,7 @@ async function recordStudentChange(tx: TenantTransaction, operation: InboxOperat
       ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType", "status", "receivedAt", "completedAt")
     VALUES (
       ${syncOperationId}::uuid, ${operation.organizationId}::uuid, ${operation.deviceId}::uuid,
-      ${operation.idempotencyKey}, ${operation.payloadHash}, 'PUSH'::"SyncOperationType",
+      ${randomUUID()}, ${operation.payloadHash}, 'PUSH'::"SyncOperationType",
       'COMPLETED'::"SyncOperationStatus", now(), now()
     )
   `;
