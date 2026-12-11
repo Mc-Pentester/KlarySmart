@@ -125,14 +125,11 @@ AS $function$
 $function$;
 
 -- A non-login BYPASSRLS role owns only these narrow SECURITY DEFINER functions.
--- CREATE is temporary during the migration batch: the DBA revokes it only
--- after every pending migration has completed, so the migrator's own schema
--- grant remains stable throughout the batch.
-GRANT USAGE ON SCHEMA public TO klarysmart_auth_definer;
+-- The DBA pre-provisions its temporary USAGE/CREATE schema grant before the
+-- migration batch and revokes CREATE after every pending migration completes.
 GRANT SELECT ON public."User", public."Membership", public."Organization",
   public."AuthCredential", public."AuthSession" TO klarysmart_auth_definer;
 GRANT INSERT, UPDATE ON public."AuthSession" TO klarysmart_auth_definer;
-GRANT CREATE ON SCHEMA public TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_find_login_identity(text,text) OWNER TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_create_session(text,uuid,uuid,uuid,timestamptz,timestamptz,timestamptz) OWNER TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_find_session(text) OWNER TO klarysmart_auth_definer;
