@@ -46,5 +46,10 @@ BEGIN
   IF (SELECT count(*) FROM public."Device")<>1 THEN RAISE EXCEPTION 'Runtime RLS exposed another school device'; END IF;
   IF NOT has_table_privilege(current_user,'public."Device"','UPDATE') OR NOT has_table_privilege(current_user,'public."Device"','INSERT') THEN RAISE EXCEPTION 'Device lifecycle grants missing'; END IF;
   IF NOT has_table_privilege(current_user,'public."AuditEvent"','INSERT') THEN RAISE EXCEPTION 'Audit insert grant missing'; END IF;
-END $$;
+  BEGIN
+    INSERT INTO public."Device" ("id","organizationId","membershipId","deviceKey","platform","lastSeenAt","revokedAt")
+    VALUES ('87000000-0000-4000-8000-000000000001','81000000-0000-4000-8000-000000000002','83000000-0000-4000-8000-000000000002','88000000-0000-4000-8000-000000000001','WEB',now(),NULL);
+    RAISE EXCEPTION 'Cross-tenant device insert unexpectedly succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $;
 ROLLBACK;
