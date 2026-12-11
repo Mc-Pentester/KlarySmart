@@ -93,11 +93,12 @@ export class IndexedDbDeviceKeyStore implements DeviceKeyStore {
     private readonly factory: IDBFactory = indexedDB,
     private readonly cryptoProvider: Crypto = globalThis.crypto,
     private readonly now: () => number = Date.now,
+    private readonly databaseName: string = KEY_DB_NAME,
   ) {}
 
   private open(): Promise<IDBDatabase> {
     this.database ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(KEY_DB_NAME, KEY_DB_VERSION);
+      const request = this.factory.open(this.databaseName, KEY_DB_VERSION);
       request.onupgradeneeded = () => {
         if (!request.result.objectStoreNames.contains(KEY_STORE_NAME)) {
           request.result.createObjectStore(KEY_STORE_NAME, { keyPath: "id" });

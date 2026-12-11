@@ -51,8 +51,8 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 ### Limites qui restent bloquantes avant fusion globale
 
 - Le raccordement des mutations CRUD en ligne au journal transactionnel `SyncOperation/SyncChange` est traité dans la PR #39; sa validation CI reste requise.
-- Le Pull ne dispose pas encore d'un snapshot initial et sa pagination basée sur `createdAt,id` doit être protégée contre les commits concurrents tardifs.
-- Le test PostgreSQL actuel reste un test SQL direct; un test d'intégration doit appeler `processSyncInboxBatch` réel sur PostgreSQL.
+- Le Pull est maintenant paginé par séquence transactionnelle et dispose d'un snapshot initial (PR #40); le snapshot est limité à 5 000 élèves par appel.
+- Le worker réel est maintenant exercé par un test d'intégration PostgreSQL sous le rôle runtime (PR #40).
 - Les mutations de suppression logique utilisent `student.archive`, permission présente dans le catalogue; l’attribution effective aux rôles doit encore être confirmée.
 - Aucun déploiement ni migration de production n'est autorisé par cette branche.
 
@@ -62,7 +62,7 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 - Les listes d'élèves et leur total excluent désormais les lignes dont `deletedAt` est renseigné.
 - La lecture des responsables d'un élève et l'ajout d'un responsable refusent également un élève supprimé logiquement.
 - La modification en ligne ne peut plus cibler un élève supprimé.
-- Cette correction ne raccorde pas encore les mutations CRUD en ligne au journal `SyncOperation/SyncChange`; ce raccordement reste le prochain lot bloquant.
+- Le CRUD en ligne est raccordé au journal transactionnel dans la PR #39.
 
 
 ## Journal transactionnel du CRUD en ligne — lot complémentaire
@@ -71,7 +71,7 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 - Les modifications et suppressions incrémentent `Student.syncVersion`; la suppression conserve un tombstone minimal sans PII.
 - `SyncOperation.deviceId` devient nullable pour représenter une mutation d'origine serveur sans fabriquer un appareil client. Les opérations issues d'un appareil gardent leur clé étrangère.
 - La route HTTP `DELETE /api/school/students/:studentId` utilise la permission existante `student.archive`, cohérente avec le catalogue des permissions. Le worker utilise la même permission pour les suppressions synchronisées.
-- La pagination concurrente de Pull, le snapshot initial et l'intégration PostgreSQL du worker réel restent à traiter.
+- Le Pull séquencé, le snapshot initial et le test PostgreSQL du worker réel sont traités dans la PR #40.
 
 
 ## Ordre du journal et snapshot initial — lot complémentaire
@@ -83,3 +83,17 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 - Le test PostgreSQL des tombstones vérifie maintenant la séquence du journal et l'accès tenant au verrou du high-water mark.
 
 - Un test d'intégration distinct appelle maintenant `processSyncInboxBatch` contre un vrai PostgreSQL sous le rôle `klarysmart_runtime`: création, modification, suppression, attribution des permissions, RLS, séquences 1→2→3 et rollback lorsque l'insertion du journal échoue.
+
+## Exécution automatique du worker — lot complémentaire
+
+- `npm run sync:worker` exécute un passage du worker pour chaque établissement actif, avec un lot configurable de 1 à 25 opérations par établissement.
+- Deux connexions distinctes sont obligatoires : `SYNC_WORKER_ENUM_DATABASE_URL` utilise le compte `klarysmart_sync_scheduler`, qui ne peut appeler que `list_active_sync_organizations()`; `DATABASE_URL` utilise le compte runtime à privilèges limités pour le traitement tenant par tenant.
+- Le compte d'énumération ne dispose pas de `BYPASSRLS` et n'a aucun droit direct sur les tables métier. La fonction de sécurité ne retourne que les identifiants des établissements actifs.
+- Le script est conçu pour être appelé par un ordonnanceur du serveur (Task Scheduler Windows ou cron/systemd Linux), par exemple toutes les minutes. Les mots de passe des deux connexions doivent être fournis par le gestionnaire de secrets du déploiement; les valeurs CI sont uniquement des secrets de test.
+
+Exemples d'appel périodique après configuration des variables secrètes :
+
+- Windows Task Scheduler : exécuter `npm run sync:worker` depuis le dossier d'installation, avec déclenchement toutes les minutes et les deux URL DB définies dans l'environnement du service.
+- Linux cron : `* * * * * cd /opt/klarysmart && npm run sync:worker`.
+
+Le dépôt fournit l'entrée de commande et le compte d'énumération restreint; il ne crée pas lui-même la tâche système sur le serveur de production.
