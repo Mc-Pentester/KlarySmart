@@ -92,3 +92,6 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."StaffMember" TO klarysmart_runtime
 -- Phase 9.2 staff contracts: operational contract data only, no payroll fields.
 GRANT SELECT, INSERT, UPDATE ON TABLE public."StaffContract" TO klarysmart_runtime;
 GRANT SELECT, INSERT ON TABLE public."StaffContractHistory" TO klarysmart_runtime;
+
+-- Phase 9.3 staff attendance: tenant-scoped records; corrections are API-audited.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."StaffAttendanceRecord" TO klarysmart_runtime;

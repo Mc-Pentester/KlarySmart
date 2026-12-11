@@ -88,6 +88,11 @@ VALUES ('10000000-0000-4000-8000-000000000001',
         '40000000-0000-4000-8000-000000000002',
         '50000000-0000-4000-8000-000000000002');
 
+-- Seed one employee per tenant so staff-attendance RLS can be exercised below.
+INSERT INTO "StaffMember" ("id","organizationId","campusId","employeeNumber","firstName","lastName","position")
+VALUES ('71000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','EMP-A','Alice','TenantA','Teacher'),
+       ('71000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000002','EMP-B','Bob','TenantB','Teacher');
+
 SET LOCAL ROLE klarysmart_runtime;
 DO $runtime$
 BEGIN
@@ -144,13 +149,35 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'message.reply')
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.contract.read')
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.contract.create')
-     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.contract.update') THEN
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.contract.update')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.attendance.read')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.attendance.create')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.attendance.update') THEN
     RAISE EXCEPTION 'Global permission catalog should be complete and readable';
   END IF;
   IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
     RAISE EXCEPTION 'SyncChange RLS leaked or hid tenant A';
   END IF;
 END $tenant_validation$;
+
+-- Staff attendance is isolated by organization and cannot write across tenants.
+INSERT INTO "StaffAttendanceRecord" ("id","organizationId","staffMemberId","attendanceDate","status","recordedByUserId")
+VALUES ('72000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','71000000-0000-4000-8000-000000000001',DATE '2026-12-10','PRESENT','30000000-0000-4000-8000-000000000001');
+DO $staff_attendance_tenant$
+BEGIN
+ IF (SELECT count(*) FROM "StaffAttendanceRecord") <> 1 THEN
+  RAISE EXCEPTION 'Staff attendance RLS leaked or hid tenant A';
+ END IF;
+ BEGIN
+  INSERT INTO "StaffAttendanceRecord" ("id","organizationId","staffMemberId","attendanceDate","status","recordedByUserId")
+  VALUES ('72000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002','71000000-0000-4000-8000-000000000002',DATE '2026-12-10','PRESENT','30000000-0000-4000-8000-000000000001');
+  RAISE EXCEPTION 'Tenant A unexpectedly inserted staff attendance for tenant B';
+ EXCEPTION WHEN insufficient_privilege OR foreign_key_violation THEN
+  NULL;
+ END;
+END $staff_attendance_tenant$;
+
+
 
 -- Notification rows can be inserted for verified tenant recipients, but each
 -- session can read and update only the notification rows addressed to its user.

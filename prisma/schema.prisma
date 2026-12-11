@@ -628,6 +628,7 @@ model StaffMember {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   campus         Campus? @relation(fields: [organizationId, campusId], references: [organizationId, id], onDelete: Restrict)
   contracts      StaffContract[]
+  attendanceRecords StaffAttendanceRecord[]
   @@unique([organizationId, id])
   @@unique([organizationId, employeeNumber])
   @@index([organizationId, lastName, firstName])
@@ -685,4 +686,30 @@ model StaffContractHistory {
   createdAt      DateTime @default(now())
   contract       StaffContract @relation(fields: [organizationId, contractId], references: [organizationId, id], onDelete: Restrict)
   @@index([organizationId, contractId, createdAt])
+}
+
+enum StaffAttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  ON_LEAVE
+}
+model StaffAttendanceRecord {
+  id String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  staffMemberId String @db.Uuid
+  attendanceDate DateTime @db.Date
+  status StaffAttendanceStatus
+  clockIn DateTime? @db.Time(0)
+  clockOut DateTime? @db.Time(0)
+  reason String? @db.VarChar(500)
+  recordedByUserId String @db.Uuid
+  updatedByUserId String? @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  staffMember StaffMember @relation(fields: [organizationId, staffMemberId], references: [organizationId, id], onDelete: Restrict)
+  @@unique([organizationId, id])
+  @@unique([organizationId, staffMemberId, attendanceDate])
+  @@index([organizationId, attendanceDate, status])
+  @@index([organizationId, staffMemberId, attendanceDate])
 }

@@ -22,6 +22,7 @@ import { createNotificationPreferenceHandlers } from "../school/notification-pre
 import { createPrivateMessageHandlers } from "../school/private-messages.js";
 import { createStaffRouteHandlers } from "../school/staff.js";
 import { createStaffContractHandlers } from "../school/staff-contracts.js";
+import { createStaffAttendanceHandlers } from "../school/staff-attendance.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -54,6 +55,7 @@ function createRuntime() {
   const privateMessages = createPrivateMessageHandlers(authService, runtimePrisma);
   const staff = createStaffRouteHandlers(authService, runtimePrisma);
   const staffContracts = createStaffContractHandlers(authService, runtimePrisma);
+  const staffAttendance = createStaffAttendanceHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -73,6 +75,7 @@ function createRuntime() {
     privateMessages,
     staff,
     staffContracts,
+    staffAttendance,
     authService,
   };
 }
@@ -203,3 +206,7 @@ export function handleStaffContractsList(request: Request): Promise<Response> { 
 export function handleStaffContractCreate(request: Request): Promise<Response> { return getRuntime().staffContracts.create(request); }
 export function handleStaffContractUpdate(request: Request): Promise<Response> { return getRuntime().staffContracts.update(request); }
 export function handleStaffContractHistory(request: Request): Promise<Response> { return getRuntime().staffContracts.history(request); }
+
+export function handleStaffAttendanceList(request: Request): Promise<Response> { return getRuntime().staffAttendance.list(request); }
+export function handleStaffAttendanceCreate(request: Request): Promise<Response> { return getRuntime().staffAttendance.create(request); }
+export function handleStaffAttendanceUpdate(request: Request): Promise<Response> { return getRuntime().staffAttendance.update(request); }
