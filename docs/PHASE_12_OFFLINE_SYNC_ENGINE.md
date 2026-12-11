@@ -35,7 +35,8 @@ Construire la première brique exécutable du moteur de synchronisation côté c
 
 ## Contrôles automatisés du chiffrement
 
-- Le test vérifie qu'un payload clair n'apparaît pas dans l'enveloppe chiffrée.
+- Le test vérifie qu'un payload clair n'apparaît pas dans l'enveloppe chiffrée ni dans la file persistée.
+- La file transmet au transport le payload déchiffré uniquement après validation AES-GCM; le stockage ne reçoit que l'enveloppe.
 - Le contexte d'opération est authentifié : changer l'agrégat, la séquence ou la version invalide le déchiffrement.
 - Toute altération du ciphertext est rejetée par AES-GCM.
 - Les payloads non-objets, non sérialisables ou supérieurs à 64 Kio sont refusés.
