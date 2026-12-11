@@ -25,6 +25,7 @@ import { createStaffContractHandlers } from "../school/staff-contracts.js";
 import { createStaffAttendanceHandlers } from "../school/staff-attendance.js";
 import { createStaffPayrollHandlers } from "../school/staff-payroll.js";
 import { createReportStatisticsHandlers } from "../school/reports.js";
+import { createSyncDeviceHandlers } from "../school/sync-devices.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -60,6 +61,7 @@ function createRuntime() {
   const staffAttendance = createStaffAttendanceHandlers(authService, runtimePrisma);
   const staffPayroll = createStaffPayrollHandlers(authService, runtimePrisma);
   const reports = createReportStatisticsHandlers(authService, runtimePrisma);
+  const syncDevices = createSyncDeviceHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -82,6 +84,7 @@ function createRuntime() {
     staffAttendance,
     staffPayroll,
     reports,
+    syncDevices,
     authService,
   };
 }
@@ -225,3 +228,6 @@ export function handleStaffPayrollTransition(r:Request):Promise<Response>{return
 
 export function handleReportStatistics(request: Request): Promise<Response> { return getRuntime().reports.dashboard(request); }
 export function handleReportAcademicYears(request: Request): Promise<Response> { return getRuntime().reports.academicYears(request); }
+
+export function handleSyncDeviceList(request: Request): Promise<Response> { return getRuntime().syncDevices.list(request); }
+export function handleSyncDeviceRegister(request: Request): Promise<Response> { return getRuntime().syncDevices.register(request); }
