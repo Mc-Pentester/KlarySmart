@@ -50,10 +50,10 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 
 ### Limites qui restent bloquantes avant fusion globale
 
-- Les mutations du CRUD étudiant en ligne ne partagent pas encore le journal transactionnel SyncOperation/SyncChange. Elles doivent être raccordées avant de garantir la cohérence de toutes les écritures.
+- Le raccordement des mutations CRUD en ligne au journal transactionnel `SyncOperation/SyncChange` est traité dans la PR #39; sa validation CI reste requise.
 - Le Pull ne dispose pas encore d'un snapshot initial et sa pagination basée sur `createdAt,id` doit être protégée contre les commits concurrents tardifs.
 - Le test PostgreSQL actuel reste un test SQL direct; un test d'intégration doit appeler `processSyncInboxBatch` réel sur PostgreSQL.
-- Les permissions `student.update` et `student.delete` doivent encore être vérifiées dans le catalogue seedé et leurs rôles.
+- Les mutations de suppression logique utilisent `student.archive`, permission présente dans le catalogue; l’attribution effective aux rôles doit encore être confirmée.
 - Aucun déploiement ni migration de production n'est autorisé par cette branche.
 
 
