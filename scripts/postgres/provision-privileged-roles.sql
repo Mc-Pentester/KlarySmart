@@ -112,6 +112,22 @@ SELECT COALESCE((
   \quit 2
 \endif
 
+-- This script runs after prisma migrate deploy as the DBA. The auth
+-- definer needed temporary CREATE on public while the migration batch was
+-- assigning function ownership; it no longer needs schema-creation rights.
+REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer;
+
+DO $post_migration_acl$
+BEGIN
+  IF has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE') THEN
+    RAISE EXCEPTION 'auth_definer must not retain CREATE on schema public after provisioning';
+  END IF;
+  IF NOT has_schema_privilege('klarysmart_migrator', 'public', 'CREATE') THEN
+    RAISE EXCEPTION 'Migrator must retain CREATE on schema public for future migrations';
+  END IF;
+END
+$post_migration_acl$;
+
 COMMIT;
 
-\echo 'Privileged KlarySmart roles provisioned. Verify service isolation before deployment.'
+\echo 'Privileged KlarySmart roles provisioned. auth_definer CREATE revoked; migrator ACL preserved.'
