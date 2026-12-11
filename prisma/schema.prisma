@@ -198,7 +198,7 @@ model Device {
 model SyncOperation {
   id              String @id @default(uuid()) @db.Uuid
   organizationId  String @db.Uuid
-  deviceId        String @db.Uuid
+  deviceId        String? @db.Uuid
   idempotencyKey  String
   payloadHash     String
   operationType   SyncOperationType
@@ -206,7 +206,7 @@ model SyncOperation {
   receivedAt      DateTime @default(now())
   completedAt     DateTime?
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  device          Device @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Cascade)
+  device          Device? @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Cascade)
   changes         SyncChange[]
   @@unique([organizationId, id])
   @@unique([organizationId, idempotencyKey])
