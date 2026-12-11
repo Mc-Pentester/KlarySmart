@@ -13,6 +13,7 @@ const navigation=[
  {title:"Finances",href:"/finances",icon:"＄"},
  {title:"Contrats du personnel",href:"/contrats",icon:"▤"},
  {title:"Présences du personnel",href:"/presences-personnel",icon:"◷"},
+ {title:"Paie du personnel",href:"/paie-personnel",icon:"＄"},
  {title:"Communications",href:"/communications",icon:"✉"},
  {title:"Campus",href:"/campus",icon:"⌂"},
  {title:"Classes & affectations",href:"/classes",icon:"▦"},

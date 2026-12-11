@@ -1,0 +1,5 @@
+import {Sidebar} from "../components/sidebar";
+import {requireServerSession} from "@/src/server/runtime";
+import {StaffPayrollManager} from "./staff-payroll-manager";
+export const dynamic="force-dynamic";
+export default async function PayrollPage(){await requireServerSession();return <div className="app-shell"><Sidebar/><main className="main-area"><header className="topbar"><div className="breadcrumb">Établissement / <strong>Paie du personnel</strong></div><div className="top-actions"><span className="date-label">Ressources humaines</span></div></header><div className="content"><p className="eyebrow">GESTION DES RESSOURCES HUMAINES</p><h1>Paie du personnel</h1><p className="subtitle">Préparez les rémunérations, configurez les retenues applicables et suivez les bulletins mensuels.</p><StaffPayrollManager/></div></main></div>;}

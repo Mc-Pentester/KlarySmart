@@ -23,6 +23,7 @@ import { createPrivateMessageHandlers } from "../school/private-messages.js";
 import { createStaffRouteHandlers } from "../school/staff.js";
 import { createStaffContractHandlers } from "../school/staff-contracts.js";
 import { createStaffAttendanceHandlers } from "../school/staff-attendance.js";
+import { createStaffPayrollHandlers } from "../school/staff-payroll.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -56,6 +57,7 @@ function createRuntime() {
   const staff = createStaffRouteHandlers(authService, runtimePrisma);
   const staffContracts = createStaffContractHandlers(authService, runtimePrisma);
   const staffAttendance = createStaffAttendanceHandlers(authService, runtimePrisma);
+  const staffPayroll = createStaffPayrollHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -76,6 +78,7 @@ function createRuntime() {
     staff,
     staffContracts,
     staffAttendance,
+    staffPayroll,
     authService,
   };
 }
@@ -210,3 +213,9 @@ export function handleStaffContractHistory(request: Request): Promise<Response> 
 export function handleStaffAttendanceList(request: Request): Promise<Response> { return getRuntime().staffAttendance.list(request); }
 export function handleStaffAttendanceCreate(request: Request): Promise<Response> { return getRuntime().staffAttendance.create(request); }
 export function handleStaffAttendanceUpdate(request: Request): Promise<Response> { return getRuntime().staffAttendance.update(request); }
+
+export function handleStaffPayrollList(r:Request):Promise<Response>{return getRuntime().staffPayroll.list(r);}
+export function handleStaffPayrollProfile(r:Request):Promise<Response>{return getRuntime().staffPayroll.profile(r);}
+export function handleStaffPayrollRules(r:Request):Promise<Response>{return getRuntime().staffPayroll.configure(r);}
+export function handleStaffPayrollGenerate(r:Request):Promise<Response>{return getRuntime().staffPayroll.generate(r);}
+export function handleStaffPayrollTransition(r:Request):Promise<Response>{return getRuntime().staffPayroll.transition(r);}
