@@ -191,7 +191,6 @@ model Device {
   @@unique([organizationId, id])
   @@unique([organizationId, deviceKey])
   @@index([organizationId, membershipId])
-  @@index([organizationId, membershipId, revokedAt])
 }
 
 model SyncOperation {

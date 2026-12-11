@@ -42,11 +42,9 @@ const registerRoute: TenantRoute = async (request, context, tx) => {
     return json(400, { error: "Identifiant ou plateforme de l’appareil invalide." });
   }
   // Lock the membership row so concurrent registrations cannot exceed the cap.
-  const memberships = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT "id" FROM public."Membership"
-    WHERE "organizationId" = ${context.organizationId}::uuid AND "id" = ${context.membershipId}::uuid FOR UPDATE
+  await tx.$queryRaw`
+    SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId} || ':' || ${context.membershipId}, 0))
   `;
-  if (memberships.length !== 1) return json(403, { error: "Adhésion inactive." });
   const existing = await tx.$queryRaw<Array<DeviceRow & { membershipId: string }>>`
     SELECT "id", "membershipId", "platform", "createdAt", "lastSeenAt", "revokedAt"
     FROM public."Device"

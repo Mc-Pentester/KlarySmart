@@ -14,8 +14,8 @@ function fixture(o:{allowed?:boolean;count?:number;existing?:any}={}){
   if(sql.includes('FROM public."MembershipRole"'))return [{grantedCount:o.allowed===false?0:1}] as T;
   if(sql.includes('FROM public."Device"')&&sql.includes('"deviceKey"'))return (o.existing?[o.existing]:[]) as T;
   if(sql.includes('FROM public."Device"')&&sql.includes('"id"'))return (o.existing?[o.existing]:[]) as T;
-  if(sql.includes('FROM public."Device"'))return [device] as T;
   if(sql.includes('COUNT(*)::int AS count FROM public."Device"'))return [{count:o.count??0}] as T;
+  if(sql.includes('FROM public."Device"'))return [device] as T;
   if(sql.includes('UPDATE public."Device" SET "lastSeenAt"'))return [device] as T;
   if(sql.includes('UPDATE public."Device" SET "revokedAt"'))return [{...device,revokedAt:"2026-12-10T01:00:00Z"}] as T;
   if(sql.includes('INSERT INTO public."Device"'))return [device] as T;
