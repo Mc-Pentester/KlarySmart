@@ -144,7 +144,10 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'message.reply')
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.contract.read')
      OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.contract.create')
-     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.contract.update') THEN
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.contract.update')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.attendance.read')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.attendance.create')
+     OR NOT EXISTS (SELECT 1 FROM "Permission" WHERE "key" = 'staff.attendance.update') THEN
     RAISE EXCEPTION 'Global permission catalog should be complete and readable';
   END IF;
   IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
