@@ -43,3 +43,10 @@ Le client PWA utilise les routes same-origin déjà livrées par les PR précéd
 - `pending` : des tentatives doivent être reprises ou la pagination Pull doit continuer.
 - `blocked` : une ou plusieurs opérations nécessitent une résolution.
 - `synced` : l'échange client courant est terminé et ne signale pas de travail local en attente ; l'état ne constitue pas une preuve de traitement asynchrone serveur.
+
+
+## Compléments du lot correctif suivant
+
+- L'état de synchronisation est visible dans l'interface, avec une annonce accessible et des états visuels distincts (normal, en attente, bloqué ou erreur).
+- Si un autre onglet détient le verrou Web Locks, le client conserve l'état en attente et réessaie avec un délai progressif plafonné à 30 secondes. La synchronisation reste exclusive au contexte établissement/adhésion.
+- Un test automatisé vérifie qu'une tentative refusée faute de verrou reprend lorsque celui-ci devient disponible.
