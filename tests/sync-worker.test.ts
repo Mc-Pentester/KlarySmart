@@ -9,7 +9,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const membershipId = "40000000-0000-4000-8000-000000000001";
 const studentId = "60000000-0000-4000-8000-000000000001";
 
-function fixture(options: { aggregateType?: string; sequence?: number; baseVersion?: number; active?: boolean; granted?: boolean; payload?: unknown; duplicateAdmission?: boolean; casMiss?: boolean } = {}) {
+function fixture(options: { operationKind?: "CREATE" | "UPDATE" | "DELETE"; aggregateType?: string; sequence?: number; baseVersion?: number; active?: boolean; granted?: boolean; payload?: unknown; duplicateAdmission?: boolean; casMiss?: boolean } = {}) {
   const sql: string[] = [];
   const values: unknown[][] = [];
   let pending = true;
@@ -20,6 +20,7 @@ function fixture(options: { aggregateType?: string; sequence?: number; baseVersi
     actorUserId: "30000000-0000-4000-8000-000000000001",
     deviceActive: options.active !== false, membershipActive: options.active !== false,
     aggregateType: options.aggregateType ?? "student", aggregateId: studentId,
+    operationKind: options.operationKind ?? (options.baseVersion ? "UPDATE" : "CREATE"),
     sequence: options.sequence ?? 1, baseVersion: options.baseVersion ?? 0,
     payload: options.payload ?? { admissionNumber: "ST-001", firstName: "Marie", lastName: "Jean" },
   };
@@ -102,7 +103,7 @@ test("worker validates tenant and batch bounds", async () => {
 
 
 test("worker applies a student update with compare-and-swap and publishes the incremented version", async () => {
-  const f = fixture({ baseVersion: 1, sequence: 2 });
+  const f = fixture({ operationKind: "UPDATE", baseVersion: 1, sequence: 2 });
   const result = await processSyncInboxBatch(f.database, organizationId, 1);
   assert.deepEqual(result, { processed: 1, applied: 1, failed: 0 });
   const update = f.sql.findIndex((query) => query.includes('UPDATE public."Student" SET'));
@@ -115,7 +116,7 @@ test("worker applies a student update with compare-and-swap and publishes the in
 });
 
 test("worker records a minimal PII-free tombstone in the same transaction as logical deletion", async () => {
-  const f = fixture({ baseVersion: 1, sequence: 2, payload: {} });
+  const f = fixture({ operationKind: "DELETE", baseVersion: 1, sequence: 2, payload: {} });
   const result = await processSyncInboxBatch(f.database, organizationId, 1);
   assert.deepEqual(result, { processed: 1, applied: 1, failed: 0 });
   const deletion = f.sql.findIndex((query) => query.includes('UPDATE public."Student" SET') && query.includes('"deletedAt" = now()'));
