@@ -50,7 +50,11 @@ GRANT SELECT ON public."MembershipRole", public."Role",
 
 ALTER FUNCTION public.guard_school_message_thread_update()
   OWNER TO klarysmart_auth_definer;
+
+-- The owner, not the former creator, applies the function ACL.
+SET ROLE klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.guard_school_message_thread_update() FROM PUBLIC;
+RESET ROLE;
 
 DROP TRIGGER IF EXISTS "SchoolMessageThread_guard_update"
   ON public."SchoolMessageThread";
