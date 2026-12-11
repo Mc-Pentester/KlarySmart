@@ -29,3 +29,10 @@ Cette branche introduit uniquement le stockage additif requis pour la prochaine 
 - Faire la revue fonctionnelle complète et attendre une CI verte sur le commit final.
 
 Aucun déploiement ni migration de production n'est autorisé par cette PR.
+
+## Validation PostgreSQL et livraison Pull
+
+- Le test HTTP Pull couvre explicitement un événement `metadata.tombstone` : l'identifiant, la version et la date de suppression sont conservés dans la réponse, sans nom ni numéro d'admission.
+- `tests/student_sync_tombstones_integration.sql` exerce PostgreSQL après migrations : rollback atomique de la mutation + journaux, suppression logique commitée, exclusion des snapshots actifs, forme PII-free du tombstone et visibilité RLS limitée au tenant.
+- Le workflow CI exécute ce test avec le rôle runtime `klarysmart_runtime` après les migrations et les grants de moindre privilège.
+- La livraison Pull reste limitée aux `SyncChange` de type `student` associés à une opération Push terminée; les changements en attente ou échoués ne sont pas livrés.
