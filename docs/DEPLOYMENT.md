@@ -33,7 +33,7 @@ Après avoir créé les rôles et quitté la session interactive, établir les d
 psql "$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/postgres/provision-migration-roles.sql
 ```
 
-Ce script vérifie les attributs de sécurité de `klarysmart_migrator` et `klarysmart_auth_definer`, accorde au seul migrateur le droit `USAGE, CREATE` avec délégation sur `public`, puis l'appartenance `SET TRUE / INHERIT FALSE` à `auth_definer`. Il échoue si un compte applicatif est membre de ce rôle. Ne pas remplacer cette étape par un `GRANT` exécuté depuis la migration elle-même: le DBA est l'autorité qui établit l'ACL initiale.
+Ce script vérifie les attributs de sécurité de `klarysmart_migrator` et `klarysmart_auth_definer`, accorde au migrateur `USAGE, CREATE` avec délégation sur `public`, et accorde temporairement `USAGE, CREATE` à `auth_definer` sous l'autorité du DBA. Il établit aussi l'appartenance `SET TRUE / INHERIT FALSE` du migrateur à `auth_definer`. Après les migrations, le script DBA de provisionnement privilégié révoque le `CREATE` temporaire en utilisant le grantor d'origine. Il échoue si un compte applicatif est membre de ces rôles. Ne pas remplacer ces étapes par des `GRANT` exécutés depuis les migrations elles-mêmes: le DBA est l'autorité qui établit et retire l'ACL initiale.
 
 Le migrateur est un compte de confiance réservé aux déploiements. Il peut temporairement exécuter `SET ROLE klarysmart_auth_definer`; ne jamais réutiliser son secret dans l'application. Le runtime, l'authentification, l'onboarding et l'administration plateforme ne doivent être membres ni du rôle migrateur ni d'un rôle privilégié autre que leur rôle dédié explicitement provisionné.
 
