@@ -72,3 +72,12 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 - `SyncOperation.deviceId` devient nullable pour représenter une mutation d'origine serveur sans fabriquer un appareil client. Les opérations issues d'un appareil gardent leur clé étrangère.
 - La route HTTP `DELETE /api/school/students/:studentId` utilise la permission existante `student.archive`, cohérente avec le catalogue des permissions. Le worker utilise la même permission pour les suppressions synchronisées.
 - La pagination concurrente de Pull, le snapshot initial et l'intégration PostgreSQL du worker réel restent à traiter.
+
+
+## Ordre du journal et snapshot initial — lot complémentaire
+
+- Chaque `SyncChange` reçoit un numéro `sequence` strictement croissant par établissement. Un trigger PostgreSQL incrémente un compteur tenant dans la même transaction; le verrou de ligne est conservé jusqu'au commit. L'ordre du curseur ne dépend donc plus d'un horodatage transactionnel susceptible d'être antérieur à un commit concurrent.
+- Pull utilise désormais ce numéro monotone. Les anciens curseurs chiffrés v1 (horodatage + UUID) restent acceptés et sont convertis vers leur séquence correspondante.
+- Le nouvel endpoint authentifié `POST /api/school/sync/snapshot` verrouille le compteur de l'établissement, lit les élèves actifs et renvoie un curseur de reprise positionné sur le high-water mark. Les écritures journalisées attendent la fin du snapshot.
+- Le snapshot initial est actuellement plafonné à 5 000 élèves par réponse; au-delà, l'API renvoie `SYNC_SNAPSHOT_TOO_LARGE` au lieu de fournir un snapshot partiel trompeur. Un mécanisme de snapshot paginé/materialisé reste à prévoir pour les très grands établissements.
+- Le test PostgreSQL des tombstones vérifie maintenant la séquence du journal et l'accès tenant au verrou du high-water mark.
