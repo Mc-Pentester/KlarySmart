@@ -141,14 +141,14 @@ REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer;
 -- to auth_definer; revoking it must not remove the migrator's own capability.
 GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator WITH GRANT OPTION;
 
-DO $
+DO $migration_check$
 BEGIN
   IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
      OR NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
     RAISE EXCEPTION 'Migration principal % lost required USAGE/CREATE on schema public', current_user;
   END IF;
 END
-$;
+$migration_check$;
 
 REVOKE ALL ON public."AuthCredential",public."AuthSession" FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_find_login_identity(text,text) FROM PUBLIC;
