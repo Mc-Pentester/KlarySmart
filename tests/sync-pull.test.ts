@@ -57,6 +57,8 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.equal(body.hasMore, true); assert.match(body.nextCursor, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   const query = f.queries.find((sql) => sql.includes('FROM public."SyncChange"'));
   assert.ok(query?.includes('change."organizationId" = ?::uuid'));
+  assert.ok(query?.includes('change."sequence" > ?::bigint'));
+  assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
   assert.ok(f.queries.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
 });
