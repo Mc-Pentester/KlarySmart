@@ -62,7 +62,7 @@ function listStudentsRoute():TenantRoute {
           s."status"::text AS "status",s."campusId",c."name" AS "campusName",s."createdAt",s."updatedAt"
    FROM public."Student" s
    LEFT JOIN public."Campus" c ON c."organizationId"=s."organizationId" AND c."id"=s."campusId"
-   WHERE s."organizationId"=${context.organizationId}::uuid
+   WHERE s."organizationId"=${context.organizationId}::uuid AND s."deletedAt" IS NULL
      AND (${search}='' OR s."admissionNumber" ILIKE '%'||${search}||'%' OR s."firstName" ILIKE '%'||${search}||'%' OR s."lastName" ILIKE '%'||${search}||'%')
      AND (${campusId}::uuid IS NULL OR s."campusId"=${campusId}::uuid)
      AND (${status}::text IS NULL OR s."status"::text=${status})
@@ -126,7 +126,7 @@ function updateStudentRoute():TenantRoute {
     "dateOfBirth"=CASE WHEN ${body.dateOfBirth!==undefined} THEN ${dob??null}::date ELSE "dateOfBirth" END,
     "campusId"=CASE WHEN ${body.campusId!==undefined} THEN ${campusId}::uuid ELSE "campusId" END,
     "updatedAt"=now()
-   WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid
+   WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL
    RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","createdAt","updatedAt"
   `;
   return rows.length?json(200,{student:rows[0]}):json(404,{error:"Élève introuvable."});
@@ -141,6 +141,7 @@ function listGuardiansRoute():TenantRoute {
    FROM public."StudentGuardian" sg JOIN public."Guardian" g
     ON g."organizationId"=sg."organizationId" AND g."id"=sg."guardianId"
    WHERE sg."organizationId"=${context.organizationId}::uuid AND sg."studentId"=${id}::uuid
+     AND EXISTS (SELECT 1 FROM public."Student" s WHERE s."organizationId"=sg."organizationId" AND s."id"=sg."studentId" AND s."deletedAt" IS NULL)
    ORDER BY sg."isPrimary" DESC,g."lastName",g."firstName"
   `;
   return json(200,{guardians:rows});
@@ -165,7 +166,7 @@ function createGuardianRoute():TenantRoute {
     relationship.length<1||relationship.length>40||phone===undefined||(phone!==null&&(phone.length<3||phone.length>30))||
     email===undefined||(email!==null&&(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))))return json(400,{error:"Coordonnées du responsable invalides."});
   const student=await tx.$queryRaw<Array<{id:string}>>`
-   SELECT "id" FROM public."Student" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid
+   SELECT "id" FROM public."Student" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL
   `;
   if(!student.length)return json(404,{error:"Élève introuvable."});
   const guardianId=randomUUID();
