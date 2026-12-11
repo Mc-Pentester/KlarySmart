@@ -22,9 +22,7 @@ async function main(): Promise<void> {
   let tenantErrors = 0;
   try {
     const organizations = await enumerator.$queryRaw<Array<{ id: string }>>`
-      SELECT "id" FROM public."Organization"
-      WHERE "status" = 'ACTIVE'::"OrganizationStatus"
-      ORDER BY "id" ASC
+      SELECT "id" FROM public.list_active_sync_organizations()
     `;
     const database = runtime as unknown as TenantDatabase;
     for (const organization of organizations) {
