@@ -71,7 +71,7 @@ function signCursor(state: CursorState, secret: string): string {
 }
 
 function verifyCursor(value: string, secret: string, organizationId: string, deviceId: string): CursorState | null {
-  if (value.length > 1024 || !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(value)) return null;
+  if (value.length > 1024 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
   const [encodedIv, encodedPayload, encodedTag] = value.split(".");
   try {
     const iv = Buffer.from(encodedIv, "base64url");
