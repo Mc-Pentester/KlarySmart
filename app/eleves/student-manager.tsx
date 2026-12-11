@@ -28,6 +28,7 @@ export function StudentManager(){
    if(!navigator.onLine)return;
    try{
     const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+    if(response.status===401){if(!disposed)setSyncClient(null);return;}
     if(!response.ok)return;
     const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
     const organizationId=session.principal?.organizationId;const membershipId=session.principal?.membershipId;
@@ -45,7 +46,8 @@ export function StudentManager(){
   };
   void initialize();
   window.addEventListener("online",initialize);
-  return()=>{disposed=true;window.removeEventListener("online",initialize);};
+  window.addEventListener("klarysmart:auth-changed",initialize);
+  return()=>{disposed=true;window.removeEventListener("online",initialize);window.removeEventListener("klarysmart:auth-changed",initialize);};
  },[]);
  const load=useCallback(async()=>{
   setLoading(true);setError("");
