@@ -107,5 +107,7 @@ jobs:
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/reports_statistics_integration.sql
       - name: Run device lifecycle PostgreSQL integration test
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/sync_devices_integration.sql
+      - name: Run student sync tombstone PostgreSQL integration test
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/student_sync_tombstones_integration.sql
       - name: Check whitespace
         run: git diff --check
