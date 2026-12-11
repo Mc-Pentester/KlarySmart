@@ -1,16 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { IndexedDbSyncClientStore, PwaSyncClient, startPwaSync, SyncHttpError } from "@/src/sync/client";
+import { createScopedPwaSyncClient, startPwaSync, SyncHttpError } from "@/src/sync/client";
 
-type SyncState = "idle" | "synced" | "auth-required" | "offline" | "error";
+type SyncState = "idle" | "synced" | "pending" | "blocked" | "auth-required" | "offline" | "error";
+type SessionResponse = {
+  principal?: { organizationId?: string; membershipId?: string };
+};
 
 export function PwaRegister() {
   const [online, setOnline] = useState(true);
   const [syncState, setSyncState] = useState<SyncState>("idle");
+  const [sessionCheck, setSessionCheck] = useState(0);
   const pathname = usePathname();
-  const previousPath = useRef<string | null>(null);
 
   useEffect(() => {
     const update = () => {
@@ -21,35 +24,84 @@ export function PwaRegister() {
     update();
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
+    const recheckSession = () => setSessionCheck((value) => value + 1);
+    window.addEventListener("focus", recheckSession);
+    window.addEventListener("klarysmart:auth-changed", recheckSession);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+      window.removeEventListener("focus", recheckSession);
+      window.removeEventListener("klarysmart:auth-changed", recheckSession);
+    };
+  }, []);
 
+  useEffect(() => {
     if ("serviceWorker" in navigator && window.isSecureContext) {
       void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
         // PWA enhancement is optional; the application remains usable without it.
       });
     }
-
-    let stopSync: (() => void) | undefined;
-    if ("indexedDB" in window && window.isSecureContext && "crypto" in window && window.crypto.subtle) {
-      try {
-        const client = new PwaSyncClient(new IndexedDbSyncClientStore());
-        stopSync = startPwaSync(client, window,
-          () => setSyncState("synced"),
-          (error) => {
-            if (error instanceof SyncHttpError && error.status === 401) setSyncState("auth-required");
-            else if (error instanceof SyncHttpError && error.status === 0) setSyncState("offline");
-            else setSyncState("error");
-          });
-      } catch {
-        setSyncState("error");
-      }
-    }
-
-    return () => {
-      stopSync?.();
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
   }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let stopSync: (() => void) | undefined;
+
+    const initialize = async () => {
+      if (!("indexedDB" in window) || !window.isSecureContext || !window.crypto?.subtle) return;
+      try {
+        const response = await fetch("/api/auth/session", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (response.status === 401) {
+          if (!disposed) setSyncState("auth-required");
+          return;
+        }
+        if (!response.ok) throw new Error("SESSION_CHECK_FAILED");
+        const session = await response.json() as SessionResponse;
+        const organizationId = session.principal?.organizationId;
+        const membershipId = session.principal?.membershipId;
+        if (typeof organizationId !== "string" || typeof membershipId !== "string") {
+          throw new Error("SESSION_IDENTITY_INVALID");
+        }
+        if (disposed) return;
+
+        const client = createScopedPwaSyncClient(organizationId, membershipId);
+        const lockName = "klarysmart-sync:" + organizationId.toLowerCase() + ":" + membershipId.toLowerCase();
+        stopSync = startPwaSync(client, window, (summary) => {
+          if (disposed) return;
+          if (summary.blocked > 0) setSyncState("blocked");
+          else if (summary.retried > 0 || summary.hasMore) setSyncState("pending");
+          else setSyncState("synced");
+        }, (error) => {
+          if (disposed) return;
+          if (error instanceof SyncHttpError && error.status === 401) setSyncState("auth-required");
+          else if (error instanceof SyncHttpError && error.status === 0) setSyncState("offline");
+          else if (error instanceof Error && error.message === "SYNC_LOCK_UNAVAILABLE") setSyncState("error");
+          else setSyncState("error");
+        }, lockName);
+      } catch {
+        if (!disposed) setSyncState(navigator.onLine ? "error" : "offline");
+      }
+    };
+
+    void initialize();
+    return () => {
+      disposed = true;
+      stopSync?.();
+    };
+  }, [pathname, sessionCheck]);
+
+  const statusText =
+    syncState === "synced" ? "Synchronisation terminée" :
+    syncState === "pending" ? "Synchronisation partielle : opérations en attente" :
+    syncState === "blocked" ? "Synchronisation bloquée : intervention requise" :
+    syncState === "auth-required" ? "Connexion requise pour synchroniser" :
+    syncState === "offline" ? "Synchronisation en attente du réseau" :
+    syncState === "error" ? "Synchronisation indisponible" : "Synchronisation en attente";
 
   return (
     <>
@@ -57,10 +109,7 @@ export function PwaRegister() {
         {online ? "Connexion réseau disponible" : "Connexion réseau indisponible"}
       </div>
       <div role="status" aria-live="polite" className="sr-only" data-sync-state={syncState}>
-        {syncState === "synced" ? "Synchronisation terminée" :
-          syncState === "auth-required" ? "Connexion requise pour synchroniser" :
-          syncState === "offline" ? "Synchronisation en attente du réseau" :
-          syncState === "error" ? "Synchronisation indisponible" : "Synchronisation en attente"}
+        {statusText}
       </div>
     </>
   );

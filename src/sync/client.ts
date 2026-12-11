@@ -50,12 +50,19 @@ function contextFor(student: LocalStudent) {
 export class IndexedDbSyncClientStore implements SyncClientStore {
   private db?: Promise<IDBDatabase>;
   private readonly cipher: SyncPayloadCipher;
-  constructor(private readonly factory: IDBFactory = indexedDB, cryptoProvider: Crypto = globalThis.crypto) {
-    this.cipher = new SyncPayloadCipher(new IndexedDbDeviceKeyStore(factory, cryptoProvider), cryptoProvider);
+  constructor(
+    private readonly factory: IDBFactory = indexedDB,
+    cryptoProvider: Crypto = globalThis.crypto,
+    private readonly databaseName = "klarysmart-sync",
+  ) {
+    this.cipher = new SyncPayloadCipher(
+      new IndexedDbDeviceKeyStore(factory, cryptoProvider, Date.now, databaseName + "-keys"),
+      cryptoProvider,
+    );
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const request = this.factory.open("klarysmart-sync", 4);
+      const request = this.factory.open(this.databaseName, 4);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("outbox")) {
@@ -155,6 +162,29 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
 }
 
+export function syncDatabaseNameFor(organizationId: string, membershipId: string): string {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!uuid.test(organizationId) || !uuid.test(membershipId)) {
+    throw new Error("Identité d'établissement ou d'adhésion invalide.");
+  }
+  return "klarysmart-sync-" + organizationId.toLowerCase() + "-" + membershipId.toLowerCase();
+}
+
+export function createScopedPwaSyncClient(
+  organizationId: string,
+  membershipId: string,
+  fetcher: FetchLike = fetch,
+): PwaSyncClient {
+  const databaseName = syncDatabaseNameFor(organizationId, membershipId);
+  const store = new IndexedDbSyncClientStore(indexedDB, globalThis.crypto, databaseName);
+  const cipher = new SyncPayloadCipher(
+    new IndexedDbDeviceKeyStore(indexedDB, globalThis.crypto, Date.now, databaseName + "-keys"),
+    globalThis.crypto,
+  );
+  const outbox = new SyncOutbox(new IndexedDbSyncQueueStore(indexedDB, databaseName), Date.now, undefined, cipher);
+  return new PwaSyncClient(store, fetcher, outbox);
+}
+
 export class PwaSyncClient {
   private readonly outbox: SyncOutbox;
   constructor(private readonly store: SyncClientStore, private readonly fetcher: FetchLike = fetch,
@@ -233,13 +263,25 @@ export class PwaSyncClient {
 
 export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEventListener" | "removeEventListener"> = window,
   onResult: (summary: SyncSummary) => void = () => undefined,
-  onError: (error: unknown) => void = () => undefined): () => void {
+  onError: (error: unknown) => void = () => undefined,
+  lockName?: string): () => void {
   let running = false, stopped = false, pending = false;
   const run = async () => {
     if (stopped) return;
     if (running) { pending = true; return; }
     running = true;
-    try { onResult(await client.syncOnce()); } catch (error) { onError(error); }
+    try {
+      if (lockName) {
+        const lockManager = typeof navigator === "undefined" ? undefined : navigator.locks;
+        if (!lockManager) throw new Error("SYNC_LOCK_UNAVAILABLE");
+        await lockManager.request(lockName, { mode: "exclusive", ifAvailable: true }, async (lock) => {
+          if (!lock || stopped) return;
+          onResult(await client.syncOnce());
+        });
+      } else {
+        onResult(await client.syncOnce());
+      }
+    } catch (error) { onError(error); }
     finally { running = false; if (pending && !stopped) { pending = false; void run(); } }
   };
   const online = () => { void run(); };

@@ -25,3 +25,13 @@ Le client PWA utilise les routes same-origin déjà livrées par les PR précéd
 - Le snapshot serveur est actuellement limité à 5 000 élèves. Les établissements dépassant cette limite doivent attendre la pagination du snapshot avant d'activer la réplication initiale.
 - Le service worker ne tente pas de pousser des données privées en arrière-plan : le navigateur peut suspendre une PWA et les cookies/session peuvent expirer. La synchronisation reprend quand l'application est ouverte et authentifiée.
 - Cette PR fournit le moteur client et son déclencheur ; l'intégration de l'état de synchronisation dans les écrans métiers et les formulaires de saisie hors ligne doit être raccordée explicitement par les composants concernés.
+
+
+## Correctifs de revue fonctionnelle
+
+- Le bootstrap vérifie la session via `/api/auth/session` avant de créer le client de synchronisation.
+- Les bases IndexedDB de la réplique, de l'outbox et des clés AES-GCM sont séparées par établissement et adhésion. Un changement de compte ne réutilise donc pas l'état local d'un autre contexte.
+- Les synchronisations d'un même établissement/adhésion sont sérialisées entre onglets via Web Locks. Si l'API Web Locks n'est pas disponible, le client échoue de manière sûre au lieu d'autoriser des écritures concurrentes.
+- La session est revérifiée au changement de route et au retour au premier plan. Les applications d'authentification peuvent aussi émettre l'événement `klarysmart:auth-changed` après connexion/déconnexion sans navigation.
+- Une réponse Push HTTP 202 signifie que le serveur a durablement mis l'opération en file, pas que le worker l'a appliquée. Le client expose séparément les opérations bloquées et les tentatives différées.
+- Les formulaires métier restent à raccorder explicitement à l'outbox ; ce correctif ne prétend pas rendre tous les écrans modifiables hors ligne.

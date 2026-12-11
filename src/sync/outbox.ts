@@ -203,11 +203,11 @@ const STORE_NAME = "outbox";
 export class IndexedDbSyncQueueStore implements SyncQueueStore {
   private database?: Promise<IDBDatabase>;
 
-  constructor(private readonly factory: IDBFactory = indexedDB) {}
+  constructor(private readonly factory: IDBFactory = indexedDB, private readonly databaseName: string = DB_NAME) {}
 
   private open(): Promise<IDBDatabase> {
     this.database ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(DB_NAME, DB_VERSION);
+      const request = this.factory.open(this.databaseName, DB_VERSION);
       request.onupgradeneeded = (event) => {
         const oldVersion = event.oldVersion;
         const db = request.result;

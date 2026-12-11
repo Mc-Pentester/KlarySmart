@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { PwaSyncClient, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { PwaSyncClient, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01",
@@ -35,6 +35,16 @@ class EmptyQueue implements SyncQueueStore {
   async remove(id: string) { this.rows = this.rows.filter(row => row.id !== id); }
 }
 function response(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }); }
+
+nodeTest("PWA local storage is isolated by organization and membership", () => {
+  const organizationA = "10000000-0000-4000-8000-000000000001";
+  const organizationB = "10000000-0000-4000-8000-000000000002";
+  const membershipA = "20000000-0000-4000-8000-000000000001";
+  const membershipB = "20000000-0000-4000-8000-000000000002";
+  assert.notEqual(syncDatabaseNameFor(organizationA, membershipA), syncDatabaseNameFor(organizationA, membershipB));
+  assert.notEqual(syncDatabaseNameFor(organizationA, membershipA), syncDatabaseNameFor(organizationB, membershipA));
+  assert.throws(() => syncDatabaseNameFor("invalid", membershipA), /identité/i);
+});
 
 nodeTest("PWA sync registers device, applies encrypted-store snapshot and resumes Pull", async () => {
   const store = new MemoryStore(), calls: Array<{ url: string; init?: RequestInit }> = [];
