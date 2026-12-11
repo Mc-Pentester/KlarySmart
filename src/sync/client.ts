@@ -266,6 +266,14 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   onError: (error: unknown) => void = () => undefined,
   lockName?: string): () => void {
   let running = false, stopped = false, pending = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let lockRetries = 0;
+  const scheduleLockRetry = () => {
+    if (stopped || retryTimer) return;
+    const delay = Math.min(30_000, 1_000 * 2 ** Math.min(lockRetries, 5));
+    lockRetries++;
+    retryTimer = setTimeout(() => { retryTimer = undefined; void run(); }, delay);
+  };
   const run = async () => {
     if (stopped) return;
     if (running) { pending = true; return; }
@@ -274,10 +282,14 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
       if (lockName) {
         const lockManager = typeof navigator === "undefined" ? undefined : navigator.locks;
         if (!lockManager) throw new Error("SYNC_LOCK_UNAVAILABLE");
+        let acquired = false;
         await lockManager.request(lockName, { mode: "exclusive", ifAvailable: true }, async (lock) => {
           if (!lock || stopped) return;
+          acquired = true;
+          lockRetries = 0;
           onResult(await client.syncOnce());
         });
+        if (!acquired && !stopped) scheduleLockRetry();
       } else {
         onResult(await client.syncOnce());
       }
@@ -291,6 +303,8 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   void run();
   return () => {
     stopped = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = undefined;
     target.removeEventListener("online", online);
     target.removeEventListener("focus", online);
     target.removeEventListener("klarysmart:sync", online as EventListener);
