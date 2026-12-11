@@ -1,29 +1,3 @@
-DO $acl_diagnostic$
-DECLARE
-  v_acl text;
-  v_migrator_create boolean;
-BEGIN
-  SELECT COALESCE(array_to_string(nspacl, ', '), '<default ACL>')
-    INTO v_acl
-    FROM pg_namespace
-   WHERE nspname = 'public';
-
-  v_migrator_create := has_schema_privilege('klarysmart_migrator', 'public', 'CREATE');
-
-  RAISE NOTICE 'Schema public ACL diagnostic: current_user=%, session_user=%, effective_current_create=%, migrator_create=%, nspacl=%',
-    current_user,
-    session_user,
-    has_schema_privilege(current_user, 'public', 'CREATE'),
-    v_migrator_create,
-    v_acl;
-
-  IF NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
-    RAISE EXCEPTION 'Missing CREATE on schema public: current_user=%, session_user=%, migrator_create=%, nspacl=%',
-      current_user, session_user, v_migrator_create, v_acl;
-  END IF;
-END
-$acl_diagnostic$;
-
 CREATE TABLE public."AuthLoginRateLimit" (
   "keyHash" char(64) PRIMARY KEY,
   "windowStartedAt" timestamptz NOT NULL,
