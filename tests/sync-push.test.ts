@@ -11,17 +11,18 @@ const principal: AuthPrincipal = {
   sessionId: "90000000-0000-4000-8000-000000000001",
 };
 const deviceId = "70000000-0000-4000-8000-000000000001";
-const operation: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number; payload: Record<string, unknown> } = {
+const operation: { idempotencyKey: string; aggregateType: string; aggregateId: string; operationKind: "CREATE" | "UPDATE" | "DELETE"; sequence: number; baseVersion: number; payload: Record<string, unknown> } = {
   idempotencyKey: "80000000-0000-4000-8000-000000000001",
   aggregateType: "student",
   aggregateId: "60000000-0000-4000-8000-000000000001",
+  operationKind: "CREATE",
   sequence: 1,
   baseVersion: 0,
   payload: { firstName: "Marie", lastName: "Jean" },
 };
 
 type Stored = {
-  id: string; payloadHash: string; aggregateType: string; aggregateId: string;
+  id: string; payloadHash: string; aggregateType: string; aggregateId: string; operationKind: "CREATE" | "UPDATE" | "DELETE";
   sequence: number; baseVersion: number; status: string; idempotencyKey: string;
 };
 function fixture(options: { allowed?: boolean; deviceActive?: boolean; recentCount?: number; initial?: Stored[] } = {}) {
@@ -51,8 +52,8 @@ function fixture(options: { allowed?: boolean; deviceActive?: boolean; recentCou
       if (sql.includes('INSERT INTO public."SyncInboxOperation"')) {
         inserts++;
         const row: Stored = {
-          id: String(params[0]), payloadHash: String(params[8]), aggregateType: String(params[4]),
-          aggregateId: String(params[5]), sequence: Number(params[6]), baseVersion: Number(params[7]),
+          id: String(params[0]), payloadHash: String(params[9]), aggregateType: String(params[4]),
+          aggregateId: String(params[5]), sequence: Number(params[6]), baseVersion: Number(params[7]), operationKind: String(params[8]) as Stored["operationKind"],
           status: "PENDING", idempotencyKey: String(params[3]),
         };
         stored.push(row);
@@ -104,7 +105,7 @@ test("authenticated push stores pending operations under the session tenant and 
 test("idempotent retry returns the existing inbox operation without another insert", async () => {
   const existing: Stored = {
     id: "50000000-0000-4000-8000-000000000001", payloadHash: "d8a9a6a9c7e4d4b7c7bba4c8a6c0a3a7d9a2f6f4a0b8c2d6e4f8a0b2c4d6e8f0",
-    aggregateType: operation.aggregateType, aggregateId: operation.aggregateId, sequence: 1,
+    aggregateType: operation.aggregateType, aggregateId: operation.aggregateId, operationKind: operation.operationKind, sequence: 1,
     baseVersion: 0, status: "PENDING", idempotencyKey: operation.idempotencyKey,
   };
   // Obtain the canonical hash through a first request, then retry against the persisted row.
@@ -142,6 +143,8 @@ test("aggregate sequence reuse under another key returns conflict", async () => 
 test("invalid batches, oversized payloads, cross-origin writes and inactive devices are rejected", async () => {
   assert.equal((await fixture().handler(request({ ...pushBody(), unexpected: true }))).status, 400);
   assert.equal((await fixture().handler(request(pushBody([{ ...operation, sequence: 0 }])))).status, 400);
+  assert.equal((await fixture().handler(request(pushBody([{ ...operation, operationKind: "DELETE", payload: { note: "not empty" } }])))).status, 400);
+  assert.equal((await fixture().handler(request(pushBody([{ ...operation, operationKind: "UPDATE", baseVersion: 1, sequence: 3 }])))).status, 400);
   assert.equal((await fixture().handler(request(pushBody([{ ...operation, sequence: 2_147_483_648 }])))).status, 400);
   assert.equal((await fixture().handler(request(pushBody([{ ...operation, baseVersion: 2_147_483_648 }])))).status, 400);
   assert.equal((await fixture().handler(request(pushBody([{ ...operation, payload: { note: "x".repeat(70_000) } }])))).status, 400);

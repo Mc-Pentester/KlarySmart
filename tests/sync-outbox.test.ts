@@ -47,6 +47,7 @@ const input = (sequence = 1) => ({
   idempotencyKey: uuid(String(sequence)),
   aggregateType: "attendance.record",
   aggregateId: uuid("900"),
+  operationKind: sequence === 1 ? "CREATE" as const : "UPDATE" as const,
   sequence,
   baseVersion: sequence - 1,
   payload: { present: true, note: "local" },
