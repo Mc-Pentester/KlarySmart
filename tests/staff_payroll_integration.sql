@@ -24,14 +24,14 @@ DO $$ BEGIN
   RAISE EXCEPTION 'Cross-tenant payroll insert unexpectedly succeeded';
  EXCEPTION WHEN insufficient_privilege OR foreign_key_violation THEN NULL; END;
 END $$;
-DO $ DECLARE rejected boolean:=false; BEGIN
+DO $$ DECLARE rejected boolean:=false; BEGIN
  BEGIN
   UPDATE "PayrollRun" SET "status"='APPROVED',"approvedAt"=now(),"approvedByUserId"="createdByUserId" WHERE "id"='73000000-0000-4000-8000-000000000001';
  EXCEPTION WHEN raise_exception THEN rejected:=true; END;
  IF NOT rejected THEN RAISE EXCEPTION 'Payroll creator unexpectedly approved their own run'; END IF;
 END $$;
 UPDATE "PayrollRun" SET "status"='APPROVED',"approvedAt"=now(),"approvedByUserId"='30000000-0000-4000-8000-000000000002' WHERE "id"='73000000-0000-4000-8000-000000000001';
-DO $ DECLARE rejected boolean:=false; BEGIN
+DO $$ DECLARE rejected boolean:=false; BEGIN
  BEGIN
   UPDATE "PayrollRun" SET "status"='PAID',"paidAt"=now(),"paidByUserId"="approvedByUserId" WHERE "id"='73000000-0000-4000-8000-000000000001';
  EXCEPTION WHEN raise_exception THEN rejected:=true; END;
