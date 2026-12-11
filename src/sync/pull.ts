@@ -10,8 +10,9 @@ const MAX_BODY_BYTES = 8 * 1024;
 const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 50;
 
-type CursorState = { v: 1; organizationId: string; deviceId: string; after: string; id: string };
-type ChangeRow = { id: string; entityType: string; entityId: string; changeVersion: number; metadata: unknown; createdAt: Date | string };
+type CursorState = { v: 2; organizationId: string; deviceId: string; sequence: string };
+type LegacyCursorState = { v: 1; organizationId: string; deviceId: string; after: string; id: string };
+type ChangeRow = { id: string; entityType: string; entityId: string; changeVersion: number; sequence: bigint | string; metadata: unknown; createdAt: Date | string };
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -70,7 +71,7 @@ function signCursor(state: CursorState, secret: string): string {
   return [iv.toString("base64url"), encrypted.toString("base64url"), tag.toString("base64url")].join(".");
 }
 
-function verifyCursor(value: string, secret: string, organizationId: string, deviceId: string): CursorState | null {
+function verifyCursor(value: string, secret: string, organizationId: string, deviceId: string): CursorState | LegacyCursorState | null {
   if (value.length > 1024 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
   const [encodedIv, encodedPayload, encodedTag] = value.split(".");
   try {
@@ -81,15 +82,14 @@ function verifyCursor(value: string, secret: string, organizationId: string, dev
     const decipher = createDecipheriv("aes-256-gcm", cursorKey(secret), iv);
     decipher.setAuthTag(tag);
     const decoded = JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8")) as Record<string, unknown>;
-    if (Object.keys(decoded).sort().join(",") !== "after,deviceId,id,organizationId,v" ||
-        decoded.v !== 1 || decoded.organizationId !== organizationId || decoded.deviceId !== deviceId ||
-        typeof decoded.after !== "string" || typeof decoded.id !== "string" || (decoded.id !== ZERO_UUID && !UUID.test(decoded.id))) return null;
-    const date = new Date(decoded.after);
-    if (Number.isNaN(date.getTime()) || date.toISOString() !== decoded.after) return null;
-    return decoded as CursorState;
-  } catch {
+    if (decoded.organizationId !== organizationId || decoded.deviceId !== deviceId) return null;
+    if (decoded.v === 2 && Object.keys(decoded).sort().join(",") === "deviceId,organizationId,sequence,v" && typeof decoded.sequence === "string" && /^(0|[1-9][0-9]{0,18})$/.test(decoded.sequence)) return decoded as CursorState;
+    if (decoded.v === 1 && Object.keys(decoded).sort().join(",") === "after,deviceId,id,organizationId,v" && typeof decoded.after === "string" && typeof decoded.id === "string" && (decoded.id === ZERO_UUID || UUID.test(decoded.id))) {
+      const date = new Date(decoded.after);
+      if (!Number.isNaN(date.getTime()) && date.toISOString() === decoded.after) return decoded as LegacyCursorState;
+    }
     return null;
-  }
+  } catch { return null; }
 }
 
 function parseRequest(value: unknown): { deviceId: string; cursor: string | null; limit: number } | null {
@@ -117,14 +117,28 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
   `;
   if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
 
-  const state = parsed.cursor
+  const verified = parsed.cursor
     ? verifyCursor(parsed.cursor, secret, context.organizationId, parsed.deviceId)
-    : { v: 1 as const, organizationId: context.organizationId, deviceId: parsed.deviceId, after: EPOCH, id: ZERO_UUID };
-  if (!state) return json(400, { error: "Curseur invalide ou incompatible avec cet appareil.", code: "SYNC_CURSOR_INVALID" });
+    : { v: 2 as const, organizationId: context.organizationId, deviceId: parsed.deviceId, sequence: "0" };
+  if (!verified) return json(400, { error: "Curseur invalide ou incompatible avec cet appareil.", code: "SYNC_CURSOR_INVALID" });
+  let state: CursorState;
+  if (verified.v === 1) {
+    if (verified.id === ZERO_UUID) {
+      state = { v: 2, organizationId: context.organizationId, deviceId: parsed.deviceId, sequence: "0" };
+    } else {
+      const legacy = await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
+        SELECT "sequence" FROM public."SyncChange"
+        WHERE "organizationId" = ${context.organizationId}::uuid AND "id" = ${verified.id}::uuid
+        LIMIT 1
+      `;
+      if (legacy.length !== 1) return json(400, { error: "Curseur invalide ou incompatible avec cet appareil.", code: "SYNC_CURSOR_INVALID" });
+      state = { v: 2, organizationId: context.organizationId, deviceId: parsed.deviceId, sequence: String(legacy[0].sequence) };
+    }
+  } else state = verified;
 
   const rows = await tx.$queryRaw<ChangeRow[]>`
     SELECT change."id", change."entityType", change."entityId", change."changeVersion",
-      change."metadata", change."createdAt"
+      change."sequence", change."metadata", change."createdAt"
     FROM public."SyncChange" change
     INNER JOIN public."SyncOperation" operation
       ON operation."organizationId" = change."organizationId" AND operation."id" = change."operationId"
@@ -132,18 +146,15 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
       AND change."entityType" = 'student'
       AND operation."operationType" = 'PUSH'::"SyncOperationType"
       AND operation."status" = 'COMPLETED'::"SyncOperationStatus"
-      AND (
-        change."createdAt" > ${state.after}::timestamptz
-        OR (change."createdAt" = ${state.after}::timestamptz AND change."id" > ${state.id}::uuid)
-      )
-    ORDER BY change."createdAt" ASC, change."id" ASC
+      AND change."sequence" > ${state.sequence}::bigint
+    ORDER BY change."sequence" ASC
     LIMIT ${parsed.limit + 1}
   `;
   const hasMore = rows.length > parsed.limit;
   const page = rows.slice(0, parsed.limit);
   const last = page[page.length - 1];
   const nextState: CursorState = last
-    ? { v: 1, organizationId: context.organizationId, deviceId: parsed.deviceId, after: new Date(last.createdAt).toISOString(), id: last.id }
+    ? { v: 2, organizationId: context.organizationId, deviceId: parsed.deviceId, sequence: String(last.sequence) }
     : state;
   const nextCursor = signCursor(nextState, secret);
 
@@ -157,6 +168,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
   return json(200, {
     changes: page.map((change) => ({
       id: change.id,
+      sequence: String(change.sequence),
       entityType: change.entityType,
       entityId: change.entityId,
       changeVersion: change.changeVersion,
