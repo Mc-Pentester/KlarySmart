@@ -310,7 +310,7 @@ export class PwaSyncClient {
     let pulled = 0, pages = 0, hasMore = false;
     let cursor = state.cursor;
     do {
-      const page = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean }>("/api/school/sync/pull", {
+      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean }>("/api/school/sync/pull", {
         deviceId: state.deviceId, cursor, limit: 100,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
