@@ -15,7 +15,7 @@ function sameOrigin(request: Request): boolean {
   try { return !!origin && new URL(origin).origin === origin && origin === new URL(request.url).origin; } catch { return false; }
 }
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
-  if (!/^application\\/json(?:\\s*;|\\s*$)/i.test(request.headers.get("content-type") ?? "") || !request.body) return null;
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("content-type") ?? "") || !request.body) return null;
   const reader = request.body.getReader(); const chunks: Uint8Array[] = []; let total = 0;
   try {
     while (true) {
@@ -95,7 +95,7 @@ const listRoute: TenantRoute = async (_request, context, tx) => {
 
 const revokeRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "DELETE" || !sameOrigin(request)) return json(request.method !== "DELETE" ? 405 : 403, { error: "Requête non autorisée." });
-  const match = new URL(request.url).pathname.match(/\\/api\\/school\\/sync\\/devices\\/([0-9a-f-]{36})\\/?$/i);
+  const match = new URL(request.url).pathname.match(/\/api\/school\/sync\/devices\/([0-9a-f-]{36})\/?$/i);
   const id = match && isUuid(match[1]) ? match[1] : null;
   if (!id) return json(400, { error: "Identifiant d’appareil invalide." });
   const existing = await tx.$queryRaw<Array<DeviceRow & { membershipId: string }>>`
