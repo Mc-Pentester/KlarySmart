@@ -32,7 +32,7 @@ test("offline navigation serves fallback and never caches private HTML", async (
   const w=createWorker(async()=>{throw new TypeError("offline");}); let task:Promise<void>|undefined;
   w.listeners.get("install")!({waitUntil(p:Promise<void>){task=p;}}); await task;
   let response:Promise<Response>|undefined;
-  w.listeners.get("fetch")!({request:new Request("https://school.example.test/secret/student-records",{mode:"same-origin"}),respondWith(p:Promise<Response>){response=p;}});
+  w.listeners.get("fetch")!({request:{url:"https://school.example.test/secret/student-records",method:"GET",mode:"navigate"} as Request,respondWith(p:Promise<Response>){response=p;}});
   assert.equal(await (await response!).text(),"cached:/hors-ligne"); assert.equal(w.entries.has("/secret/student-records"),false);
 });
 test("API requests are not intercepted or cached",()=>{
@@ -44,6 +44,6 @@ test("static assets are cached while successful navigations remain network-only"
   const w=createWorker(async req=>new Response("network:"+new URL(req.url).pathname)); let response:Promise<Response>|undefined;
   w.listeners.get("fetch")!({request:new Request("https://school.example.test/_next/static/chunks/app.js"),waitUntil(p:Promise<void>){void p;},respondWith(p:Promise<Response>){response=p;}});
   assert.equal(await (await response!).text(),"network:/_next/static/chunks/app.js"); await new Promise(r=>setImmediate(r)); assert.ok(w.entries.has("/_next/static/chunks/app.js"));
-  w.listeners.get("fetch")!({request:new Request("https://school.example.test/dashboard",{mode:"same-origin"}),respondWith(p:Promise<Response>){response=p;}});
+  w.listeners.get("fetch")!({request:{url:"https://school.example.test/dashboard",method:"GET",mode:"navigate"} as Request,respondWith(p:Promise<Response>){response=p;}});
   assert.equal(await (await response!).text(),"network:/dashboard"); assert.equal(w.entries.has("/dashboard"),false);
 });

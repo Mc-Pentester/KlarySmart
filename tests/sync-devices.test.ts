@@ -9,10 +9,11 @@ function fixture(o:{allowed?:boolean;count?:number;existing?:any}={}){
  const queries:string[]=[],values:unknown[][]=[];
  const tx:TenantTransaction={$queryRaw:async<T>(parts:TemplateStringsArray,...params:unknown[]):Promise<T>=>{
   const sql=parts.join("?");queries.push(sql);values.push(params);
-  if(sql.includes("set_config"))return [] as T;
+  if(sql.includes("set_config")||sql.includes("pg_advisory_xact_lock"))return [] as T;
   if(sql.includes('FROM public."Membership"'))return [{id:principal.membershipId}] as T;
   if(sql.includes('FROM public."MembershipRole"'))return [{grantedCount:o.allowed===false?0:1}] as T;
   if(sql.includes('FROM public."Device"')&&sql.includes('"deviceKey"'))return (o.existing?[o.existing]:[]) as T;
+  if(sql.includes('FROM public."Device"')&&sql.includes('"id"')&&sql.includes('"membershipId" = ?'))return (o.existing?.membershipId===principal.membershipId?[o.existing]:[]) as T;
   if(sql.includes('FROM public."Device"')&&sql.includes('"id"'))return (o.existing?[o.existing]:[]) as T;
   if(sql.includes('COUNT(*)::int AS count FROM public."Device"'))return [{count:o.count??0}] as T;
   if(sql.includes('FROM public."Device"'))return [device] as T;
@@ -54,6 +55,11 @@ test("invalid input, cross-origin writes and missing permissions are rejected",a
 test("device list remains membership-scoped",async()=>{
  const f=fixture(),r=await f.handlers.list(req("GET"));assert.equal(r.status,200);
  const q=f.queries.find(x=>x.includes('FROM public."Device"'));assert.match(q??"",/"organizationId" = \?/);assert.match(q??"",/"membershipId" = \?/);
+});
+test("repeated revocation is idempotent and does not create another audit",async()=>{
+ const revoked=fixture({existing:{...device,membershipId:principal.membershipId,revokedAt:"2026-12-10T01:00:00Z"}}),url="https://school.example.test/api/school/sync/devices/70000000-0000-4000-8000-000000000001";
+ const response=await revoked.handlers.revoke(req("DELETE",url));assert.equal(response.status,200);assert.deepEqual(await response.json(),{revoked:true,alreadyRevoked:true});
+ assert.equal(revoked.queries.some(x=>x.includes('INSERT INTO public."AuditEvent"')),false);
 });
 test("revocation is membership-scoped, same-origin and audited",async()=>{
  const own=fixture({existing:{...device,membershipId:principal.membershipId}}),url="https://school.example.test/api/school/sync/devices/70000000-0000-4000-8000-000000000001";
