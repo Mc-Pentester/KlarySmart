@@ -21,6 +21,7 @@ import { createPortalCommunicationsHandler } from "../school/portal-communicatio
 import { createNotificationPreferenceHandlers } from "../school/notification-preferences.js";
 import { createPrivateMessageHandlers } from "../school/private-messages.js";
 import { createStaffRouteHandlers } from "../school/staff.js";
+import { createStaffContractHandlers } from "../school/staff-contracts.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -52,6 +53,7 @@ function createRuntime() {
   const notificationPreferences = createNotificationPreferenceHandlers(authService, runtimePrisma);
   const privateMessages = createPrivateMessageHandlers(authService, runtimePrisma);
   const staff = createStaffRouteHandlers(authService, runtimePrisma);
+  const staffContracts = createStaffContractHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -70,6 +72,7 @@ function createRuntime() {
     notificationPreferences,
     privateMessages,
     staff,
+    staffContracts,
     authService,
   };
 }
@@ -195,3 +198,8 @@ export function handleSchoolMessageReply(request:Request):Promise<Response>{retu
 export function handleStaffList(request: Request): Promise<Response> { return getRuntime().staff.list(request); }
 export function handleStaffCreate(request: Request): Promise<Response> { return getRuntime().staff.create(request); }
 export function handleStaffUpdate(request: Request): Promise<Response> { return getRuntime().staff.update(request); }
+
+export function handleStaffContractsList(request: Request): Promise<Response> { return getRuntime().staffContracts.list(request); }
+export function handleStaffContractCreate(request: Request): Promise<Response> { return getRuntime().staffContracts.create(request); }
+export function handleStaffContractUpdate(request: Request): Promise<Response> { return getRuntime().staffContracts.update(request); }
+export function handleStaffContractHistory(request: Request): Promise<Response> { return getRuntime().staffContracts.history(request); }

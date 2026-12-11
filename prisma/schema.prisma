@@ -632,3 +632,56 @@ model StaffMember {
   @@index([organizationId, lastName, firstName])
   @@index([organizationId, campusId, status])
 }
+
+
+enum StaffContractType {
+  PERMANENT
+  FIXED_TERM
+  TEMPORARY
+  CONSULTANT
+  INTERN
+  OTHER
+}
+
+enum StaffContractStatus {
+  DRAFT
+  ACTIVE
+  EXPIRED
+  TERMINATED
+}
+
+model StaffContract {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  staffMemberId  String @db.Uuid
+  contractNumber String @db.VarChar(50)
+  contractType   StaffContractType
+  status         StaffContractStatus @default(DRAFT)
+  startDate      DateTime @db.Date
+  endDate        DateTime? @db.Date
+  renewalDate    DateTime? @db.Date
+  signedAt       DateTime? @db.Date
+  notes          String? @db.VarChar(4000)
+  createdByUserId String @db.Uuid
+  updatedByUserId String? @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  staffMember    StaffMember @relation(fields: [organizationId, staffMemberId], references: [organizationId, id], onDelete: Restrict)
+  history        StaffContractHistory[]
+  @@unique([organizationId, id])
+  @@unique([organizationId, contractNumber])
+  @@index([organizationId, staffMemberId, status])
+  @@index([organizationId, startDate, endDate])
+}
+
+model StaffContractHistory {
+  id             String @id @default(uuid()) @db.Uuid
+  organizationId String @db.Uuid
+  contractId     String @db.Uuid
+  eventType      String @db.VarChar(24)
+  snapshot       Json
+  actorUserId    String @db.Uuid
+  createdAt      DateTime @default(now())
+  contract       StaffContract @relation(fields: [organizationId, contractId], references: [organizationId, id], onDelete: Restrict)
+  @@index([organizationId, contractId, createdAt])
+}
