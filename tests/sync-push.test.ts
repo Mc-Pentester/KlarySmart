@@ -11,7 +11,7 @@ const principal: AuthPrincipal = {
   sessionId: "90000000-0000-4000-8000-000000000001",
 };
 const deviceId = "70000000-0000-4000-8000-000000000001";
-const operation = {
+const operation: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number; payload: Record<string, unknown> } = {
   idempotencyKey: "80000000-0000-4000-8000-000000000001",
   aggregateType: "student",
   aggregateId: "60000000-0000-4000-8000-000000000001",
