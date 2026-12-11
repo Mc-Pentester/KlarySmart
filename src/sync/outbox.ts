@@ -208,14 +208,15 @@ export class IndexedDbSyncQueueStore implements SyncQueueStore {
   private open(): Promise<IDBDatabase> {
     this.database ??= new Promise((resolve, reject) => {
       const request = this.factory.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => {
+      request.onupgradeneeded = (event) => {
+        const oldVersion = event.oldVersion;
         const db = request.result;
         const store = db.objectStoreNames.contains(STORE_NAME)
           ? request.transaction!.objectStore(STORE_NAME)
           : db.createObjectStore(STORE_NAME, { keyPath: "id" });
         if (!store.indexNames.contains("idempotencyKey")) store.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
         if (!store.indexNames.contains("aggregateSequence")) store.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
-        if (request.oldVersion < 3) {
+        if (oldVersion < 3) {
           const cursorRequest = store.openCursor();
           cursorRequest.onsuccess = () => {
             const cursor = cursorRequest.result;
