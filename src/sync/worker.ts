@@ -16,6 +16,7 @@ type InboxOperation = {
   membershipActive: boolean;
   aggregateType: string;
   aggregateId: string;
+  operationKind: "CREATE" | "UPDATE" | "DELETE";
   sequence: number;
   baseVersion: number;
   payload: unknown;
@@ -104,7 +105,7 @@ async function recordStudentChange(
       ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType", "status", "receivedAt", "completedAt")
     VALUES (
       ${syncOperationId}::uuid, ${operation.organizationId}::uuid, ${operation.deviceId}::uuid,
-      ${randomUUID()}, ${operation.payloadHash}, 'PUSH'::"SyncOperationType",
+      ${operation.idempotencyKey}, ${operation.payloadHash}, 'PUSH'::"SyncOperationType",
       'COMPLETED'::"SyncOperationStatus", now(), now()
     )
   `;
@@ -259,7 +260,7 @@ export async function processSyncInboxBatch(
           device."membershipId", membership."userId" AS "actorUserId",
           (device."revokedAt" IS NULL) AS "deviceActive",
           (membership."status" = 'ACTIVE' AND organization."status" = 'ACTIVE') AS "membershipActive",
-          inbox."aggregateType", inbox."aggregateId", inbox."sequence", inbox."baseVersion", inbox."payload"
+          inbox."aggregateType", inbox."aggregateId", inbox."operationKind", inbox."sequence", inbox."baseVersion", inbox."payload"
         FROM public."SyncInboxOperation" inbox
         JOIN public."Device" device
           ON device."organizationId" = inbox."organizationId" AND device."id" = inbox."deviceId"
@@ -291,9 +292,19 @@ export async function processSyncInboxBatch(
         await fail(tx, operation, "UNSUPPORTED_AGGREGATE_TYPE");
         return "failed" as const;
       }
-      const isCreate = operation.baseVersion === 0;
-      const isDelete = !isCreate && !!operation.payload && typeof operation.payload === "object" &&
-        !Array.isArray(operation.payload) && Object.keys(operation.payload as Record<string,unknown>).length === 0;
+      const isCreate = operation.operationKind === "CREATE";
+      const isDelete = operation.operationKind === "DELETE";
+      if (operation.operationKind !== "CREATE" && operation.operationKind !== "UPDATE" && operation.operationKind !== "DELETE") {
+        await fail(tx, operation, "INVALID_OPERATION_KIND");
+        return "failed" as const;
+      }
+      if ((isCreate && (operation.baseVersion !== 0 || operation.sequence !== 1)) ||
+          (!isCreate && (operation.baseVersion < 1 || operation.sequence !== operation.baseVersion + 1)) ||
+          (isDelete && (!operation.payload || typeof operation.payload !== "object" || Array.isArray(operation.payload) ||
+            Object.keys(operation.payload as Record<string, unknown>).length !== 0))) {
+        await fail(tx, operation, "INVALID_VERSION_CONTRACT");
+        return "failed" as const;
+      }
       const permission = isCreate ? "student.create" : isDelete ? "student.delete" : "student.update";
       const grants = await tx.$queryRaw<Array<{ grantedCount: number }>>`
         SELECT COUNT(DISTINCT permission."key")::int AS "grantedCount"
