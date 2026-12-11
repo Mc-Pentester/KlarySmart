@@ -67,6 +67,14 @@ BEGIN IF NOT ((OLD."status"='DRAFT' AND NEW."status"='APPROVED') OR (OLD."status
 IF (to_jsonb(NEW)-ARRAY['status','approvedAt','approvedByUserId','paidAt','paidByUserId','updatedAt']) IS DISTINCT FROM (to_jsonb(OLD)-ARRAY['status','approvedAt','approvedByUserId','paidAt','paidByUserId','updatedAt']) THEN RAISE EXCEPTION 'Payroll run data is immutable during state transitions';END IF;RETURN NEW;END $$;
 CREATE TRIGGER "PayrollRun_transition_guard" BEFORE UPDATE ON public."PayrollRun" FOR EACH ROW EXECUTE FUNCTION public.guard_payroll_run_transition();
 REVOKE UPDATE,DELETE ON public."PayrollHistory" FROM klarysmart_runtime;
+BEGIN;
+
+CREATE POLICY "Permission_catalog_migration_insert"
+  ON public."Permission"
+  FOR INSERT
+  TO klarysmart_migrator
+  WITH CHECK (true);
+
 INSERT INTO public."Permission"("id","key","description") VALUES
 ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9085','staff.payroll.read','Consulter les rémunérations et bulletins du personnel.'),
 ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9086','staff.payroll.profile.manage','Gérer les profils de rémunération.'),
@@ -74,3 +82,7 @@ INSERT INTO public."Permission"("id","key","description") VALUES
 ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9088','staff.payroll.run','Générer les périodes de paie.'),
 ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9089','staff.payroll.approve','Valider et marquer comme réglées les périodes de paie.')
 ON CONFLICT ("key") DO NOTHING;
+
+DROP POLICY "Permission_catalog_migration_insert" ON public."Permission";
+
+COMMIT;
