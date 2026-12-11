@@ -191,3 +191,46 @@ export function createSyncPullHandler(
     requirePermissions(["sync.pull", "student.read"], pullRoute(cursorSecret)),
   );
 }
+
+type SnapshotStudentRow = { id: string; admissionNumber: string; firstName: string; lastName: string; dateOfBirth: Date | string | null; campusId: string | null; status: string; syncVersion: number };
+
+const snapshotRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
+  if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
+  if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
+  const body = await readBody(request);
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body as Record<string, unknown>).length !== 1 || typeof (body as Record<string, unknown>).deviceId !== "string" || !UUID.test((body as Record<string, unknown>).deviceId as string)) return json(400, { error: "Requête de snapshot invalide." });
+  const deviceId = (body as { deviceId: string }).deviceId;
+  const devices = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM public."Device"
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
+      AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
+    FOR SHARE
+  `;
+  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
+  // This row lock is held until the snapshot transaction commits. The SyncChange trigger
+  // allocates every new sequence by updating the same row, so no write can slip between
+  // the snapshot contents and its high-water cursor.
+  const highWater = await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
+    SELECT public.lock_sync_journal_state(${context.organizationId}::uuid) AS "sequence"
+  `;
+  const students = await tx.$queryRaw<SnapshotStudentRow[]>`
+    SELECT "id", "admissionNumber", "firstName", "lastName", "dateOfBirth", "campusId",
+      "status"::text AS "status", "syncVersion"
+    FROM public."Student"
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL
+    ORDER BY "id" ASC
+    LIMIT 5001
+  `;
+  if (students.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
+  await tx.$queryRaw`
+    UPDATE public."Device" SET "lastSeenAt" = now()
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
+      AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
+  `;
+  const cursor = signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: String(highWater[0]?.sequence ?? 0) }, secret);
+  return json(200, { students, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true });
+};
+
+export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
+  return createTenantContextMiddleware(auth, database, requirePermissions(["sync.pull", "student.read"], snapshotRoute(cursorSecret)));
+}
