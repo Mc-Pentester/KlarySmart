@@ -19,8 +19,10 @@ BEGIN
   END IF;
   IF pg_has_role('klarysmart_auth_service','klarysmart_runtime','MEMBER')
      OR pg_has_role('klarysmart_auth_service','klarysmart_provisioner','MEMBER')
-     OR pg_has_role('klarysmart_auth_service','klarysmart_platform_admin','MEMBER') THEN
-    RAISE EXCEPTION 'Authentication role must be isolated from other service roles';
+     OR pg_has_role('klarysmart_auth_service','klarysmart_platform_admin','MEMBER')
+     OR pg_has_role('klarysmart_auth_service','klarysmart_migrator','MEMBER')
+     OR pg_has_role('klarysmart_auth_service','klarysmart_auth_definer','MEMBER') THEN
+    RAISE EXCEPTION 'Authentication role must be isolated from runtime, privileged and migration roles';
   END IF;
 END $$;
 
