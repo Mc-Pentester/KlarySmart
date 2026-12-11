@@ -79,7 +79,7 @@ async function recordOnlineStudentChange(tx: TenantTransaction, context: import(
     INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
     VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid,
       ${deleted ? "student.deleted" : "student.changed"}, 'Student', ${student.id},
-      jsonb_build_object('syncOperationId', ${operationId}, 'syncVersion', ${student.syncVersion}))
+      jsonb_build_object('syncOperationId', ${operationId}::uuid, 'syncVersion', ${student.syncVersion}::integer))
   `;
 }
 
