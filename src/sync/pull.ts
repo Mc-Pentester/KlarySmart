@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
 import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
@@ -58,21 +58,29 @@ async function readBody(request: Request): Promise<unknown | null> {
   }
 }
 
+function cursorKey(secret: string): Buffer {
+  return createHash("sha256").update(secret, "utf8").digest();
+}
+
 function signCursor(state: CursorState, secret: string): string {
-  const payload = Buffer.from(JSON.stringify(state), "utf8").toString("base64url");
-  const signature = createHmac("sha256", secret).update(payload, "utf8").digest("base64url");
-  return payload + "." + signature;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", cursorKey(secret), iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(state), "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return [iv.toString("base64url"), encrypted.toString("base64url"), tag.toString("base64url")].join(".");
 }
 
 function verifyCursor(value: string, secret: string, organizationId: string, deviceId: string): CursorState | null {
-  if (value.length > 1024 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
-  const [payload, suppliedSignature] = value.split(".");
-  const expectedSignature = createHmac("sha256", secret).update(payload, "utf8").digest();
-  let actualSignature: Buffer;
-  try { actualSignature = Buffer.from(suppliedSignature, "base64url"); } catch { return null; }
-  if (actualSignature.length !== expectedSignature.length || !timingSafeEqual(actualSignature, expectedSignature)) return null;
+  if (value.length > 1024 || !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(value)) return null;
+  const [encodedIv, encodedPayload, encodedTag] = value.split(".");
   try {
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
+    const iv = Buffer.from(encodedIv, "base64url");
+    const encrypted = Buffer.from(encodedPayload, "base64url");
+    const tag = Buffer.from(encodedTag, "base64url");
+    if (iv.length !== 12 || tag.length !== 16 || encrypted.length < 2 || encrypted.length > 512) return null;
+    const decipher = createDecipheriv("aes-256-gcm", cursorKey(secret), iv);
+    decipher.setAuthTag(tag);
+    const decoded = JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8")) as Record<string, unknown>;
     if (Object.keys(decoded).sort().join(",") !== "after,deviceId,id,organizationId,v" ||
         decoded.v !== 1 || decoded.organizationId !== organizationId || decoded.deviceId !== deviceId ||
         typeof decoded.after !== "string" || typeof decoded.id !== "string" || (decoded.id !== ZERO_UUID && !UUID.test(decoded.id))) return null;
