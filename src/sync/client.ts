@@ -264,13 +264,15 @@ export class PwaSyncClient {
 export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEventListener" | "removeEventListener"> = window,
   onResult: (summary: SyncSummary) => void = () => undefined,
   onError: (error: unknown) => void = () => undefined,
-  lockName?: string): () => void {
+  lockName?: string,
+  lockManagerOverride?: Pick<LockManager, "request">,
+  lockRetryBaseMs = 1_000): () => void {
   let running = false, stopped = false, pending = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lockRetries = 0;
   const scheduleLockRetry = () => {
     if (stopped || retryTimer) return;
-    const delay = Math.min(30_000, 1_000 * 2 ** Math.min(lockRetries, 5));
+    const delay = Math.min(30_000, lockRetryBaseMs * 2 ** Math.min(lockRetries, 5));
     lockRetries++;
     retryTimer = setTimeout(() => { retryTimer = undefined; void run(); }, delay);
   };
@@ -280,7 +282,7 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
     running = true;
     try {
       if (lockName) {
-        const lockManager = typeof navigator === "undefined" ? undefined : navigator.locks;
+        const lockManager = lockManagerOverride ?? (typeof navigator === "undefined" ? undefined : navigator.locks);
         if (!lockManager) throw new Error("SYNC_LOCK_UNAVAILABLE");
         let acquired = false;
         await lockManager.request(lockName, { mode: "exclusive", ifAvailable: true }, async (lock) => {
@@ -289,7 +291,10 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
           lockRetries = 0;
           onResult(await client.syncOnce());
         });
-        if (!acquired && !stopped) scheduleLockRetry();
+        if (!acquired && !stopped) {
+          onError(new Error("SYNC_LOCK_BUSY"));
+          scheduleLockRetry();
+        }
       } else {
         onResult(await client.syncOnce());
       }
