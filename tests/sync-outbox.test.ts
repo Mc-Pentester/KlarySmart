@@ -126,11 +126,12 @@ test("encrypted outbox persists ciphertext and sends plaintext only to the trans
   const cipher = new SyncPayloadCipher(keyStore, cryptoProvider);
   const encryptedQueue = new SyncOutbox(f.store, () => 1_000_000, () => uuid("77"), cipher);
   const sensitivePayload = { note: "confidential student attendance detail", present: true };
-  const queued = await encryptedQueue.enqueue(input());
+  const encryptedInput = { ...input(), payload: sensitivePayload };
+  const queued = await encryptedQueue.enqueue(encryptedInput);
   assert.equal(isEncryptedSyncPayload(queued.payload), true);
   assert.equal(JSON.stringify(queued.payload).includes("confidential student attendance detail"), false);
 
-  const duplicate = await encryptedQueue.enqueue(input());
+  const duplicate = await encryptedQueue.enqueue(encryptedInput);
   assert.equal(duplicate.id, queued.id);
 
   let sentPayload: Record<string, unknown> | undefined;
@@ -139,5 +140,5 @@ test("encrypted outbox persists ciphertext and sends plaintext only to the trans
     return { status: "accepted", serverVersion: 1 };
   });
   assert.equal(result.accepted, 1);
-  assert.deepEqual(sentPayload, input().payload);
+  assert.deepEqual(sentPayload, sensitivePayload);
 });
