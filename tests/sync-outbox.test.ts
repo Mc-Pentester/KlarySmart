@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { webcrypto } from "node:crypto";
+import { SyncPayloadCipher, isEncryptedSyncPayload } from "../src/sync/crypto.js";
+import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
+
+class MemoryStore implements SyncQueueStore {
+  entries = new Map<string, SyncQueueEntry>();
+  async all() { return [...this.entries.values()]; }
+  async put(entry: SyncQueueEntry) { this.entries.set(entry.id, structuredClone(entry)); }
+  async insert(entry: SyncQueueEntry) {
+    if ([...this.entries.values()].some(e => e.idempotencyKey === entry.idempotencyKey ||
+      (e.aggregateType === entry.aggregateType && e.aggregateId === entry.aggregateId && e.sequence === entry.sequence))) {
+      throw new Error("Unique sync operation constraint.");
+    }
+    this.entries.set(entry.id, structuredClone(entry));
+  }
+  async claimDue(now: number, leaseMs: number, batchSize: number) {
+    const entries = [...this.entries.values()].sort((a,b) =>
+      (a.aggregateType + ":" + a.aggregateId).localeCompare(b.aggregateType + ":" + b.aggregateId) ||
+      a.sequence - b.sequence || a.createdAt - b.createdAt);
+    const first = new Set<string>(), claimed: SyncQueueEntry[] = [];
+    for (const entry of entries) {
+      const key = entry.aggregateType + ":" + entry.aggregateId;
+      if (first.has(key)) continue;
+      first.add(key);
+      if (entry.state === "BLOCKED" || entry.nextAttemptAt > now ||
+          (entry.state === "IN_FLIGHT" && (entry.leaseUntil ?? 0) > now)) continue;
+      const leased = { ...entry, state: "IN_FLIGHT" as const, leaseUntil: now + leaseMs };
+      this.entries.set(entry.id, structuredClone(leased));
+      claimed.push(leased);
+      if (claimed.length >= batchSize) break;
+    }
+    return claimed;
+  }
+  async remove(id: string) { this.entries.delete(id); }
+}
+const uuid = (n: string) => `50000000-0000-4000-8000-${n.padStart(12, "0")}`;
+function setup() {
+  const store = new MemoryStore();
+  let time = 1_000_000;
+  let id = 0;
+  const queue = new SyncOutbox(store, () => time, () => uuid(String(++id)));
+  return { store, queue, advance: (ms: number) => { time += ms; } };
+}
+const input = (sequence = 1) => ({
+  idempotencyKey: uuid(String(sequence)),
+  aggregateType: "attendance.record",
+  aggregateId: uuid("900"),
+  operationKind: sequence === 1 ? "CREATE" as const : "UPDATE" as const,
+  sequence,
+  baseVersion: sequence - 1,
+  payload: { present: true, note: "local" },
+});
+
+test("outbox persists entries and makes identical enqueue idempotent", async () => {
+  const f = setup();
+  const first = await f.queue.enqueue(input());
+  const duplicate = await f.queue.enqueue(input());
+  assert.equal(first.id, duplicate.id);
+  assert.equal(await f.queue.pendingCount(), 1);
+});
+
+test("idempotency key cannot be reused with different payload", async () => {
+  const f = setup();
+  await f.queue.enqueue(input());
+  await assert.rejects(() => f.queue.enqueue({ ...input(), payload: { present: false } }), /Idempotency key/);
+});
+
+test("flush preserves aggregate sequence even when entries were created out of order", async () => {
+  const f = setup();
+  await f.queue.enqueue({ ...input(2), idempotencyKey: uuid("2") });
+  await f.queue.enqueue(input(1));
+  const sent: number[] = [];
+  const result = await f.queue.flush(async (entry) => {
+    sent.push(entry.sequence);
+    return { status: "accepted", serverVersion: entry.sequence };
+  });
+  assert.deepEqual(sent, [1]);
+  assert.equal(result.accepted, 1);
+  assert.equal(await f.queue.pendingCount(), 1);
+});
+
+test("conflicts are blocked and never automatically replayed", async () => {
+  const f = setup();
+  await f.queue.enqueue(input());
+  const conflict = await f.queue.flush(async () => ({ status: "conflict", code: "VERSION_CONFLICT" }));
+  assert.equal(conflict.blocked, 1);
+  const replay = await f.queue.flush(async () => { throw new Error("must not send"); });
+  assert.equal(replay.accepted + replay.blocked + replay.retried, 0);
+  assert.equal(await f.queue.pendingCount(), 0);
+});
+
+test("transient failure schedules bounded retry", async () => {
+  const f = setup();
+  await f.queue.enqueue(input());
+  const failed = await f.queue.flush(async () => ({ status: "retry", code: "TEMPORARY" }));
+  assert.equal(failed.retried, 1);
+  const tooEarly = await f.queue.flush(async () => ({ status: "accepted", serverVersion: 1 }));
+  assert.equal(tooEarly.accepted, 0);
+  f.advance(1_000);
+  const resumed = await f.queue.flush(async () => ({ status: "accepted", serverVersion: 1 }));
+  assert.equal(resumed.accepted, 1);
+});
+
+test("payload size and aggregate sequence are validated", async () => {
+  const f = setup();
+  await assert.rejects(() => f.queue.enqueue({ ...input(), payload: { value: "x".repeat(70_000) } }), /Invalid or oversized/);
+  await f.queue.enqueue(input());
+  await assert.rejects(() => f.queue.enqueue({ ...input(), idempotencyKey: uuid("2") }), /sequence already queued/);
+});
+
+
+test("encrypted outbox persists ciphertext and sends plaintext only to the transport", async () => {
+  const f = setup();
+  const cryptoProvider = webcrypto as unknown as Crypto;
+  let key: CryptoKey | undefined;
+  const keyStore = {
+    async getOrCreate() {
+      key ??= await cryptoProvider.subtle.generateKey(
+        { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+      );
+      return key;
+    },
+    async destroy() { key = undefined; },
+  };
+  const cipher = new SyncPayloadCipher(keyStore, cryptoProvider);
+  const encryptedQueue = new SyncOutbox(f.store, () => 1_000_000, () => uuid("77"), cipher);
+  const sensitivePayload = { note: "confidential student attendance detail", present: true };
+  const encryptedInput = { ...input(), payload: sensitivePayload };
+  const queued = await encryptedQueue.enqueue(encryptedInput);
+  assert.equal(isEncryptedSyncPayload(queued.payload), true);
+  assert.equal(JSON.stringify(queued.payload).includes("confidential student attendance detail"), false);
+
+  const duplicate = await encryptedQueue.enqueue(encryptedInput);
+  assert.equal(duplicate.id, queued.id);
+
+  let sentPayload: Record<string, unknown> | undefined;
+  const result = await encryptedQueue.flush(async (entry) => {
+    sentPayload = entry.payload;
+    return { status: "accepted", serverVersion: 1 };
+  });
+  assert.equal(result.accepted, 1);
+  assert.deepEqual(sentPayload, sensitivePayload);
+});

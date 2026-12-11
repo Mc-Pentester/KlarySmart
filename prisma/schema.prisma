@@ -51,6 +51,8 @@ model Organization {
   memberships Membership[]
   devices     Device[]
   syncOperations SyncOperation[]
+  syncJournalState SyncJournalState?
+  syncInboxOperations SyncInboxOperation[]
   syncCursors SyncCursor[]
   auditEvents AuditEvent[]
   students Student[]
@@ -187,6 +189,7 @@ model Device {
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   membership      Membership @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
   syncOperations  SyncOperation[]
+  syncInboxOperations SyncInboxOperation[]
   syncCursors     SyncCursor[]
   @@unique([organizationId, id])
   @@unique([organizationId, deviceKey])
@@ -196,7 +199,7 @@ model Device {
 model SyncOperation {
   id              String @id @default(uuid()) @db.Uuid
   organizationId  String @db.Uuid
-  deviceId        String @db.Uuid
+  deviceId        String? @db.Uuid
   idempotencyKey  String
   payloadHash     String
   operationType   SyncOperationType
@@ -204,11 +207,34 @@ model SyncOperation {
   receivedAt      DateTime @default(now())
   completedAt     DateTime?
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  device          Device @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Cascade)
+  device          Device? @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Cascade)
   changes         SyncChange[]
   @@unique([organizationId, id])
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, status, receivedAt])
+}
+
+model SyncInboxOperation {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  deviceId        String @db.Uuid
+  idempotencyKey  String
+  aggregateType   String @db.VarChar(64)
+  aggregateId     String @db.Uuid
+  sequence        Int
+  baseVersion     Int
+  operationKind   String @default("CREATE") @db.VarChar(8)
+  payloadHash     String @db.Char(64)
+  payload         Json
+  status          SyncOperationStatus @default(PENDING)
+  receivedAt      DateTime @default(now())
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  device          Device @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Cascade)
+  @@unique([organizationId, id])
+  @@unique([organizationId, deviceId, idempotencyKey])
+  @@unique([organizationId, aggregateType, aggregateId, sequence])
+  @@index([organizationId, status, receivedAt])
+  @@index([organizationId, deviceId, receivedAt])
 }
 
 model SyncChange {
@@ -218,10 +244,19 @@ model SyncChange {
   entityType      String
   entityId        String
   changeVersion   Int
+  sequence        BigInt @db.BigInt
   metadata        Json
   createdAt       DateTime @default(now())
   operation       SyncOperation @relation(fields: [organizationId, operationId], references: [organizationId, id], onDelete: Cascade)
   @@index([organizationId, entityType, entityId])
+  @@index([organizationId, entityType, createdAt, id])
+  @@unique([organizationId, sequence])
+}
+
+model SyncJournalState {
+  organizationId String @id @db.Uuid
+  lastSequence   BigInt @default(0) @db.BigInt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }
 
 model SyncCursor {
@@ -267,6 +302,8 @@ model Student {
   lastName       String        @db.VarChar(100)
   dateOfBirth    DateTime?     @db.Date
   status         StudentStatus @default(ACTIVE)
+  syncVersion     Int           @default(1)
+  deletedAt       DateTime?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
   organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)

@@ -41,6 +41,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."RolePermission" TO klarysm
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."MembershipRole" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."Device" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."SyncOperation" TO klarysmart_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE public."SyncInboxOperation" TO klarysmart_runtime;
 GRANT SELECT, INSERT ON TABLE public."SyncChange" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."SyncCursor" TO klarysmart_runtime;
 GRANT SELECT, INSERT ON TABLE public."AuditEvent" TO klarysmart_runtime;
@@ -50,7 +51,7 @@ REVOKE ALL ON TABLE public."PlatformOperator" FROM klarysmart_runtime;
 REVOKE INSERT, UPDATE, DELETE ON TABLE public."User", public."Permission"
   FROM klarysmart_runtime;
 REVOKE DELETE ON TABLE public."Organization", public."Membership",
-  public."SyncOperation", public."SyncChange", public."AuditEvent"
+  public."SyncOperation", public."SyncChange", public."SyncInboxOperation", public."AuditEvent"
   FROM klarysmart_runtime;
 
 \echo 'KlarySmart runtime grants applied. RLS and API authorization remain mandatory.'
