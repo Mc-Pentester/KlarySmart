@@ -59,7 +59,7 @@ CREATE POLICY "StaffContractHistory_tenant_isolation" ON public."StaffContractHi
 REVOKE UPDATE, DELETE ON TABLE public."StaffContractHistory" FROM klarysmart_runtime;
 
 INSERT INTO public."Permission" ("id","key","description") VALUES
- ('61000000-0000-4000-8000-000000000079','staff.contract.read','Consulter les contrats et leur historique.'),
- ('61000000-0000-4000-8000-000000000080','staff.contract.create','Créer les contrats du personnel.'),
- ('61000000-0000-4000-8000-000000000081','staff.contract.update','Modifier les contrats et leur statut.')
+ ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9079','staff.contract.read','Consulter les contrats et leur historique.'),
+ ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9080','staff.contract.create','Créer les contrats du personnel.'),
+ ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9081','staff.contract.update','Modifier les contrats et leur statut.')
 ON CONFLICT ("key") DO NOTHING;
