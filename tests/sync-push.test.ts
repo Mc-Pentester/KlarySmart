@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createSyncPushHandler } from "../src/sync/push.js";
+import type { AuthPrincipal } from "../src/auth/service.js";
+import type { TenantDatabase, TenantTransaction } from "../src/auth/tenant-context.js";
+
+const principal: AuthPrincipal = {
+  userId: "30000000-0000-4000-8000-000000000001",
+  organizationId: "10000000-0000-4000-8000-000000000001",
+  membershipId: "40000000-0000-4000-8000-000000000001",
+  sessionId: "90000000-0000-4000-8000-000000000001",
+};
+const deviceId = "70000000-0000-4000-8000-000000000001";
+const operation = {
+  idempotencyKey: "80000000-0000-4000-8000-000000000001",
+  aggregateType: "student",
+  aggregateId: "60000000-0000-4000-8000-000000000001",
+  sequence: 1,
+  baseVersion: 0,
+  payload: { firstName: "Marie", lastName: "Jean" },
+};
+
+type Stored = {
+  id: string; payloadHash: string; aggregateType: string; aggregateId: string;
+  sequence: number; baseVersion: number; status: string; idempotencyKey: string;
+};
+function fixture(options: { allowed?: boolean; deviceActive?: boolean; initial?: Stored[] } = {}) {
+  const queries: string[] = [];
+  const values: unknown[][] = [];
+  const stored = [...(options.initial ?? [])];
+  let inserts = 0;
+  const tx: TenantTransaction = {
+    $queryRaw: async <T>(parts: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
+      const sql = parts.join("?");
+      queries.push(sql);
+      values.push(params);
+      if (sql.includes("set_config") || sql.includes("pg_advisory_xact_lock")) return [] as T;
+      if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
+      if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 0 : 1 }] as T;
+      if (sql.includes('FROM public."Device"') && sql.includes('"revokedAt" IS NULL')) {
+        return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
+      }
+      if (sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"idempotencyKey" = ?')) {
+        return stored.filter((row) => row.idempotencyKey === params[1]) as T;
+      }
+      if (sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"aggregateType" = ?')) {
+        return stored.filter((row) => row.aggregateType === params[1] &&
+          row.aggregateId === params[2] && row.sequence === params[3]).map((row) => ({ id: row.id })) as T;
+      }
+      if (sql.includes('INSERT INTO public."SyncInboxOperation"')) {
+        inserts++;
+        const row: Stored = {
+          id: String(params[0]), payloadHash: String(params[8]), aggregateType: String(params[4]),
+          aggregateId: String(params[5]), sequence: Number(params[6]), baseVersion: Number(params[7]),
+          status: "PENDING", idempotencyKey: String(params[3]),
+        };
+        stored.push(row);
+        return [{ id: row.id }] as T;
+      }
+      if (sql.includes('INSERT INTO public."AuditEvent"') || sql.includes('UPDATE public."Device" SET "lastSeenAt"')) return [] as T;
+      throw new Error("Unexpected SQL: " + sql);
+    },
+  };
+  const database: TenantDatabase = {
+    $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>) => callback(tx),
+  };
+  const auth = { async authenticate() { return principal; } };
+  return { handler: createSyncPushHandler(auth, database), queries, values, stored, get inserts() { return inserts; } };
+}
+
+function request(body: unknown, origin = "https://school.example.test") {
+  return new Request("https://school.example.test/api/school/sync/push", {
+    method: "POST",
+    headers: {
+      Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",
+      Origin: origin,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+function pushBody(operations = [operation]) { return { deviceId, operations }; }
+
+test("authenticated push stores pending operations under the session tenant and registered device", async () => {
+  const f = fixture();
+  const response = await f.handler(request(pushBody()));
+  assert.equal(response.status, 202);
+  const result = await response.json() as { accepted: number; operations: Array<{ status: string; duplicate: boolean }> };
+  assert.equal(result.accepted, 1);
+  assert.equal(result.operations[0].status, "queued");
+  assert.equal(result.operations[0].duplicate, false);
+  assert.equal(f.inserts, 1);
+  const insertIndex = f.queries.findIndex((sql) => sql.includes('INSERT INTO public."SyncInboxOperation"'));
+  assert.ok(f.values[insertIndex].includes(principal.organizationId));
+  assert.ok(f.values[insertIndex].includes(deviceId));
+  assert.ok(f.queries.some((sql) => sql.includes('INSERT INTO public."AuditEvent"')));
+  assert.ok(f.queries.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
+});
+
+test("idempotent retry returns the existing inbox operation without another insert", async () => {
+  const existing: Stored = {
+    id: "50000000-0000-4000-8000-000000000001", payloadHash: "d8a9a6a9c7e4d4b7c7bba4c8a6c0a3a7d9a2f6f4a0b8c2d6e4f8a0b2c4d6e8f0",
+    aggregateType: operation.aggregateType, aggregateId: operation.aggregateId, sequence: 1,
+    baseVersion: 0, status: "PENDING", idempotencyKey: operation.idempotencyKey,
+  };
+  // Obtain the canonical hash through a first request, then retry against the persisted row.
+  const first = fixture();
+  const firstResponse = await first.handler(request(pushBody()));
+  assert.equal(firstResponse.status, 202);
+  const hash = first.stored[0].payloadHash;
+  const second = fixture({ initial: [{ ...existing, payloadHash: hash }] });
+  const response = await second.handler(request(pushBody()));
+  assert.equal(response.status, 202);
+  assert.equal(second.inserts, 0);
+  const result = await response.json() as { operations: Array<{ duplicate: boolean }> };
+  assert.equal(result.operations[0].duplicate, true);
+});
+
+test("reusing an idempotency key with changed payload returns conflict", async () => {
+  const first = fixture();
+  await first.handler(request(pushBody()));
+  const existing = first.stored[0];
+  const second = fixture({ initial: [existing] });
+  const response = await second.handler(request(pushBody([{ ...operation, payload: { firstName: "Different" } }])));
+  assert.equal(response.status, 409);
+  assert.equal(second.inserts, 0);
+});
+
+test("aggregate sequence reuse under another key returns conflict", async () => {
+  const first = fixture();
+  await first.handler(request(pushBody()));
+  const second = fixture({ initial: first.stored });
+  const response = await second.handler(request(pushBody([{ ...operation, idempotencyKey: "80000000-0000-4000-8000-000000000002" }])));
+  assert.equal(response.status, 409);
+  assert.equal(second.inserts, 0);
+});
+
+test("invalid batches, oversized payloads, cross-origin writes and inactive devices are rejected", async () => {
+  assert.equal((await fixture().handler(request({ ...pushBody(), unexpected: true }))).status, 400);
+  assert.equal((await fixture().handler(request(pushBody([{ ...operation, sequence: 0 }])))).status, 400);
+  assert.equal((await fixture().handler(request(pushBody([{ ...operation, payload: { note: "x".repeat(70_000) } }])))).status, 400);
+  assert.equal((await fixture().handler(request(pushBody(), "https://attacker.example"))).status, 403);
+  assert.equal((await fixture({ deviceActive: false }).handler(request(pushBody()))).status, 403);
+});
+
+test("permission is checked before any push is stored", async () => {
+  const f = fixture({ allowed: false });
+  const response = await f.handler(request(pushBody()));
+  assert.equal(response.status, 403);
+  assert.equal(f.inserts, 0);
+});
