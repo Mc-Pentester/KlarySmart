@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { PwaSyncClient, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { PwaSyncClient, startPwaSync, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01",
@@ -113,4 +113,33 @@ nodeTest("PWA sync refuses an incomplete or oversized initial snapshot", async (
     () => "70000000-0000-4000-8000-000000000099");
   await assert.rejects(() => client.syncOnce(), /Snapshot initial incomplet/);
   assert.equal(store.value?.initialized, false);
+});
+
+
+nodeTest("PWA sync retries after another tab releases the shared Web Lock", async () => {
+  let lockRequests = 0;
+  let syncCalls = 0;
+  const lockManager = {
+    async request(_name: string, _options: unknown, callback: (lock: Lock | null) => Promise<void>) {
+      lockRequests++;
+      if (lockRequests === 1) return callback(null);
+      return callback({ name: "klarysmart-sync-test", mode: "exclusive" } as Lock);
+    },
+  } as unknown as LockManager;
+  const listeners = new Map<string, EventListener>();
+  const target = {
+    addEventListener(type: string, listener: EventListener) { listeners.set(type, listener); },
+    removeEventListener(type: string) { listeners.delete(type); },
+  };
+  const client = {
+    async syncOnce() {
+      syncCalls++;
+      return { registered: true, snapshotApplied: false, pushed: 0, blocked: 0, retried: 0, pulled: 0, pages: 0, hasMore: false };
+    },
+  } as unknown as PwaSyncClient;
+  const stop = startPwaSync(client, target, undefined, undefined, "klarysmart-sync-test", lockManager, 5);
+  await new Promise(resolve => setTimeout(resolve, 35));
+  stop();
+  assert.ok(lockRequests >= 2, "a missed lock must schedule another attempt");
+  assert.equal(syncCalls, 1, "sync runs after the lock becomes available");
 });
