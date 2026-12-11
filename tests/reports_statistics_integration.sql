@@ -23,12 +23,14 @@ PREPARE report_assessments(uuid, uuid) AS
   WHERE a."organizationId" = $1 AND a."status" = 'PUBLISHED'
     AND ($2 IS NULL OR a."academicYearId" = $2)
   GROUP BY a."status";
-PREPARE report_payments(uuid, date, date) AS
+PREPARE report_payments(uuid, uuid, date, date) AS
   SELECT p."currency", COUNT(*)::int AS count, SUM(p."amount")::text AS total
   FROM public."SchoolPayment" p
-  WHERE p."organizationId" = $1
-    AND ($2 IS NULL OR p."receivedAt" >= $2)
-    AND ($3 IS NULL OR p."receivedAt" < ($3 + 1))
+  JOIN public."StudentInvoice" i ON i."organizationId" = p."organizationId" AND i."id" = p."invoiceId"
+  JOIN public."StudentEnrollment" e ON e."organizationId" = i."organizationId" AND e."id" = i."enrollmentId"
+  WHERE p."organizationId" = $1 AND ($2 IS NULL OR e."academicYearId" = $2)
+    AND ($3 IS NULL OR p."receivedAt" >= $3)
+    AND ($4 IS NULL OR p."receivedAt" < ($4 + 1))
   GROUP BY p."currency" ORDER BY p."currency";
 PREPARE report_expenses(uuid, date, date) AS
   SELECT x."currency", x."category", COUNT(*)::int AS count, SUM(x."amount")::text AS total
@@ -37,15 +39,17 @@ PREPARE report_expenses(uuid, date, date) AS
     AND ($2 IS NULL OR x."spentAt" >= $2)
     AND ($3 IS NULL OR x."spentAt" < ($3 + 1))
   GROUP BY x."currency", x."category" ORDER BY x."currency", x."category";
-PREPARE report_receivables(uuid) AS
+PREPARE report_receivables(uuid, uuid) AS
   SELECT i."currency", COUNT(*)::int AS count,
     SUM(i."amount" - COALESCE(p.paid, 0))::text AS total
   FROM public."StudentInvoice" i
+  JOIN public."StudentEnrollment" e ON e."organizationId" = i."organizationId" AND e."id" = i."enrollmentId"
   LEFT JOIN LATERAL (
     SELECT SUM(sp."amount") AS paid FROM public."SchoolPayment" sp
     WHERE sp."organizationId" = i."organizationId" AND sp."invoiceId" = i."id"
   ) p ON true
-  WHERE i."organizationId" = $1 AND i."status" <> 'VOID' AND i."amount" > COALESCE(p.paid, 0)
+  WHERE i."organizationId" = $1 AND ($2 IS NULL OR e."academicYearId" = $2)
+    AND i."status" <> 'VOID' AND i."amount" > COALESCE(p.paid, 0)
   GROUP BY i."currency" ORDER BY i."currency";
 PREPARE report_students(uuid) AS
   SELECT s."status"::text AS status, COUNT(*)::int AS count
@@ -69,9 +73,9 @@ PREPARE report_attendance(uuid, date, date, uuid) AS
 EXECUTE report_enrollments('00000000-0000-4000-8000-000000000001', NULL);
 EXECUTE report_classes('00000000-0000-4000-8000-000000000001', NULL);
 EXECUTE report_assessments('00000000-0000-4000-8000-000000000001', NULL);
-EXECUTE report_payments('00000000-0000-4000-8000-000000000001', NULL, NULL);
+EXECUTE report_payments('00000000-0000-4000-8000-000000000001', NULL, NULL, NULL);
 EXECUTE report_expenses('00000000-0000-4000-8000-000000000001', NULL, NULL);
-EXECUTE report_receivables('00000000-0000-4000-8000-000000000001');
+EXECUTE report_receivables('00000000-0000-4000-8000-000000000001', NULL);
 EXECUTE report_students('00000000-0000-4000-8000-000000000001');
 EXECUTE report_staff('00000000-0000-4000-8000-000000000001');
 EXECUTE report_attendance('00000000-0000-4000-8000-000000000001', NULL, NULL, NULL);
