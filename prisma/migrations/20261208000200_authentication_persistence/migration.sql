@@ -136,10 +136,10 @@ ALTER FUNCTION public.auth_touch_session(uuid,timestamptz) OWNER TO klarysmart_a
 ALTER FUNCTION public.auth_revoke_session(text,timestamptz) OWNER TO klarysmart_auth_definer;
 REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer;
 
--- Keep the migration principal able to create subsequent migration objects.
--- The temporary CREATE grant above is only for transferring function ownership
--- to auth_definer; revoking it must not remove the migrator's own capability.
-GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator WITH GRANT OPTION;
+-- The migrator's USAGE/CREATE (including grant option) is provisioned
+-- before migrations by the CI/deployment bootstrap. Do not re-grant it here:
+-- PostgreSQL rejects granting a privilege back to the role that granted it.
+-- Revoking CREATE from auth_definer above does not affect the migrator's ACL.
 
 DO $migration_check$
 BEGIN
