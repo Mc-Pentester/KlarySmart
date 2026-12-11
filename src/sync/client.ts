@@ -11,12 +11,16 @@ export interface LocalStudent {
   status: string;
   syncVersion: number;
 }
-interface ClientState { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean }
+interface ClientState {
+  deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean;
+  awaiting?: Array<{ aggregateId: string; version: number }>;
+}
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 export interface SyncClientStore {
   state(): Promise<ClientState | null>;
   saveState(state: ClientState): Promise<void>;
   students(): Promise<LocalStudent[]>;
+  upsertStudent(student: LocalStudent): Promise<void>;
   applySnapshot(students: LocalStudent[], cursor: string): Promise<void>;
   applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
 }
@@ -26,7 +30,7 @@ export interface SyncChange {
 }
 export interface SyncSummary {
   registered: boolean; snapshotApplied: boolean; pushed: number; blocked: number;
-  retried: number; pulled: number; pages: number; hasMore: boolean;
+  retried: number; pulled: number; pages: number; hasMore: boolean; serverPending: number;
 }
 export class SyncHttpError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
@@ -107,6 +111,24 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       if (isStudent(value)) result.push(value);
     }
     return result;
+  }
+  async upsertStudent(student: LocalStudent): Promise<void> {
+    if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
+    const context = contextFor(student);
+    const row: StoredStudent = {
+      id: student.id,
+      version: student.syncVersion,
+      context,
+      payload: await this.cipher.encrypt(student as unknown as Record<string, unknown>, context),
+    };
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("students", "readwrite");
+      tx.objectStore("students").put(row);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   }
   async applySnapshot(students: LocalStudent[], cursor: string): Promise<void> {
     if (students.length > 5000 || students.some(s => !isStudent(s))) throw new Error("Snapshot étudiant invalide ou trop volumineux.");
@@ -209,6 +231,39 @@ export class PwaSyncClient {
     }
     return await response.json() as T;
   }
+  async localStudents(): Promise<LocalStudent[]> {
+    return this.store.students();
+  }
+  async isInitialized(): Promise<boolean> {
+    return !!(await this.store.state())?.initialized;
+  }
+  async enqueueStudentMutation(student: LocalStudent, operationKind: "CREATE" | "UPDATE"): Promise<void> {
+    if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
+    const state = await this.store.state();
+    if (!state?.initialized) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    const baseVersion = operationKind === "CREATE" ? 0 : student.syncVersion - 1;
+    const sequence = student.syncVersion;
+    if ((operationKind === "CREATE" && sequence !== 1) ||
+        (operationKind === "UPDATE" && baseVersion < 1)) {
+      throw new Error("SYNC_STUDENT_VERSION_INVALID");
+    }
+    await this.outbox.enqueue({
+      idempotencyKey: this.makeId(),
+      aggregateType: "student",
+      aggregateId: student.id,
+      operationKind,
+      sequence,
+      baseVersion,
+      payload: {
+        admissionNumber: student.admissionNumber,
+        firstName: student.firstName,
+        lastName: student.lastName,
+        dateOfBirth: student.dateOfBirth,
+        campusId: student.campusId,
+      },
+    });
+    await this.store.upsertStudent(student);
+  }
   async syncOnce(): Promise<SyncSummary> {
     let state = await this.store.state();
     const wasRegistered = !!state?.deviceId;
@@ -229,6 +284,7 @@ export class PwaSyncClient {
       state = { ...state, cursor: snapshot.cursor, initialized: true }; await this.store.saveState(state);
       snapshotApplied = true;
     }
+    const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
       try {
         const result = await this.json<{ accepted: number; operations: Array<{ idempotencyKey: string }> }>("/api/school/sync/push", {
@@ -236,28 +292,44 @@ export class PwaSyncClient {
             aggregateId: entry.aggregateId, operationKind: entry.operationKind, sequence: entry.sequence,
             baseVersion: entry.baseVersion, payload: entry.payload }],
         });
-        return result.accepted === 1 ? { status: "accepted" as const, serverVersion: entry.sequence } : { status: "retry" as const, code: "PUSH_NOT_ACCEPTED" };
+        if (result.accepted === 1) {
+          acceptedForPull.push({ aggregateId: entry.aggregateId, version: entry.sequence });
+          return { status: "accepted" as const, serverVersion: entry.sequence };
+        }
+        return { status: "retry" as const, code: "PUSH_NOT_ACCEPTED" };
       } catch (error) {
         if (error instanceof SyncHttpError && error.status >= 400 && error.status < 500 && error.status !== 429 && error.status !== 401)
           return { status: "conflict" as const, code: error.code };
         return { status: "retry" as const, code: error instanceof SyncHttpError ? error.code : "PUSH_FAILED" };
       }
     });
+    const awaiting = new Map((state.awaiting ?? []).map(item => [item.aggregateId + ":" + item.version, item]));
+    for (const item of acceptedForPull) awaiting.set(item.aggregateId + ":" + item.version, item);
+    state = { ...state, awaiting: [...awaiting.values()] };
+    await this.store.saveState(state);
     let pulled = 0, pages = 0, hasMore = false;
     let cursor = state.cursor;
     do {
-      const page = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean }>("/api/school/sync/pull", {
+      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean }>("/api/school/sync/pull", {
         deviceId: state.deviceId, cursor, limit: 100,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
         throw new Error("Réponse Pull invalide.");
+      for (const change of page.changes) {
+        for (const [key, item] of awaiting) {
+          if (item.aggregateId === change.entityId && change.changeVersion >= item.version) awaiting.delete(key);
+        }
+      }
       await this.store.applyChanges(page.changes, page.nextCursor);
-      cursor = page.nextCursor; pulled += page.changes.length; pages++; hasMore = page.hasMore;
+      cursor = page.nextCursor;
+      state = { ...state, cursor, awaiting: [...awaiting.values()] };
+      await this.store.saveState(state);
+      pulled += page.changes.length; pages++; hasMore = page.hasMore;
       if (pages >= 50 && hasMore) break;
     } while (hasMore);
-    state = { ...state, cursor }; await this.store.saveState(state);
+    state = { ...state, cursor, awaiting: [...awaiting.values()] }; await this.store.saveState(state);
     return { registered: wasRegistered || !!state.deviceId, snapshotApplied, pushed: push.accepted,
-      blocked: push.blocked, retried: push.retried, pulled, pages, hasMore };
+      blocked: push.blocked, retried: push.retried, pulled, pages, hasMore, serverPending: awaiting.size };
   }
 }
 
@@ -269,7 +341,17 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   lockRetryBaseMs = 1_000): () => void {
   let running = false, stopped = false, pending = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let followUpTimer: ReturnType<typeof setTimeout> | undefined;
+  let followUpDelay = 2_000;
   let lockRetries = 0;
+  const scheduleFollowUp = () => {
+    if (stopped || followUpTimer) return;
+    followUpTimer = setTimeout(() => {
+      followUpTimer = undefined;
+      void run();
+    }, followUpDelay);
+    followUpDelay = Math.min(30_000, followUpDelay * 2);
+  };
   const scheduleLockRetry = () => {
     if (stopped || retryTimer) return;
     const delay = Math.min(30_000, lockRetryBaseMs * 2 ** Math.min(lockRetries, 5));
@@ -289,14 +371,20 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
           if (!lock || stopped) return;
           acquired = true;
           lockRetries = 0;
-          onResult(await client.syncOnce());
+          const summary = await client.syncOnce();
+          onResult(summary);
+          if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
+          else followUpDelay = 2_000;
         });
         if (!acquired && !stopped) {
           onError(new Error("SYNC_LOCK_BUSY"));
           scheduleLockRetry();
         }
       } else {
-        onResult(await client.syncOnce());
+        const summary = await client.syncOnce();
+        onResult(summary);
+        if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
+        else followUpDelay = 2_000;
       }
     } catch (error) { onError(error); }
     finally { running = false; if (pending && !stopped) { pending = false; void run(); } }
@@ -309,7 +397,9 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   return () => {
     stopped = true;
     if (retryTimer) clearTimeout(retryTimer);
+    if (followUpTimer) clearTimeout(followUpTimer);
     retryTimer = undefined;
+    followUpTimer = undefined;
     target.removeEventListener("online", online);
     target.removeEventListener("focus", online);
     target.removeEventListener("klarysmart:sync", online as EventListener);

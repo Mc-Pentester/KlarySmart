@@ -22,13 +22,15 @@ export function PwaRegister() {
       if (!connected) setSyncState("offline");
     };
     update();
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
     const recheckSession = () => setSessionCheck((value) => value + 1);
+    window.addEventListener("online", update);
+    window.addEventListener("online", recheckSession);
+    window.addEventListener("offline", update);
     window.addEventListener("focus", recheckSession);
     window.addEventListener("klarysmart:auth-changed", recheckSession);
     return () => {
       window.removeEventListener("online", update);
+      window.removeEventListener("online", recheckSession);
       window.removeEventListener("offline", update);
       window.removeEventListener("focus", recheckSession);
       window.removeEventListener("klarysmart:auth-changed", recheckSession);
@@ -74,9 +76,12 @@ export function PwaRegister() {
         stopSync = startPwaSync(client, window, (summary) => {
           if (disposed) return;
           if (summary.blocked > 0) setSyncState("blocked");
-          else if (summary.pushed > 0) setSyncState("queued");
+          else if (summary.serverPending > 0) setSyncState("queued");
           else if (summary.retried > 0 || summary.hasMore) setSyncState("pending");
-          else setSyncState("synced");
+          else {
+            setSyncState("synced");
+            window.dispatchEvent(new Event("klarysmart:sync-settled"));
+          }
         }, (error) => {
           if (disposed) return;
           if (error instanceof SyncHttpError && error.status === 401) setSyncState("auth-required");

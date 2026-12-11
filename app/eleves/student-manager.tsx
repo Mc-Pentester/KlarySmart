@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { createScopedPwaSyncClient, type PwaSyncClient, type LocalStudent } from "@/src/sync/client";
 
 type Campus={id:string;name:string;code:string};
-type Student={id:string;admissionNumber:string;firstName:string;lastName:string;dateOfBirth:string|null;status:string;campusId:string|null;campusName?:string|null};
+type Student=LocalStudent & {campusName?:string|null};
 type Guardian={id:string;firstName:string;lastName:string;phone:string|null;email:string|null;relationship:string;isPrimary:boolean};
 type ApiError={error?:string};
 
 export function StudentManager(){
  const [students,setStudents]=useState<Student[]>([]);
+ const [syncClient,setSyncClient]=useState<PwaSyncClient|null>(null);
  const [campuses,setCampuses]=useState<Campus[]>([]);
  const [guardians,setGuardians]=useState<Guardian[]>([]);
  const [selected,setSelected]=useState<Student|null>(null);
@@ -20,9 +22,52 @@ export function StudentManager(){
  const [admissionNumber,setAdmissionNumber]=useState("");const [firstName,setFirstName]=useState("");const [lastName,setLastName]=useState("");const [dateOfBirth,setDateOfBirth]=useState("");const [newCampus,setNewCampus]=useState("");
  const [guardianFirst,setGuardianFirst]=useState("");const [guardianLast,setGuardianLast]=useState("");const [relationship,setRelationship]=useState("Parent");const [phone,setPhone]=useState("");const [email,setEmail]=useState("");const [primary,setPrimary]=useState(true);
 
+ useEffect(()=>{
+  let disposed=false;
+  let scopeGeneration=0;
+  const initialize=async()=>{
+   const generation=++scopeGeneration;
+   if(!navigator.onLine)return;
+   try{
+    const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+    if(response.status===401){if(!disposed){setSyncClient(null);setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);}return;}
+    if(!response.ok)return;
+    const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
+    const organizationId=session.principal?.organizationId;const membershipId=session.principal?.membershipId;
+    if(typeof organizationId!=="string"||typeof membershipId!=="string")return;
+    const client=createScopedPwaSyncClient(organizationId,membershipId);
+    if(disposed)return;
+    setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);
+    void fetch("/api/school/campuses",{credentials:"same-origin",cache:"no-store"})
+     .then(r=>r.ok?r.json():{campuses:[]})
+     .then(v=>{if(!disposed&&generation===scopeGeneration)setCampuses(v.campuses??[]);})
+     .catch(()=>{if(!disposed&&generation===scopeGeneration)setCampuses([]);});
+    setSyncClient(client);
+    try{
+     const lockName="klarysmart-sync:"+organizationId.toLowerCase()+":"+membershipId.toLowerCase();
+     if(!navigator.locks)throw new Error("SYNC_LOCK_UNAVAILABLE");
+     await navigator.locks.request(lockName,{mode:"exclusive"},()=>client.syncOnce());
+     if(!disposed)window.dispatchEvent(new Event("klarysmart:sync"));
+    }catch{/* PwaRegister retries through the shared Web Lock; queued data remains durable. */}
+   }catch{/* Offline mode can continue with an already initialized client. */}
+  };
+  void initialize();
+  window.addEventListener("online",initialize);
+  window.addEventListener("klarysmart:auth-changed",initialize);
+  return()=>{disposed=true;window.removeEventListener("online",initialize);window.removeEventListener("klarysmart:auth-changed",initialize);};
+ },[]);
  const load=useCallback(async()=>{
   setLoading(true);setError("");
   try{
+   if(!navigator.onLine){
+    if(!syncClient)throw new Error("Ouvrez le registre lorsque vous êtes connecté une première fois pour préparer la copie locale chiffrée.");
+    if(!await syncClient.isInitialized())throw new Error("La première synchronisation doit être terminée en ligne avant le travail hors connexion.");
+    const local=await syncClient.localStudents();
+    const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&
+     (!search.trim()||[s.admissionNumber,s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))))
+     .sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
+    setTotal(filtered.length);setStudents(filtered.slice((page-1)*limit,page*limit));return;
+   }
    const query=new URLSearchParams({page:String(page),limit:String(limit),status});
    if(search.trim())query.set("search",search.trim());if(campusId)query.set("campusId",campusId);
    const response=await fetch("/api/school/students?"+query.toString(),{credentials:"same-origin",cache:"no-store"});
@@ -31,16 +76,24 @@ export function StudentManager(){
    setStudents(result.students??[]);setTotal(result.total??0);
   }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de chargement.");}
   finally{setLoading(false);}
- },[page,search,campusId,status]);
+ },[page,search,campusId,status,syncClient]);
  useEffect(()=>{void load();},[load]);
- useEffect(()=>{fetch("/api/school/campuses",{credentials:"same-origin",cache:"no-store"}).then(r=>r.ok?r.json():{campuses:[]}).then(v=>setCampuses(v.campuses??[])).catch(()=>setCampuses([]));},[]);
+ useEffect(()=>{
+  const refresh=()=>{void load();};
+  window.addEventListener("offline",refresh);
+  window.addEventListener("klarysmart:sync-settled",refresh);
+  return()=>{window.removeEventListener("offline",refresh);window.removeEventListener("klarysmart:sync-settled",refresh);};
+ },[load]);
+
  async function submitStudent(event:FormEvent<HTMLFormElement>){
   event.preventDefault();setSaving(true);setError("");setNotice("");
   try{
-   const response=await fetch("/api/school/students",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({admissionNumber,firstName,lastName,dateOfBirth:dateOfBirth||null,campusId:newCampus||null})});
-   const result=await response.json() as {student?:Student}&ApiError;
-   if(!response.ok)throw new Error(result.error??"Création impossible.");
-   setAdmissionNumber("");setFirstName("");setLastName("");setDateOfBirth("");setNewCampus("");setPage(1);setStatus("ACTIVE");setNotice("Élève inscrit avec succès.");await load();
+   if(!syncClient)throw new Error("Synchronisation non initialisée. Connectez-vous puis réessayez.");
+   const student:LocalStudent={id:crypto.randomUUID(),admissionNumber,firstName:firstName.trim(),lastName:lastName.trim(),dateOfBirth:dateOfBirth||null,campusId:newCampus||null,status:"ACTIVE",syncVersion:1};
+   await syncClient.enqueueStudentMutation(student,"CREATE");
+   window.dispatchEvent(new Event("klarysmart:sync"));
+   setStudents(current=>[student as Student,...current]);setTotal(value=>value+1);
+   setAdmissionNumber("");setFirstName("");setLastName("");setDateOfBirth("");setNewCampus("");setPage(1);setStatus("ACTIVE");setNotice("Inscription enregistrée localement et mise en file de synchronisation.");
   }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de création.");}
   finally{setSaving(false);}
  }
@@ -52,9 +105,12 @@ export function StudentManager(){
  async function updateStudent(event:FormEvent<HTMLFormElement>){
   event.preventDefault();if(!selected)return;setSaving(true);setError("");setNotice("");
   try{
-   const response=await fetch(`/api/school/students/${selected.id}`,{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({firstName:editFirst,lastName:editLast,dateOfBirth:editDob||null,campusId:editCampus||null})});
-   const result=await response.json() as {student?:Student}&ApiError;if(!response.ok)throw new Error(result.error??"Modification impossible.");
-   setSelected(result.student??selected);setNotice("Dossier élève mis à jour.");await load();
+   if(!syncClient)throw new Error("Synchronisation non initialisée. Connectez-vous puis réessayez.");
+   const updated:LocalStudent={...selected,firstName:editFirst.trim(),lastName:editLast.trim(),dateOfBirth:editDob||null,campusId:editCampus||null,syncVersion:selected.syncVersion+1};
+   await syncClient.enqueueStudentMutation(updated,"UPDATE");
+   window.dispatchEvent(new Event("klarysmart:sync"));
+   setSelected(updated);setStudents(current=>current.map(student=>student.id===updated.id?updated as Student:student));
+   setNotice("Modification enregistrée localement et mise en file de synchronisation.");
   }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de modification.");}
   finally{setSaving(false);}
  }
