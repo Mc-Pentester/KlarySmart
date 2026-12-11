@@ -35,3 +35,11 @@ Le client PWA utilise les routes same-origin déjà livrées par les PR précéd
 - La session est revérifiée au changement de route et au retour au premier plan. Les applications d'authentification peuvent aussi émettre l'événement `klarysmart:auth-changed` après connexion/déconnexion sans navigation.
 - Une réponse Push HTTP 202 signifie que le serveur a durablement mis l'opération en file, pas que le worker l'a appliquée. Le client expose séparément les opérations bloquées et les tentatives différées.
 - Les formulaires métier restent à raccorder explicitement à l'outbox ; ce correctif ne prétend pas rendre tous les écrans modifiables hors ligne.
+
+
+### Interprétation des états affichés
+
+- `queued` : le serveur a répondu HTTP 202 et a accepté les opérations dans sa file durable ; cela ne confirme pas encore leur application métier par le worker.
+- `pending` : des tentatives doivent être reprises ou la pagination Pull doit continuer.
+- `blocked` : une ou plusieurs opérations nécessitent une résolution.
+- `synced` : l'échange client courant est terminé et ne signale pas de travail local en attente ; l'état ne constitue pas une preuve de traitement asynchrone serveur.

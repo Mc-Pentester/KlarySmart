@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { createScopedPwaSyncClient, startPwaSync, SyncHttpError } from "@/src/sync/client";
 
-type SyncState = "idle" | "synced" | "pending" | "blocked" | "auth-required" | "offline" | "error";
+type SyncState = "idle" | "synced" | "queued" | "pending" | "blocked" | "auth-required" | "offline" | "error";
 type SessionResponse = {
   principal?: { organizationId?: string; membershipId?: string };
 };
@@ -74,6 +74,7 @@ export function PwaRegister() {
         stopSync = startPwaSync(client, window, (summary) => {
           if (disposed) return;
           if (summary.blocked > 0) setSyncState("blocked");
+          else if (summary.pushed > 0) setSyncState("queued");
           else if (summary.retried > 0 || summary.hasMore) setSyncState("pending");
           else setSyncState("synced");
         }, (error) => {
@@ -96,7 +97,8 @@ export function PwaRegister() {
   }, [pathname, sessionCheck]);
 
   const statusText =
-    syncState === "synced" ? "Synchronisation terminée" :
+    syncState === "synced" ? "Échanges du client terminés ; traitement serveur éventuel non confirmé" :
+    syncState === "queued" ? "Opérations reçues par le serveur ; application métier en cours" :
     syncState === "pending" ? "Synchronisation partielle : opérations en attente" :
     syncState === "blocked" ? "Synchronisation bloquée : intervention requise" :
     syncState === "auth-required" ? "Connexion requise pour synchroniser" :
