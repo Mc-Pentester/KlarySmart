@@ -11,6 +11,7 @@ const navigation=[
  {title:"Bulletins scolaires",href:"/bulletins",icon:"▧"},
  {title:"Emploi du temps",href:"/timetable",icon:"◷"},
  {title:"Finances",href:"/finances",icon:"＄"},
+ {title:"Rapports & statistiques",href:"/rapports",icon:"▥"},
  {title:"Contrats du personnel",href:"/contrats",icon:"▤"},
  {title:"Présences du personnel",href:"/presences-personnel",icon:"◷"},
  {title:"Paie du personnel",href:"/paie-personnel",icon:"＄"},
