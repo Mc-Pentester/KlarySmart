@@ -19,6 +19,8 @@ export interface SyncQueueEntry {
 export interface SyncQueueStore {
   all(): Promise<SyncQueueEntry[]>;
   put(entry: SyncQueueEntry): Promise<void>;
+  insert(entry: SyncQueueEntry): Promise<void>;
+  claimDue(now: number, leaseMs: number, batchSize: number): Promise<SyncQueueEntry[]>;
   remove(id: string): Promise<void>;
 }
 
@@ -82,8 +84,17 @@ export class SyncOutbox {
       leaseUntil: null,
       lastError: null,
     };
-    await this.store.put(entry);
-    return entry;
+    try {
+      await this.store.insert(entry);
+      return entry;
+    } catch (error) {
+      const latest = await this.store.all();
+      const racedDuplicate = latest.find((candidate) => candidate.idempotencyKey === input.idempotencyKey);
+      if (racedDuplicate && racedDuplicate.aggregateType === input.aggregateType &&
+          racedDuplicate.aggregateId === input.aggregateId && racedDuplicate.sequence === input.sequence &&
+          JSON.stringify(racedDuplicate.payload) === JSON.stringify(input.payload)) return racedDuplicate;
+      throw error;
+    }
   }
 
   async pendingCount(): Promise<number> {
@@ -96,23 +107,7 @@ export class SyncOutbox {
   ): Promise<{ accepted: number; blocked: number; retried: number }> {
     const batchSize = Math.min(MAX_BATCH_SIZE, Math.max(1, Math.floor(options.batchSize ?? 10)));
     const leaseMs = Math.max(5_000, Math.min(120_000, options.leaseMs ?? 30_000));
-    const now = this.now();
-    const entries = (await this.store.all()).sort((a, b) =>
-      a.createdAt - b.createdAt || a.sequence - b.sequence || a.id.localeCompare(b.id),
-    );
-    const firstByAggregate = new Set<string>();
-    const due: SyncQueueEntry[] = [];
-    for (const entry of entries) {
-      const aggregate = entry.aggregateType + ":" + entry.aggregateId;
-      if (firstByAggregate.has(aggregate)) continue;
-      firstByAggregate.add(aggregate);
-      if (entry.state === "BLOCKED" || entry.nextAttemptAt > now ||
-          (entry.state === "IN_FLIGHT" && (entry.leaseUntil ?? 0) > now)) continue;
-      const leased = { ...entry, state: "IN_FLIGHT" as const, leaseUntil: now + leaseMs };
-      await this.store.put(leased);
-      due.push(leased);
-      if (due.length >= batchSize) break;
-    }
+    const due = await this.store.claimDue(this.now(), leaseMs, batchSize);
 
     let accepted = 0, blocked = 0, retried = 0;
     for (const entry of due) {
@@ -151,7 +146,7 @@ export class SyncOutbox {
 }
 
 const DB_NAME = "klarysmart-sync";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "outbox";
 
 export class IndexedDbSyncQueueStore implements SyncQueueStore {
@@ -164,7 +159,11 @@ export class IndexedDbSyncQueueStore implements SyncQueueStore {
       const request = this.factory.open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = () => {
         const db = request.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "id" });
+        const store = db.objectStoreNames.contains(STORE_NAME)
+          ? request.transaction!.objectStore(STORE_NAME)
+          : db.createObjectStore(STORE_NAME, { keyPath: "id" });
+        if (!store.indexNames.contains("idempotencyKey")) store.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
+        if (!store.indexNames.contains("aggregateSequence")) store.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error ?? new Error("IndexedDB unavailable."));
@@ -190,6 +189,50 @@ export class IndexedDbSyncQueueStore implements SyncQueueStore {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Unable to persist sync queue."));
       tx.onabort = () => reject(tx.error ?? new Error("Sync queue transaction aborted."));
+    });
+  }
+
+
+  async insert(entry: SyncQueueEntry): Promise<void> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).add(entry);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Duplicate sync operation."));
+      tx.onabort = () => reject(tx.error ?? new Error("Sync queue transaction aborted."));
+    });
+  }
+
+  async claimDue(now: number, leaseMs: number, batchSize: number): Promise<SyncQueueEntry[]> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.getAll();
+      let claimed: SyncQueueEntry[] = [];
+      request.onsuccess = () => {
+        const entries = (request.result as SyncQueueEntry[]).sort((a, b) => {
+          const ak = a.aggregateType + ":" + a.aggregateId;
+          const bk = b.aggregateType + ":" + b.aggregateId;
+          return ak.localeCompare(bk) || a.sequence - b.sequence || a.createdAt - b.createdAt;
+        });
+        const firstByAggregate = new Set<string>();
+        for (const entry of entries) {
+          const aggregate = entry.aggregateType + ":" + entry.aggregateId;
+          if (firstByAggregate.has(aggregate)) continue;
+          firstByAggregate.add(aggregate);
+          if (entry.state === "BLOCKED" || entry.nextAttemptAt > now ||
+              (entry.state === "IN_FLIGHT" && (entry.leaseUntil ?? 0) > now)) continue;
+          const leased = { ...entry, state: "IN_FLIGHT" as const, leaseUntil: now + leaseMs };
+          store.put(leased);
+          claimed.push(leased);
+          if (claimed.length >= batchSize) break;
+        }
+      };
+      tx.oncomplete = () => resolve(claimed);
+      tx.onerror = () => reject(tx.error ?? new Error("Unable to claim sync operations."));
+      tx.onabort = () => reject(tx.error ?? new Error("Sync claim transaction aborted."));
     });
   }
 

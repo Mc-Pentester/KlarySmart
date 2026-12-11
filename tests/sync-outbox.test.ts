@@ -6,6 +6,31 @@ class MemoryStore implements SyncQueueStore {
   entries = new Map<string, SyncQueueEntry>();
   async all() { return [...this.entries.values()]; }
   async put(entry: SyncQueueEntry) { this.entries.set(entry.id, structuredClone(entry)); }
+  async insert(entry: SyncQueueEntry) {
+    if ([...this.entries.values()].some(e => e.idempotencyKey === entry.idempotencyKey ||
+      (e.aggregateType === entry.aggregateType && e.aggregateId === entry.aggregateId && e.sequence === entry.sequence))) {
+      throw new Error("Unique sync operation constraint.");
+    }
+    this.entries.set(entry.id, structuredClone(entry));
+  }
+  async claimDue(now: number, leaseMs: number, batchSize: number) {
+    const entries = [...this.entries.values()].sort((a,b) =>
+      (a.aggregateType + ":" + a.aggregateId).localeCompare(b.aggregateType + ":" + b.aggregateId) ||
+      a.sequence - b.sequence || a.createdAt - b.createdAt);
+    const first = new Set<string>(), claimed: SyncQueueEntry[] = [];
+    for (const entry of entries) {
+      const key = entry.aggregateType + ":" + entry.aggregateId;
+      if (first.has(key)) continue;
+      first.add(key);
+      if (entry.state === "BLOCKED" || entry.nextAttemptAt > now ||
+          (entry.state === "IN_FLIGHT" && (entry.leaseUntil ?? 0) > now)) continue;
+      const leased = { ...entry, state: "IN_FLIGHT" as const, leaseUntil: now + leaseMs };
+      this.entries.set(entry.id, structuredClone(leased));
+      claimed.push(leased);
+      if (claimed.length >= batchSize) break;
+    }
+    return claimed;
+  }
   async remove(id: string) { this.entries.delete(id); }
 }
 const uuid = (n: string) => `50000000-0000-4000-8000-${n.padStart(12, "0")}`;
@@ -39,10 +64,10 @@ test("idempotency key cannot be reused with different payload", async () => {
   await assert.rejects(() => f.queue.enqueue({ ...input(), payload: { present: false } }), /Idempotency key/);
 });
 
-test("flush preserves aggregate order and removes accepted operations", async () => {
+test("flush preserves aggregate sequence even when entries were created out of order", async () => {
   const f = setup();
-  await f.queue.enqueue(input(1));
   await f.queue.enqueue({ ...input(2), idempotencyKey: uuid("2") });
+  await f.queue.enqueue(input(1));
   const sent: number[] = [];
   const result = await f.queue.flush(async (entry) => {
     sent.push(entry.sequence);
