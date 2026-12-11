@@ -55,3 +55,11 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 - Le test PostgreSQL actuel reste un test SQL direct; un test d'intégration doit appeler `processSyncInboxBatch` réel sur PostgreSQL.
 - Les permissions `student.update` et `student.delete` doivent encore être vérifiées dans le catalogue seedé et leurs rôles.
 - Aucun déploiement ni migration de production n'est autorisé par cette branche.
+
+
+## Parcours de lecture des élèves — correction complémentaire
+
+- Les listes d'élèves et leur total excluent désormais les lignes dont `deletedAt` est renseigné.
+- La lecture des responsables d'un élève et l'ajout d'un responsable refusent également un élève supprimé logiquement.
+- La modification en ligne ne peut plus cibler un élève supprimé.
+- Cette correction ne raccorde pas encore les mutations CRUD en ligne au journal `SyncOperation/SyncChange`; ce raccordement reste le prochain lot bloquant.
