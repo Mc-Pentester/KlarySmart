@@ -54,7 +54,7 @@ npx prisma generate
 npx prisma migrate deploy
 ```
 
-Ne jamais exécuter les migrations avec le compte DBA ou le runtime. La migration d'authentification transfère la propriété des fonctions SECURITY DEFINER à `klarysmart_auth_definer`, puis applique leurs ACL en se plaçant explicitement sous ce rôle propriétaire. `auth_definer` conserve temporairement `CREATE` sur `public` pendant l'ensemble du lot de migrations; le script DBA de provisionnement post-migration révoque ce droit, vérifie qu'il ne reste pas attribué et confirme que le migrateur conserve son propre droit pour les futures migrations. Aucun rôle applicatif ne reçoit ces droits.
+Ne jamais exécuter les migrations avec le compte DBA ou le runtime. La migration d'authentification transfère la propriété des fonctions SECURITY DEFINER à `klarysmart_auth_definer`, puis applique leurs ACL en se plaçant explicitement sous ce rôle propriétaire. `auth_definer` conserve temporairement `CREATE` sur `public` pendant l'ensemble du lot de migrations; le script DBA de provisionnement post-migration révoque ce droit, vérifie qu'il ne reste pas attribué et confirme que le migrateur conserve son propre droit pour les futures migrations. Les migrations qui alimentent le catalogue global de permissions ou réaffectent des permissions aux rôles utilisent des politiques RLS temporaires, limitées au migrateur et supprimées dans la même transaction. Aucun rôle applicatif ne reçoit ces droits.
 
 ## 3. Appliquer les privilèges minimaux
 
