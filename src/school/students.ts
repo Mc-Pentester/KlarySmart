@@ -133,9 +133,10 @@ function createStudentRoute():TenantRoute {
    INSERT INTO public."Student" ("id","organizationId","campusId","admissionNumber","firstName","lastName","dateOfBirth")
    VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${campusId}::uuid,${admissionNumber},${firstName},${lastName},${dateOfBirth}::date)
    ON CONFLICT ("organizationId","admissionNumber") DO NOTHING
-   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","createdAt","updatedAt"
+   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","syncVersion","createdAt","updatedAt"
   `;
   if(!rows.length)return json(409,{error:"Ce numéro d’admission est déjà utilisé dans cet établissement."});
+  await recordOnlineStudentChange(tx, context, rows[0]);
   return json(201,{student:rows[0]});
  };
 }
@@ -160,13 +161,31 @@ function updateStudentRoute():TenantRoute {
     "lastName"=COALESCE(${lastName}, "lastName"),
     "dateOfBirth"=CASE WHEN ${body.dateOfBirth!==undefined} THEN ${dob??null}::date ELSE "dateOfBirth" END,
     "campusId"=CASE WHEN ${body.campusId!==undefined} THEN ${campusId}::uuid ELSE "campusId" END,
-    "updatedAt"=now()
+    "syncVersion"="syncVersion"+1, "updatedAt"=now()
    WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL
    RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","createdAt","updatedAt"
   `;
-  return rows.length?json(200,{student:rows[0]}):json(404,{error:"Élève introuvable."});
+  if(!rows.length)return json(404,{error:"Élève introuvable."});
+  await recordOnlineStudentChange(tx, context, rows[0]);
+  return json(200,{student:rows[0]});
  };
 }
+function deleteStudentRoute():TenantRoute {
+ return async(request,context,tx)=>{
+  if(request.method!=="DELETE")return json(405,{error:"Méthode non autorisée."},{Allow:"DELETE"});
+  if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
+  const id=pathId(request);if(!id)return json(400,{error:"Identifiant d’élève invalide."});
+  const rows=await tx.$queryRaw<StudentRow[]> `
+   UPDATE public."Student" SET "deletedAt"=now(), "syncVersion"="syncVersion"+1, "updatedAt"=now()
+   WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL
+   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","syncVersion","createdAt","updatedAt"
+  `;
+  if(!rows.length)return json(404,{error:"Élève introuvable."});
+  await recordOnlineStudentChange(tx, context, rows[0], true);
+  return json(200,{deleted:true,id:rows[0].id,syncVersion:rows[0].syncVersion});
+ };
+}
+
 function listGuardiansRoute():TenantRoute {
  return async(request,context,tx)=>{
   if(request.method!=="GET")return json(405,{error:"Méthode non autorisée."},{Allow:"GET"});
@@ -224,6 +243,7 @@ export function createStudentRouteHandlers(auth:Pick<AuthHttpService,"authentica
   list:protect(["student.read"],listStudentsRoute()),
   create:protect(["student.create"],createStudentRoute()),
   update:protect(["student.update"],updateStudentRoute()),
+  delete:protect(["student.delete"],deleteStudentRoute()),
   listGuardians:protect(["guardian.read"],listGuardiansRoute()),
   createGuardian:protect(["guardian.create"],createGuardianRoute()),
  };
