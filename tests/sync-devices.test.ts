@@ -35,6 +35,9 @@ test("new device registration is tenant-bound and audited",async()=>{
  const f=fixture(),r=await f.handlers.register(req("POST",undefined,body));assert.equal(r.status,201);
  const i=f.queries.findIndex(x=>x.includes('INSERT INTO public."Device"'));assert.ok(f.values[i].includes(principal.organizationId));assert.ok(f.values[i].includes(principal.membershipId));
  assert.ok(f.queries.some(x=>x.includes('INSERT INTO public."AuditEvent"')));assert.ok(f.queries.some(x=>x.includes("FOR UPDATE")));
+ const locks=f.queries.filter(x=>x.includes("pg_advisory_xact_lock"));assert.equal(locks.length,2);
+ assert.ok(f.values[f.queries.indexOf(locks[0])].includes(principal.membershipId));
+ assert.ok(f.values[f.queries.indexOf(locks[1])].includes(body.deviceKey));
 });
 test("same device registration is idempotent and refreshes lastSeenAt without duplicate audit",async()=>{
  const f=fixture({existing:{...device,membershipId:principal.membershipId}}),r=await f.handlers.register(req("POST",undefined,body));assert.equal(r.status,200);
