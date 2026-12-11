@@ -1,5 +1,17 @@
 -- Seed a stable, global, read-only permission catalogue. Tenant runtime roles
 -- receive SELECT only; permissions are never editable by school administrators.
+--
+-- The dedicated migrator receives a narrowly scoped, transaction-local INSERT
+-- policy for this seed only. The policy is removed before the migration commits,
+-- so no application or later migration session retains catalogue write access.
+BEGIN;
+
+CREATE POLICY "Permission_catalog_migration_insert"
+  ON public."Permission"
+  FOR INSERT
+  TO klarysmart_migrator
+  WITH CHECK (true);
+
 INSERT INTO public."Permission" ("id", "key", "description")
 VALUES
   ('61000000-0000-4000-8000-000000000001', 'organization.read', 'Consulter les paramètres de l’établissement.'),
@@ -68,3 +80,7 @@ VALUES
   ('61000000-0000-4000-8000-000000000064', 'sync.push', 'Envoyer des changements de synchronisation.'),
   ('61000000-0000-4000-8000-000000000065', 'sync.pull', 'Récupérer les changements de synchronisation.')
 ON CONFLICT ("key") DO NOTHING;
+
+DROP POLICY "Permission_catalog_migration_insert" ON public."Permission";
+
+COMMIT;
