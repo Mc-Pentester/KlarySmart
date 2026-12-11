@@ -128,7 +128,11 @@ BEGIN
      OR has_table_privilege(current_user, 'public."User"', 'UPDATE')
      OR has_table_privilege(current_user, 'public."User"', 'DELETE')
      OR has_table_privilege(current_user, 'public."Permission"', 'INSERT')
-     OR has_table_privilege(current_user, 'public."Organization"', 'DELETE') THEN
+     OR has_table_privilege(current_user, 'public."Organization"', 'DELETE')
+     OR has_table_privilege(current_user, 'public."SyncInboxOperation"', 'DELETE')
+     OR NOT has_table_privilege(current_user, 'public."SyncInboxOperation"', 'SELECT')
+     OR NOT has_table_privilege(current_user, 'public."SyncInboxOperation"', 'INSERT')
+     OR NOT has_table_privilege(current_user, 'public."SyncInboxOperation"', 'UPDATE') THEN
     RAISE EXCEPTION 'Runtime role has an excessive table privilege';
   END IF;
 END $runtime$;
