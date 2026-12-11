@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { IndexedDbSyncClientStore, PwaSyncClient, startPwaSync, SyncHttpError } from "@/src/sync/client";
 
 type SyncState = "idle" | "synced" | "auth-required" | "offline" | "error";
@@ -8,6 +9,8 @@ type SyncState = "idle" | "synced" | "auth-required" | "offline" | "error";
 export function PwaRegister() {
   const [online, setOnline] = useState(true);
   const [syncState, setSyncState] = useState<SyncState>("idle");
+  const pathname = usePathname();
+  const previousPath = useRef<string | null>(null);
 
   useEffect(() => {
     const update = () => {
