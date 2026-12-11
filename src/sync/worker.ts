@@ -6,6 +6,8 @@ const MAX_BATCH = 25;
 
 type InboxOperation = {
   id: string;
+  idempotencyKey: string;
+  payloadHash: string;
   organizationId: string;
   deviceId: string;
   membershipId: string;
@@ -89,6 +91,33 @@ async function fail(tx: TenantTransaction, operation: InboxOperation, reason: st
   await audit(tx, operation, "sync.operation.rejected", reason);
 }
 
+async function recordStudentChange(tx: TenantTransaction, operation: InboxOperation): Promise<void> {
+  const payload = parseStudentCreate(operation.payload);
+  if (!payload) throw new Error("Validated student payload unexpectedly became invalid.");
+  const syncOperationId = randomUUID();
+  await tx.$queryRaw`
+    INSERT INTO public."SyncOperation"
+      ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType", "status", "receivedAt", "completedAt")
+    VALUES (
+      ${syncOperationId}::uuid, ${operation.organizationId}::uuid, ${operation.deviceId}::uuid,
+      ${operation.idempotencyKey}, ${operation.payloadHash}, 'PUSH'::"SyncOperationType",
+      'COMPLETED'::"SyncOperationStatus", now(), now()
+    )
+  `;
+  await tx.$queryRaw`
+    INSERT INTO public."SyncChange"
+      ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
+    VALUES (
+      ${randomUUID()}::uuid, ${operation.organizationId}::uuid, ${syncOperationId}::uuid,
+      'student', ${operation.aggregateId}, 1,
+      jsonb_build_object('student', jsonb_build_object(
+        'id', ${operation.aggregateId}, 'admissionNumber', ${payload.admissionNumber},
+        'firstName', ${payload.firstName}, 'lastName', ${payload.lastName},
+        'dateOfBirth', ${payload.dateOfBirth}, 'campusId', ${payload.campusId}, 'status', 'ACTIVE'
+      )), now()
+    )
+  `;
+}
 async function applyStudentCreate(tx: TenantTransaction, operation: InboxOperation): Promise<string | null> {
   if (operation.sequence !== 1 || operation.baseVersion !== 0) return "VERSION_CONFLICT";
   const payload = parseStudentCreate(operation.payload);
@@ -158,7 +187,7 @@ export async function processSyncInboxBatch(
           set_config('app.current_session_id', '', true)
       `;
       const rows = await tx.$queryRaw<InboxOperation[]>`
-        SELECT inbox."id", inbox."organizationId", inbox."deviceId",
+        SELECT inbox."id", inbox."idempotencyKey", inbox."payloadHash", inbox."organizationId",
           device."membershipId", membership."userId" AS "actorUserId",
           (device."revokedAt" IS NULL) AS "deviceActive",
           (membership."status" = 'ACTIVE' AND organization."status" = 'ACTIVE') AS "membershipActive",
@@ -217,6 +246,7 @@ export async function processSyncInboxBatch(
         return "failed" as const;
       }
 
+      await recordStudentChange(tx, operation);
       await tx.$queryRaw`
         UPDATE public."SyncInboxOperation" SET "status" = 'COMPLETED'::"SyncOperationStatus"
         WHERE "organizationId" = ${organizationId}::uuid AND "id" = ${operation.id}::uuid
