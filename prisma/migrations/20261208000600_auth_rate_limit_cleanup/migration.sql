@@ -28,5 +28,29 @@ BEGIN
 END
 $function$;
 ALTER FUNCTION public.auth_consume_login_attempt(text, timestamptz) OWNER TO klarysmart_auth_definer;
+
+-- The function owner applies its own ACL after the ownership transfer.
+SET ROLE klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.auth_consume_login_attempt(text, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.auth_consume_login_attempt(text, timestamptz) TO klarysmart_auth_service;
+RESET ROLE;
+
+DO $rate_limit_cleanup_acl$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+      FROM pg_proc p
+      CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+     WHERE p.oid = 'public.auth_consume_login_attempt(text,timestamp with time zone)'::regprocedure
+       AND a.grantee = 0
+       AND a.privilege_type = 'EXECUTE'
+  )
+     OR NOT has_function_privilege('klarysmart_auth_service',
+          'public.auth_consume_login_attempt(text,timestamp with time zone)', 'EXECUTE')
+     OR (SELECT pg_get_userbyid(proowner) FROM pg_proc
+          WHERE oid = 'public.auth_consume_login_attempt(text,timestamp with time zone)'::regprocedure)
+          <> 'klarysmart_auth_definer' THEN
+    RAISE EXCEPTION 'Authentication rate-limit cleanup function ACL/owner contract is incomplete';
+  END IF;
+END
+$rate_limit_cleanup_acl$;
