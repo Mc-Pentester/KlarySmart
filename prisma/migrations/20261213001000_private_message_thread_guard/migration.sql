@@ -48,6 +48,15 @@ GRANT USAGE ON SCHEMA public TO klarysmart_auth_definer;
 GRANT SELECT ON public."MembershipRole", public."Role",
   public."RolePermission", public."Permission" TO klarysmart_auth_definer;
 
+-- Create the trigger while the migrator still owns the new function and has
+-- its default EXECUTE right. Ownership transfer and PUBLIC revocation follow.
+DROP TRIGGER IF EXISTS "SchoolMessageThread_guard_update"
+  ON public."SchoolMessageThread";
+CREATE TRIGGER "SchoolMessageThread_guard_update"
+  BEFORE UPDATE ON public."SchoolMessageThread"
+  FOR EACH ROW
+  EXECUTE FUNCTION public.guard_school_message_thread_update();
+
 ALTER FUNCTION public.guard_school_message_thread_update()
   OWNER TO klarysmart_auth_definer;
 
@@ -55,13 +64,6 @@ ALTER FUNCTION public.guard_school_message_thread_update()
 SET ROLE klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.guard_school_message_thread_update() FROM PUBLIC;
 RESET ROLE;
-
-DROP TRIGGER IF EXISTS "SchoolMessageThread_guard_update"
-  ON public."SchoolMessageThread";
-CREATE TRIGGER "SchoolMessageThread_guard_update"
-  BEFORE UPDATE ON public."SchoolMessageThread"
-  FOR EACH ROW
-  EXECUTE FUNCTION public.guard_school_message_thread_update();
 
 REVOKE UPDATE ON public."SchoolMessageThread" FROM klarysmart_runtime;
 GRANT UPDATE ("status", "updatedAt")
