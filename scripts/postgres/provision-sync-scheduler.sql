@@ -30,5 +30,6 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
   WHERE organization."status" = 'ACTIVE'::public."OrganizationStatus"
   ORDER BY organization."id"
 $$;
+GRANT USAGE ON SCHEMA public TO klarysmart_sync_scheduler;
 REVOKE ALL ON FUNCTION public.list_active_sync_organizations() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.list_active_sync_organizations() TO klarysmart_sync_scheduler;
