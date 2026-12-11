@@ -35,7 +35,7 @@ function fixture(options: { aggregateType?: string; sequence?: number; baseVersi
       if (query.includes('FROM public."Campus"')) return [{ id: "campus" }] as T;
       if (query.includes('INSERT INTO public."Student"')) { inserted++; return [] as T; }
       if (query.includes('UPDATE public."SyncInboxOperation" SET "status"')) {
-        status = String(params[0]); pending = false; return [] as T;
+        status = query.includes("'COMPLETED'") ? "COMPLETED" : "FAILED"; pending = false; return [] as T;
       }
       if (query.includes('INSERT INTO public."AuditEvent"')) return [] as T;
       throw new Error("Unexpected SQL: " + query);
