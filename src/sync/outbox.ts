@@ -197,7 +197,7 @@ export class SyncOutbox {
 }
 
 const DB_NAME = "klarysmart-sync";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_NAME = "outbox";
 
 export class IndexedDbSyncQueueStore implements SyncQueueStore {
