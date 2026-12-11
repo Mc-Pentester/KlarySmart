@@ -11,7 +11,10 @@ export interface LocalStudent {
   status: string;
   syncVersion: number;
 }
-interface ClientState { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean }
+interface ClientState {
+  deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean;
+  awaiting?: Array<{ aggregateId: string; version: number }>;
+}
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 export interface SyncClientStore {
   state(): Promise<ClientState | null>;
@@ -27,7 +30,7 @@ export interface SyncChange {
 }
 export interface SyncSummary {
   registered: boolean; snapshotApplied: boolean; pushed: number; blocked: number;
-  retried: number; pulled: number; pages: number; hasMore: boolean;
+  retried: number; pulled: number; pages: number; hasMore: boolean; serverPending: number;
 }
 export class SyncHttpError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
@@ -281,6 +284,7 @@ export class PwaSyncClient {
       state = { ...state, cursor: snapshot.cursor, initialized: true }; await this.store.saveState(state);
       snapshotApplied = true;
     }
+    const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
       try {
         const result = await this.json<{ accepted: number; operations: Array<{ idempotencyKey: string }> }>("/api/school/sync/push", {
@@ -288,13 +292,19 @@ export class PwaSyncClient {
             aggregateId: entry.aggregateId, operationKind: entry.operationKind, sequence: entry.sequence,
             baseVersion: entry.baseVersion, payload: entry.payload }],
         });
-        return result.accepted === 1 ? { status: "accepted" as const, serverVersion: entry.sequence } : { status: "retry" as const, code: "PUSH_NOT_ACCEPTED" };
+        if (result.accepted === 1) {
+          acceptedForPull.push({ aggregateId: entry.aggregateId, version: entry.sequence });
+          return { status: "accepted" as const, serverVersion: entry.sequence };
+        }
+        return { status: "retry" as const, code: "PUSH_NOT_ACCEPTED" };
       } catch (error) {
         if (error instanceof SyncHttpError && error.status >= 400 && error.status < 500 && error.status !== 429 && error.status !== 401)
           return { status: "conflict" as const, code: error.code };
         return { status: "retry" as const, code: error instanceof SyncHttpError ? error.code : "PUSH_FAILED" };
       }
     });
+    const awaiting = new Map((state.awaiting ?? []).map(item => [item.aggregateId + ":" + item.version, item]));
+    for (const item of acceptedForPull) awaiting.set(item.aggregateId + ":" + item.version, item);
     let pulled = 0, pages = 0, hasMore = false;
     let cursor = state.cursor;
     do {
@@ -303,13 +313,18 @@ export class PwaSyncClient {
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
         throw new Error("Réponse Pull invalide.");
+      for (const change of page.changes) {
+        for (const [key, item] of awaiting) {
+          if (item.aggregateId === change.entityId && change.changeVersion >= item.version) awaiting.delete(key);
+        }
+      }
       await this.store.applyChanges(page.changes, page.nextCursor);
       cursor = page.nextCursor; pulled += page.changes.length; pages++; hasMore = page.hasMore;
       if (pages >= 50 && hasMore) break;
     } while (hasMore);
-    state = { ...state, cursor }; await this.store.saveState(state);
+    state = { ...state, cursor, awaiting: [...awaiting.values()] }; await this.store.saveState(state);
     return { registered: wasRegistered || !!state.deviceId, snapshotApplied, pushed: push.accepted,
-      blocked: push.blocked, retried: push.retried, pulled, pages, hasMore };
+      blocked: push.blocked, retried: push.retried, pulled, pages, hasMore, serverPending: awaiting.size };
   }
 }
 
