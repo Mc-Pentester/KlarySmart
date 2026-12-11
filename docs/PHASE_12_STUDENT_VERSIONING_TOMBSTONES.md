@@ -63,3 +63,12 @@ La migration IndexedDB met à niveau les opérations déjà présentes dans l'ou
 - La lecture des responsables d'un élève et l'ajout d'un responsable refusent également un élève supprimé logiquement.
 - La modification en ligne ne peut plus cibler un élève supprimé.
 - Cette correction ne raccorde pas encore les mutations CRUD en ligne au journal `SyncOperation/SyncChange`; ce raccordement reste le prochain lot bloquant.
+
+
+## Journal transactionnel du CRUD en ligne — lot complémentaire
+
+- Les créations, modifications et suppressions logiques effectuées depuis les routes HTTP écrivent désormais `SyncOperation` et `SyncChange` dans la même transaction que la mutation de l'élève.
+- Les modifications et suppressions incrémentent `Student.syncVersion`; la suppression conserve un tombstone minimal sans PII.
+- `SyncOperation.deviceId` devient nullable pour représenter une mutation d'origine serveur sans fabriquer un appareil client. Les opérations issues d'un appareil gardent leur clé étrangère.
+- La route HTTP `DELETE /api/school/students/:studentId` utilise la permission existante `student.archive`, cohérente avec le catalogue des permissions. Le worker utilise la même permission pour les suppressions synchronisées.
+- La pagination concurrente de Pull, le snapshot initial et l'intégration PostgreSQL du worker réel restent à traiter.
