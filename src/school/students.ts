@@ -163,7 +163,7 @@ function updateStudentRoute():TenantRoute {
     "campusId"=CASE WHEN ${body.campusId!==undefined} THEN ${campusId}::uuid ELSE "campusId" END,
     "syncVersion"="syncVersion"+1, "updatedAt"=now()
    WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL
-   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","createdAt","updatedAt"
+   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","syncVersion","createdAt","updatedAt"
   `;
   if(!rows.length)return json(404,{error:"Élève introuvable."});
   await recordOnlineStudentChange(tx, context, rows[0]);
