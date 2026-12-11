@@ -69,3 +69,20 @@ Route : `POST /api/school/sync/push`.
 - Les opérations inconnues, versions non prises en charge, doublons d'identifiant/numéro d'admission, campus invalide, permission révoquée ou appareil/adhésion inactif passent à `FAILED`; elles ne sont jamais rejouées automatiquement. Chaque rejet et chaque application produit un événement d'audit.
 - L'application métier et le passage à `COMPLETED` sont atomiques. Une panne avant commit laisse l'opération `PENDING` pour une reprise sûre.
 - Limite actuelle : pas encore de mise à jour d'élève, de Pull API, de résolution humaine ni de déclencheur/ordonnanceur déployé. Cette fonction est un worker invocable côté serveur, pas un service d'arrière-plan automatiquement actif.
+
+
+## API Pull authentifiée — première tranche
+
+Route : `POST /api/school/sync/pull`.
+
+- Authentification par la session existante et contexte tenant dérivé côté serveur; l'identifiant d'établissement n'est jamais accepté depuis le corps.
+- Vérification des permissions persistées `sync.pull` **et** `student.read`; la permission de synchronisation seule ne donne pas accès aux données des élèves.
+- L'appareil doit être actif et appartenir à l'adhésion authentifiée. Les requêtes sont same-origin, JSON strict, corps limité à 8 Kio et page limitée à 100 changements.
+- Le worker écrit le journal `SyncOperation` + `SyncChange` dans la même transaction que la création de l'élève et la finalisation de l'opération inbox. Aucun changement ne peut donc être visible dans Pull sans sa mutation métier correspondante.
+- Le flux initial ne publie que les changements d'élèves explicitement supportés; les autres types d'entités sont exclus plutôt que renvoyés de manière générique.
+- Pagination déterministe par le couple `createdAt` / `id`, avec curseur signé HMAC-SHA-256 lié à l'établissement et à l'appareil. Les curseurs modifiés ou réutilisés sur un autre établissement/appareil sont rejetés. Les reprises avec le même curseur sont idempotentes et ne consomment pas une position serveur.
+- Le secret serveur `SYNC_CURSOR_SECRET` doit contenir au moins 32 octets. Générer une valeur avec `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`, puis la définir uniquement dans l'environnement serveur. En son absence ou s'il est trop court, Pull répond 503 et échoue fermé.
+- Le curseur est stable tant que la clé de signature ne change pas. Une rotation de `SYNC_CURSOR_SECRET` invalide les anciens curseurs; les clients doivent alors redémarrer leur rattrapage depuis le curseur initial.
+- Aucun endpoint de lecture ne renvoie les payloads inbox en attente, les erreurs internes ou les données d'autres tenants.
+
+**Limites restantes :** Pull ne fournit pas encore de snapshot initial complet ni de tombstones pour suppressions; le worker n'est pas encore déclenché automatiquement. L'adaptateur de domaine livré reste limité à la création d'élève.
