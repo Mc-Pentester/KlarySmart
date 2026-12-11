@@ -77,6 +77,9 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     assert.equal("firstName" in (tombstone?.tombstone ?? {}), false);
     assert.equal("admissionNumber" in (tombstone?.tombstone ?? {}), false);
   } finally {
+    await admin.$executeRaw`DELETE FROM public."MembershipRole" WHERE "organizationId"=${organizationId}::uuid`;
+    await admin.$executeRaw`DELETE FROM public."RolePermission" WHERE "roleId"=${roleId}::uuid`;
+    await admin.$executeRaw`DELETE FROM public."Role" WHERE "id"=${roleId}::uuid`;
     await admin.$executeRaw`DELETE FROM public."Organization" WHERE "id"=${organizationId}::uuid`;
     await admin.$executeRaw`DELETE FROM public."User" WHERE "id"=${userId}::uuid`;
     await admin.$disconnect();
