@@ -112,7 +112,9 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       const tx = db.transaction(["students", "sync-meta"], "readwrite");
       const store = tx.objectStore("students"); store.clear();
       for (const row of encrypted) store.put(row);
-      tx.objectStore("sync-meta").put({ id: "state", value: { ...(undefined as unknown as ClientState), cursor, initialized: true } });
+      const meta = tx.objectStore("sync-meta");
+      const get = meta.get("state");
+      get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor, initialized: true } });
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
   }
