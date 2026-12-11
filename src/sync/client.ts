@@ -203,7 +203,7 @@ export class PwaSyncClient {
         });
         return result.accepted === 1 ? { status: "accepted" as const, serverVersion: entry.sequence } : { status: "retry" as const, code: "PUSH_NOT_ACCEPTED" };
       } catch (error) {
-        if (error instanceof SyncHttpError && error.status >= 400 && error.status < 500 && error.status !== 429)
+        if (error instanceof SyncHttpError && error.status >= 400 && error.status < 500 && error.status !== 429 && error.status !== 401)
           return { status: "conflict" as const, code: error.code };
         return { status: "retry" as const, code: error instanceof SyncHttpError ? error.code : "PUSH_FAILED" };
       }
