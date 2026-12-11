@@ -240,6 +240,13 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   };
   const online = () => { void run(); };
   target.addEventListener("online", online);
+  target.addEventListener("focus", online);
+  target.addEventListener("klarysmart:sync", online as EventListener);
   void run();
-  return () => { stopped = true; target.removeEventListener("online", online); };
+  return () => {
+    stopped = true;
+    target.removeEventListener("online", online);
+    target.removeEventListener("focus", online);
+    target.removeEventListener("klarysmart:sync", online as EventListener);
+  };
 }
