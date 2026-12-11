@@ -42,7 +42,7 @@ function fixture(options: { allowed?: boolean; deviceActive?: boolean; recentCou
       }
       if (sql.includes('COUNT(*)::int AS count') && sql.includes('FROM public."SyncInboxOperation"')) return [{ count: options.recentCount ?? 0 }] as T;
       if (sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"idempotencyKey" = ?')) {
-        return stored.filter((row) => row.idempotencyKey === params[1]) as T;
+        return stored.filter((row) => row.idempotencyKey === params[2]) as T;
       }
       if (sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"aggregateType" = ?')) {
         return stored.filter((row) => row.aggregateType === params[1] &&
