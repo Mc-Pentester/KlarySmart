@@ -83,4 +83,21 @@ ON CONFLICT ("key") DO NOTHING;
 
 DROP POLICY "Permission_catalog_migration_insert" ON public."Permission";
 
+-- Preserve the migrator contract after the RLS-protected catalogue seed.
+-- This checkpoint localizes any ACL regression to this migration rather than
+-- allowing the next CREATE TABLE to fail with an opaque schema error.
+DO $schema_acl_contract$
+DECLARE
+  v_acl aclitem[];
+BEGIN
+  IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
+     OR NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
+    SELECT nspacl INTO v_acl FROM pg_namespace WHERE nspname = 'public';
+    RAISE EXCEPTION
+      'Migration principal % lost USAGE/CREATE on public after permission catalogue seed; session_user=%, ACL=%',
+      current_user, session_user, v_acl;
+  END IF;
+END
+$schema_acl_contract$;
+
 COMMIT;
