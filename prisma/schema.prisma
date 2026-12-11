@@ -229,7 +229,7 @@ model SyncInboxOperation {
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   device          Device @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Cascade)
   @@unique([organizationId, id])
-  @@unique([organizationId, idempotencyKey])
+  @@unique([organizationId, deviceId, idempotencyKey])
   @@unique([organizationId, aggregateType, aggregateId, sequence])
   @@index([organizationId, status, receivedAt])
   @@index([organizationId, deviceId, receivedAt])
