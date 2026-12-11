@@ -76,7 +76,7 @@ export function PwaRegister() {
         stopSync = startPwaSync(client, window, (summary) => {
           if (disposed) return;
           if (summary.blocked > 0) setSyncState("blocked");
-          else if (summary.pushed > 0) setSyncState("queued");
+          else if (summary.serverPending > 0) setSyncState("queued");
           else if (summary.retried > 0 || summary.hasMore) setSyncState("pending");
           else setSyncState("synced");
         }, (error) => {
