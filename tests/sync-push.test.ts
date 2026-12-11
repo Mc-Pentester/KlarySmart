@@ -142,6 +142,8 @@ test("aggregate sequence reuse under another key returns conflict", async () => 
 test("invalid batches, oversized payloads, cross-origin writes and inactive devices are rejected", async () => {
   assert.equal((await fixture().handler(request({ ...pushBody(), unexpected: true }))).status, 400);
   assert.equal((await fixture().handler(request(pushBody([{ ...operation, sequence: 0 }])))).status, 400);
+  assert.equal((await fixture().handler(request(pushBody([{ ...operation, sequence: 2_147_483_648 }])))).status, 400);
+  assert.equal((await fixture().handler(request(pushBody([{ ...operation, baseVersion: 2_147_483_648 }])))).status, 400);
   assert.equal((await fixture().handler(request(pushBody([{ ...operation, payload: { note: "x".repeat(70_000) } }])))).status, 400);
   assert.equal((await fixture().handler(request(pushBody(), "https://attacker.example"))).status, 403);
   assert.equal((await fixture({ deviceActive: false }).handler(request(pushBody()))).status, 403);
