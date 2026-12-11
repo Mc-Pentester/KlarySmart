@@ -168,7 +168,7 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
   const lockKeys = new Set<string>();
   for (const op of parsed.operations) {
     lockKeys.add(context.organizationId + ":sync:device:" + parsed.deviceId);
-    lockKeys.add(context.organizationId + ":sync:idem:" + op.idempotencyKey);
+    lockKeys.add(context.organizationId + ":sync:device-idem:" + parsed.deviceId + ":" + op.idempotencyKey);
     lockKeys.add(context.organizationId + ":sync:sequence:" + op.aggregateType + ":" + op.aggregateId + ":" + op.sequence);
   }
   for (const key of [...lockKeys].sort()) {
@@ -181,6 +181,7 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
       SELECT "id", "payloadHash", "aggregateType", "aggregateId", "sequence", "baseVersion", "status"
       FROM public."SyncInboxOperation"
       WHERE "organizationId" = ${context.organizationId}::uuid
+        AND "deviceId" = ${parsed.deviceId}::uuid
         AND "idempotencyKey" = ${op.idempotencyKey}
       FOR UPDATE
     `;
