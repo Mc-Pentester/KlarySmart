@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
-const source = await readFile(join(process.cwd(), "public", "sw.js"), "utf8");
+const source = readFileSync(join(process.cwd(), "public", "sw.js"), "utf8");
 function createWorker(fetchImpl: (request: Request) => Promise<Response>) {
   const listeners = new Map<string, (event: any) => void>(), entries = new Map<string, Response>(), names = new Set(["klarysmart-static-old"]);
   const cache = {
