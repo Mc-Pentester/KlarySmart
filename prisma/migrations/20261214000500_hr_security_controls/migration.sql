@@ -3,14 +3,21 @@ INSERT INTO public."Permission"("id","key","description")
 VALUES ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9090','staff.payroll.settle','Enregistrer le règlement administratif d’une paie approuvée.')
 ON CONFLICT ("key") DO NOTHING;
 
--- Preserve the existing Direction/administrator workflow after introducing the
--- dedicated settlement permission; narrower custom roles are not broadened.
+-- Backfill the full payroll permission set for existing Direction roles.
+-- Custom roles are not broadened: they must be explicitly configured by the school.
 INSERT INTO public."RolePermission"("roleId","permissionId")
-SELECT rp."roleId", settle."id"
-FROM public."RolePermission" rp
-JOIN public."Role" role ON role."id"=rp."roleId" AND role."key"='direction'
-JOIN public."Permission" approve ON approve."id"=rp."permissionId" AND approve."key"='staff.payroll.approve'
-JOIN public."Permission" settle ON settle."key"='staff.payroll.settle'
+SELECT role."id", permission."id"
+FROM public."Role" role
+JOIN public."Permission" permission
+  ON permission."key" = ANY(ARRAY[
+    'staff.payroll.read',
+    'staff.payroll.profile.manage',
+    'staff.payroll.rules.manage',
+    'staff.payroll.run',
+    'staff.payroll.approve',
+    'staff.payroll.settle'
+  ]::text[])
+WHERE role."key"='direction' AND role."organizationId" IS NOT NULL
 ON CONFLICT DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.guard_payroll_run_transition() RETURNS trigger LANGUAGE plpgsql AS $$
