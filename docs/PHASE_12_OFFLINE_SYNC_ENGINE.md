@@ -41,3 +41,20 @@ Construire la première brique exécutable du moteur de synchronisation côté c
 - Toute altération du ciphertext est rejetée par AES-GCM.
 - Les payloads non-objets, non sérialisables ou supérieurs à 64 Kio sont refusés.
 - La destruction de la clé rend les anciennes données chiffrées irrécupérables.
+
+
+## API Push authentifiée — première tranche
+
+Route : `POST /api/school/sync/push`.
+
+- Authentification par le cookie de session existant; le middleware recharge et valide l'utilisateur, l'établissement et l'adhésion active depuis la base.
+- Permission persistée `sync.push` vérifiée dans la transaction tenant.
+- L'identifiant d'appareil reçu est seulement un sélecteur : le serveur vérifie qu'il appartient à l'adhésion authentifiée et qu'il n'est pas révoqué.
+- Requête same-origin, JSON strict, lot de 1 à 25 opérations, corps limité à 256 Kio, payload individuel limité à 64 Kio.
+- Chaque opération exige une clé d'idempotence UUID, un type d'agrégat, un UUID d'agrégat, une séquence positive, une version de base non négative et un payload objet.
+- SHA-256 du JSON canonique; les propriétés d'objet sont triées afin qu'un changement d'ordre des clés ne crée pas un faux conflit.
+- Verrous transactionnels PostgreSQL, triés de manière stable, pour sérialiser les clés d'idempotence et les séquences d'agrégat. Les collisions de contenu renvoient 409; les répétitions identiques sont reconnues sans nouvel insert.
+- Inbox dédiée `SyncInboxOperation`, avec RLS tenant forcée, contrainte d'unicité et audit de chaque nouvelle opération. Le lot est validé avant insertion afin qu'un conflit ne produise pas de demi-lot.
+- Réponse 202 = opération durablement mise en attente (`PENDING`), pas confirmation d'application métier.
+
+**Limite fonctionnelle explicite :** cette tranche sécurise l'authentification, l'autorisation, l'acceptation durable et l'idempotence du transport. Elle ne modifie pas encore les dossiers élèves, présences, notes, finances ou autres données métier. Un worker/dispatch et des adaptateurs par domaine devront contrôler la version de base, les règles métier, les droits fins et l'audit avant toute application. Aucune donnée n'est appliquée automatiquement par cette route.
