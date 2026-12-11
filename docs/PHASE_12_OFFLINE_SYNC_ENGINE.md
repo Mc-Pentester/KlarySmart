@@ -50,7 +50,7 @@ Route : `POST /api/school/sync/push`.
 - Authentification par le cookie de session existant; le middleware recharge et valide l'utilisateur, l'établissement et l'adhésion active depuis la base.
 - Permission persistée `sync.push` vérifiée dans la transaction tenant.
 - L'identifiant d'appareil reçu est seulement un sélecteur : le serveur vérifie qu'il appartient à l'adhésion authentifiée et qu'il n'est pas révoqué.
-- Requête same-origin, JSON strict, lot de 1 à 25 opérations, corps limité à 256 Kio, payload individuel limité à 64 Kio.
+- Requête same-origin, JSON strict, lot de 1 à 25 opérations, corps limité à 256 Kio, payload individuel limité à 64 Kio et 250 nouvelles opérations maximum par appareil sur 5 minutes. Les répétitions idempotentes ne consomment pas ce quota.
 - Chaque opération exige une clé d'idempotence UUID, un type d'agrégat, un UUID d'agrégat, une séquence positive, une version de base non négative et un payload objet.
 - SHA-256 du JSON canonique; les propriétés d'objet sont triées afin qu'un changement d'ordre des clés ne crée pas un faux conflit.
 - Verrous transactionnels PostgreSQL, triés de manière stable, pour sérialiser les clés d'idempotence et les séquences d'agrégat. Les collisions de contenu renvoient 409; les répétitions identiques sont reconnues sans nouvel insert.
