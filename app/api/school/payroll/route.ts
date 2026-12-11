@@ -1,0 +1,4 @@
+import {handleStaffPayrollList,handleStaffPayrollProfile,handleStaffPayrollRules,handleStaffPayrollGenerate} from "@/src/server/runtime";
+export const runtime="nodejs";export const dynamic="force-dynamic";
+export async function GET(r:Request){return handleStaffPayrollList(r);}
+export async function POST(r:Request){const b=await r.clone().json().catch(()=>null);if(!b||typeof b!=="object"||Array.isArray(b)||typeof b.action!=="string")return Response.json({error:"Action de paie invalide."},{status:400});const{action,...payload}=b as Record<string,unknown>;const f=new Request(r.url,{method:"POST",headers:r.headers,body:JSON.stringify(payload)});switch(action){case"profile":return handleStaffPayrollProfile(f);case"rules":return handleStaffPayrollRules(f);case"generate":return handleStaffPayrollGenerate(f);default:return Response.json({error:"Action de paie inconnue."},{status:400});}}
