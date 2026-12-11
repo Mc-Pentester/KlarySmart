@@ -35,7 +35,7 @@ export type SyncWorkerResult = {
   failed: number;
 };
 
-function parseStudentCreate(payload: unknown): StudentPayload | null {
+function parseStudentData(payload: unknown): StudentPayload | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const body = payload as Record<string, unknown>;
   const allowed = ["admissionNumber", "firstName", "lastName", "dateOfBirth", "campusId"];
@@ -91,9 +91,13 @@ async function fail(tx: TenantTransaction, operation: InboxOperation, reason: st
   await audit(tx, operation, "sync.operation.rejected", reason);
 }
 
-async function recordStudentChange(tx: TenantTransaction, operation: InboxOperation): Promise<void> {
-  const payload = parseStudentCreate(operation.payload);
-  if (!payload) throw new Error("Validated student payload unexpectedly became invalid.");
+async function recordStudentChange(
+  tx: TenantTransaction,
+  operation: InboxOperation,
+  version: number,
+  payload: StudentPayload | null,
+  deleted = false,
+): Promise<void> {
   const syncOperationId = randomUUID();
   await tx.$queryRaw`
     INSERT INTO public."SyncOperation"
@@ -104,23 +108,40 @@ async function recordStudentChange(tx: TenantTransaction, operation: InboxOperat
       'COMPLETED'::"SyncOperationStatus", now(), now()
     )
   `;
+  if (deleted) {
+    // A tombstone intentionally contains no student PII.
+    await tx.$queryRaw`
+      INSERT INTO public."SyncChange"
+        ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
+      VALUES (
+        ${randomUUID()}::uuid, ${operation.organizationId}::uuid, ${syncOperationId}::uuid,
+        'student', ${operation.aggregateId}, ${version},
+        jsonb_build_object('tombstone', jsonb_build_object(
+          'id', ${operation.aggregateId}, 'version', ${version}, 'deletedAt', now()
+        )), now()
+      )
+    `;
+    return;
+  }
+  if (!payload) throw new Error("Student change payload is missing.");
   await tx.$queryRaw`
     INSERT INTO public."SyncChange"
       ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
     VALUES (
       ${randomUUID()}::uuid, ${operation.organizationId}::uuid, ${syncOperationId}::uuid,
-      'student', ${operation.aggregateId}, 1,
+      'student', ${operation.aggregateId}, ${version},
       jsonb_build_object('student', jsonb_build_object(
         'id', ${operation.aggregateId}, 'admissionNumber', ${payload.admissionNumber},
         'firstName', ${payload.firstName}, 'lastName', ${payload.lastName},
-        'dateOfBirth', ${payload.dateOfBirth}, 'campusId', ${payload.campusId}, 'status', 'ACTIVE'
+        'dateOfBirth', ${payload.dateOfBirth}, 'campusId', ${payload.campusId}, 'status', 'ACTIVE',
+        'syncVersion', ${version}
       )), now()
     )
   `;
 }
 async function applyStudentCreate(tx: TenantTransaction, operation: InboxOperation): Promise<string | null> {
   if (operation.sequence !== 1 || operation.baseVersion !== 0) return "VERSION_CONFLICT";
-  const payload = parseStudentCreate(operation.payload);
+  const payload = parseStudentData(operation.payload);
   if (!payload) return "INVALID_STUDENT_PAYLOAD";
 
   const duplicateId = await tx.$queryRaw<Array<{ id: string }>>`
@@ -160,6 +181,53 @@ async function applyStudentCreate(tx: TenantTransaction, operation: InboxOperati
     )
   `;
   return null;
+}
+
+async function applyStudentUpdate(tx: TenantTransaction, operation: InboxOperation): Promise<{reason:string|null; payload:StudentPayload|null; version:number}> {
+  if (operation.baseVersion < 1 || operation.sequence !== operation.baseVersion + 1) return {reason:"VERSION_CONFLICT",payload:null,version:0};
+  const payload = parseStudentData(operation.payload);
+  if (!payload) return {reason:"INVALID_STUDENT_PAYLOAD",payload:null,version:0};
+  if (payload.campusId) {
+    const campus = await tx.$queryRaw<Array<{id:string}>>`
+      SELECT "id" FROM public."Campus"
+      WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${payload.campusId}::uuid LIMIT 1
+    `;
+    if (!campus.length) return {reason:"CAMPUS_NOT_FOUND",payload:null,version:0};
+  }
+  const duplicate = await tx.$queryRaw<Array<{id:string}>>`
+    SELECT "id" FROM public."Student"
+    WHERE "organizationId" = ${operation.organizationId}::uuid
+      AND "admissionNumber" = ${payload.admissionNumber}
+      AND "id" <> ${operation.aggregateId}::uuid AND "deletedAt" IS NULL LIMIT 1
+  `;
+  if (duplicate.length) return {reason:"ADMISSION_NUMBER_ALREADY_USED",payload:null,version:0};
+  const updated = await tx.$queryRaw<Array<{syncVersion:number}>>`
+    UPDATE public."Student" SET
+      "admissionNumber" = ${payload.admissionNumber}, "firstName" = ${payload.firstName},
+      "lastName" = ${payload.lastName}, "dateOfBirth" = ${payload.dateOfBirth}::date,
+      "campusId" = ${payload.campusId}::uuid, "syncVersion" = "syncVersion" + 1, "updatedAt" = now()
+    WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${operation.aggregateId}::uuid
+      AND "syncVersion" = ${operation.baseVersion} AND "deletedAt" IS NULL
+    RETURNING "syncVersion"
+  `;
+  return updated.length === 1
+    ? {reason:null,payload,version:updated[0].syncVersion}
+    : {reason:"VERSION_CONFLICT",payload:null,version:0};
+}
+
+async function applyStudentDelete(tx: TenantTransaction, operation: InboxOperation): Promise<{reason:string|null;version:number}> {
+  if (operation.baseVersion < 1 || operation.sequence !== operation.baseVersion + 1 ||
+      !operation.payload || typeof operation.payload !== "object" || Array.isArray(operation.payload) ||
+      Object.keys(operation.payload as Record<string,unknown>).length !== 0) return {reason:"INVALID_DELETE_OPERATION",version:0};
+  const deleted = await tx.$queryRaw<Array<{syncVersion:number}>>`
+    UPDATE public."Student" SET "deletedAt" = now(), "syncVersion" = "syncVersion" + 1, "updatedAt" = now()
+    WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${operation.aggregateId}::uuid
+      AND "syncVersion" = ${operation.baseVersion} AND "deletedAt" IS NULL
+    RETURNING "syncVersion"
+  `;
+  return deleted.length === 1
+    ? {reason:null,version:deleted[0].syncVersion}
+    : {reason:"VERSION_CONFLICT_OR_ALREADY_DELETED",version:0};
 }
 
 /**
@@ -219,6 +287,14 @@ export async function processSyncInboxBatch(
         return "failed" as const;
       }
 
+      if (operation.aggregateType !== "student") {
+        await fail(tx, operation, "UNSUPPORTED_AGGREGATE_TYPE");
+        return "failed" as const;
+      }
+      const isCreate = operation.baseVersion === 0;
+      const isDelete = !isCreate && !!operation.payload && typeof operation.payload === "object" &&
+        !Array.isArray(operation.payload) && Object.keys(operation.payload as Record<string,unknown>).length === 0;
+      const permission = isCreate ? "student.create" : isDelete ? "student.delete" : "student.update";
       const grants = await tx.$queryRaw<Array<{ grantedCount: number }>>`
         SELECT COUNT(DISTINCT permission."key")::int AS "grantedCount"
         FROM public."MembershipRole" membership_role
@@ -228,25 +304,36 @@ export async function processSyncInboxBatch(
         JOIN public."Permission" permission ON permission."id" = role_permission."permissionId"
         WHERE membership_role."organizationId" = ${organizationId}::uuid
           AND membership_role."membershipId" = ${operation.membershipId}::uuid
-          AND permission."key" = 'student.create'
+          AND permission."key" = ${permission}
       `;
       if ((grants[0]?.grantedCount ?? 0) !== 1) {
-        await fail(tx, operation, "STUDENT_CREATE_PERMISSION_REVOKED");
+        await fail(tx, operation, "STUDENT_PERMISSION_REVOKED");
         return "failed" as const;
       }
 
-      if (operation.aggregateType !== "student") {
-        await fail(tx, operation, "UNSUPPORTED_AGGREGATE_TYPE");
-        return "failed" as const;
+      let reason: string | null = null;
+      let version = 0;
+      let payload: StudentPayload | null = null;
+      if (isCreate) {
+        reason = await applyStudentCreate(tx, operation);
+        version = 1;
+        payload = parseStudentData(operation.payload);
+      } else if (isDelete) {
+        const outcome = await applyStudentDelete(tx, operation);
+        reason = outcome.reason;
+        version = outcome.version;
+      } else {
+        const outcome = await applyStudentUpdate(tx, operation);
+        reason = outcome.reason;
+        version = outcome.version;
+        payload = outcome.payload;
       }
-
-      const reason = await applyStudentCreate(tx, operation);
       if (reason) {
         await fail(tx, operation, reason);
         return "failed" as const;
       }
 
-      await recordStudentChange(tx, operation);
+      await recordStudentChange(tx, operation, version, payload, isDelete);
       await tx.$queryRaw`
         UPDATE public."SyncInboxOperation" SET "status" = 'COMPLETED'::"SyncOperationStatus"
         WHERE "organizationId" = ${organizationId}::uuid AND "id" = ${operation.id}::uuid
