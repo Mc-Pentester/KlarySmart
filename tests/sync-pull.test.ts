@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createSyncPullHandler } from "../src/sync/pull.js";
+import { createSyncPullHandler, createSyncSnapshotHandler } from "../src/sync/pull.js";
 import type { AuthPrincipal } from "../src/auth/service.js";
 import type { TenantDatabase, TenantTransaction } from "../src/auth/tenant-context.js";
 
@@ -24,6 +24,8 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; deviceActiv
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
+      if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
+      if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
       if (sql.includes('FROM public."SyncChange"')) return rows as T;
       if (sql.includes('UPDATE public."Device" SET "lastSeenAt"')) return [] as T;
       throw new Error("Unexpected SQL: " + sql);
@@ -31,7 +33,7 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; deviceActiv
   };
   const database: TenantDatabase = { $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>) => callback(tx) };
   const auth = { async authenticate() { return principal; } };
-  return { handler: createSyncPullHandler(auth, database, options.secret ?? secret), queries, values };
+  return { handler: createSyncPullHandler(auth, database, options.secret ?? secret), snapshotHandler: createSyncSnapshotHandler(auth, database, options.secret ?? secret), queries, values };
 }
 
 function request(body: unknown, origin = "https://school.example.test") {
@@ -45,8 +47,8 @@ function request(body: unknown, origin = "https://school.example.test") {
 test("pull returns only tenant-scoped student changes with a signed opaque cursor", async () => {
   const createdAt = new Date("2026-12-11T16:00:00.000Z");
   const f = fixture([
-    { id: changeId, entityType: "student", entityId: "60000000-0000-4000-8000-000000000001", changeVersion: 1, metadata: { student: { firstName: "Marie" } }, createdAt },
-    { id: "80000000-0000-4000-8000-000000000002", entityType: "student", entityId: "60000000-0000-4000-8000-000000000002", changeVersion: 1, metadata: { student: { firstName: "Jean" } }, createdAt: new Date("2026-12-11T16:00:01.000Z") },
+    { id: changeId, sequence: 1n, entityType: "student", entityId: "60000000-0000-4000-8000-000000000001", changeVersion: 1, metadata: { student: { firstName: "Marie" } }, createdAt },
+    { id: "80000000-0000-4000-8000-000000000002", sequence: 2n, entityType: "student", entityId: "60000000-0000-4000-8000-000000000002", changeVersion: 1, metadata: { student: { firstName: "Jean" } }, createdAt: new Date("2026-12-11T16:00:01.000Z") },
   ]);
   const response = await f.handler(request({ deviceId, limit: 1 }));
   assert.equal(response.status, 200);
@@ -93,6 +95,7 @@ test("pull delivers a PII-free student tombstone with its version and deletion t
   };
   const f = fixture([{
     id: "80000000-0000-4000-8000-000000000099",
+    sequence: 3n,
     entityType: "student",
     entityId: tombstone.tombstone.id,
     changeVersion: 3,
@@ -113,4 +116,23 @@ test("pull delivers a PII-free student tombstone with its version and deletion t
   assert.equal(JSON.stringify(delivered).includes("firstName"), false);
   assert.equal(JSON.stringify(delivered).includes("admissionNumber"), false);
   assert.equal(JSON.stringify(delivered).includes("lastName"), false);
+});
+
+test("initial snapshot locks the tenant journal and returns a resumable high-water cursor", async () => {
+  const f = fixture();
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId }),
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { students: Array<{ id: string }>; cursor: string; snapshotSequence: string; complete: boolean };
+  assert.equal(body.students.length, 1);
+  assert.equal(body.snapshotSequence, "2");
+  assert.equal(body.complete, true);
+  assert.ok(body.cursor.length > 20);
+  const lockIndex = f.queries.findIndex(sql => sql.includes("lock_sync_journal_state"));
+  const studentIndex = f.queries.findIndex(sql => sql.includes('FROM public."Student"'));
+  assert.ok(lockIndex >= 0 && studentIndex > lockIndex);
+  assert.ok(f.queries[studentIndex].includes('"deletedAt" IS NULL'));
 });
