@@ -91,7 +91,8 @@ DECLARE
   v_acl aclitem[];
 BEGIN
   IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
-     OR NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
+     OR NOT has_schema_privilege(current_user, 'public', 'CREATE')
+     OR NOT has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE') THEN
     SELECT nspacl INTO v_acl FROM pg_namespace WHERE nspname = 'public';
     RAISE EXCEPTION
       'Migration principal % lost USAGE/CREATE on public after permission catalogue seed; session_user=%, ACL=%',
