@@ -52,7 +52,7 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.equal(response.status, 200);
   const body = await response.json() as { changes: Array<{ id: string }>; nextCursor: string; hasMore: boolean };
   assert.equal(body.changes.length, 1); assert.equal(body.changes[0].id, changeId);
-  assert.equal(body.hasMore, true); assert.match(body.nextCursor, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  assert.equal(body.hasMore, true); assert.match(body.nextCursor, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   const query = f.queries.find((sql) => sql.includes('FROM public."SyncChange"'));
   assert.ok(query?.includes('change."organizationId" = ?::uuid'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
