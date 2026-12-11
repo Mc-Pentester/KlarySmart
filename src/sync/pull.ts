@@ -1,0 +1,173 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import type { AuthHttpService } from "../auth/http.js";
+import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
+import { requirePermissions } from "../auth/permissions.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
+const EPOCH = "1970-01-01T00:00:00.000Z";
+const MAX_BODY_BYTES = 8 * 1024;
+const MAX_LIMIT = 100;
+const DEFAULT_LIMIT = 50;
+
+type CursorState = { v: 1; organizationId: string; deviceId: string; after: string; id: string };
+type ChangeRow = { id: string; entityType: string; entityId: string; changeVersion: number; metadata: unknown; createdAt: Date | string };
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
+}
+
+function sameOrigin(request: Request): boolean {
+  const origin = request.headers.get("Origin");
+  try {
+    return !!origin && new URL(origin).origin === origin && origin === new URL(request.url).origin;
+  } catch {
+    return false;
+  }
+}
+
+async function readBody(request: Request): Promise<unknown | null> {
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("content-type") ?? "") || !request.body) return null;
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > MAX_BODY_BYTES) { await reader.cancel(); return null; }
+      chunks.push(part.value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function signCursor(state: CursorState, secret: string): string {
+  const payload = Buffer.from(JSON.stringify(state), "utf8").toString("base64url");
+  const signature = createHmac("sha256", secret).update(payload, "utf8").digest("base64url");
+  return payload + "." + signature;
+}
+
+function verifyCursor(value: string, secret: string, organizationId: string, deviceId: string): CursorState | null {
+  if (value.length > 1024 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
+  const [payload, suppliedSignature] = value.split(".");
+  const expectedSignature = createHmac("sha256", secret).update(payload, "utf8").digest();
+  let actualSignature: Buffer;
+  try { actualSignature = Buffer.from(suppliedSignature, "base64url"); } catch { return null; }
+  if (actualSignature.length !== expectedSignature.length || !timingSafeEqual(actualSignature, expectedSignature)) return null;
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
+    if (Object.keys(decoded).sort().join(",") !== "after,deviceId,id,organizationId,v" ||
+        decoded.v !== 1 || decoded.organizationId !== organizationId || decoded.deviceId !== deviceId ||
+        typeof decoded.after !== "string" || typeof decoded.id !== "string" || !UUID.test(decoded.id)) return null;
+    const date = new Date(decoded.after);
+    if (Number.isNaN(date.getTime()) || date.toISOString() !== decoded.after) return null;
+    return decoded as CursorState;
+  } catch {
+    return null;
+  }
+}
+
+function parseRequest(value: unknown): { deviceId: string; cursor: string | null; limit: number } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const body = value as Record<string, unknown>;
+  if (Object.keys(body).some((key) => !["deviceId", "cursor", "limit"].includes(key)) ||
+      typeof body.deviceId !== "string" || !UUID.test(body.deviceId) ||
+      (body.cursor !== undefined && body.cursor !== null && (typeof body.cursor !== "string" || body.cursor.length > 1024)) ||
+      (body.limit !== undefined && (!Number.isInteger(body.limit) || (body.limit as number) < 1 || (body.limit as number) > MAX_LIMIT))) return null;
+  return { deviceId: body.deviceId, cursor: typeof body.cursor === "string" ? body.cursor : null, limit: (body.limit as number | undefined) ?? DEFAULT_LIMIT };
+}
+
+const pullRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
+  if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
+  if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
+  const parsed = parseRequest(await readBody(request));
+  if (!parsed) return json(400, { error: "Requête de synchronisation invalide." });
+
+  const devices = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM public."Device"
+    WHERE "organizationId" = ${context.organizationId}::uuid
+      AND "membershipId" = ${context.membershipId}::uuid
+      AND "id" = ${parsed.deviceId}::uuid AND "revokedAt" IS NULL
+    FOR SHARE
+  `;
+  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
+
+  const state = parsed.cursor
+    ? verifyCursor(parsed.cursor, secret, context.organizationId, parsed.deviceId)
+    : { v: 1 as const, organizationId: context.organizationId, deviceId: parsed.deviceId, after: EPOCH, id: ZERO_UUID };
+  if (!state) return json(400, { error: "Curseur invalide ou incompatible avec cet appareil.", code: "SYNC_CURSOR_INVALID" });
+
+  const rows = await tx.$queryRaw<ChangeRow[]>`
+    SELECT change."id", change."entityType", change."entityId", change."changeVersion",
+      change."metadata", change."createdAt"
+    FROM public."SyncChange" change
+    INNER JOIN public."SyncOperation" operation
+      ON operation."organizationId" = change."organizationId" AND operation."id" = change."operationId"
+    WHERE change."organizationId" = ${context.organizationId}::uuid
+      AND change."entityType" = 'student'
+      AND operation."operationType" = 'PUSH'::"SyncOperationType"
+      AND operation."status" = 'COMPLETED'::"SyncOperationStatus"
+      AND (
+        change."createdAt" > ${state.after}::timestamptz
+        OR (change."createdAt" = ${state.after}::timestamptz AND change."id" > ${state.id}::uuid)
+      )
+    ORDER BY change."createdAt" ASC, change."id" ASC
+    LIMIT ${parsed.limit + 1}
+  `;
+  const hasMore = rows.length > parsed.limit;
+  const page = rows.slice(0, parsed.limit);
+  const last = page[page.length - 1];
+  const nextState: CursorState = last
+    ? { v: 1, organizationId: context.organizationId, deviceId: parsed.deviceId, after: new Date(last.createdAt).toISOString(), id: last.id }
+    : state;
+  const nextCursor = signCursor(nextState, secret);
+
+  await tx.$queryRaw`
+    UPDATE public."Device" SET "lastSeenAt" = now()
+    WHERE "organizationId" = ${context.organizationId}::uuid
+      AND "membershipId" = ${context.membershipId}::uuid
+      AND "id" = ${parsed.deviceId}::uuid AND "revokedAt" IS NULL
+  `;
+
+  return json(200, {
+    changes: page.map((change) => ({
+      id: change.id,
+      entityType: change.entityType,
+      entityId: change.entityId,
+      changeVersion: change.changeVersion,
+      data: change.metadata,
+      createdAt: new Date(change.createdAt).toISOString(),
+    })),
+    nextCursor,
+    hasMore,
+  });
+};
+
+export function createSyncPullHandler(
+  auth: Pick<AuthHttpService, "authenticate">,
+  database: TenantDatabase,
+  cursorSecret: string | undefined,
+) {
+  return createTenantContextMiddleware(
+    auth,
+    database,
+    requirePermissions(["sync.pull", "student.read"], pullRoute(cursorSecret)),
+  );
+}
