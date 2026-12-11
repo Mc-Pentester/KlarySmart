@@ -159,7 +159,8 @@ export class PwaSyncClient {
   private readonly outbox: SyncOutbox;
   constructor(private readonly store: SyncClientStore, private readonly fetcher: FetchLike = fetch,
     outbox?: SyncOutbox, private readonly makeId: () => string = () => crypto.randomUUID()) {
-    this.outbox = outbox ?? new SyncOutbox(new IndexedDbSyncQueueStore());
+    const cipher = new SyncPayloadCipher(new IndexedDbDeviceKeyStore());
+    this.outbox = outbox ?? new SyncOutbox(new IndexedDbSyncQueueStore(), Date.now, undefined, cipher);
   }
   private async json<T>(path: string, body?: unknown): Promise<T> {
     let response: Response;
