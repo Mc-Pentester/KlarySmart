@@ -82,7 +82,7 @@ Route : `POST /api/school/sync/pull`.
 - Le flux initial ne publie que les changements d'élèves explicitement supportés; les autres types d'entités sont exclus plutôt que renvoyés de manière générique.
 - Pagination déterministe par le couple `createdAt` / `id`, avec curseur opaque chiffré AES-256-GCM authentifié cryptographiquement et lié à l'établissement et à l'appareil. Les curseurs altérés ou réutilisés sur un autre établissement/appareil sont rejetés. Les reprises avec le même curseur sont idempotentes et ne consomment pas une position serveur.
 - Le secret serveur `SYNC_CURSOR_SECRET` doit contenir au moins 32 octets. Générer une valeur avec `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`, puis la définir uniquement dans l'environnement serveur. En son absence ou s'il est trop court, Pull répond 503 et échoue fermé.
-- Le curseur est stable tant que la clé de signature ne change pas. Une rotation de `SYNC_CURSOR_SECRET` invalide les anciens curseurs; les clients doivent alors redémarrer leur rattrapage depuis le curseur initial.
+- Le curseur est stable tant que la clé de chiffrement ne change pas. Une rotation de `SYNC_CURSOR_SECRET` invalide les anciens curseurs; les clients doivent alors redémarrer leur rattrapage depuis le curseur initial.
 - Aucun endpoint de lecture ne renvoie les payloads inbox en attente, les erreurs internes ou les données d'autres tenants.
 
 **Limites restantes :** Pull ne fournit pas encore de snapshot initial complet ni de tombstones pour suppressions; le worker n'est pas encore déclenché automatiquement. L'adaptateur de domaine livré reste limité à la création d'élève.
