@@ -41,5 +41,41 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertIn("SET LOCAL ROLE klarysmart_runtime", sql)
         self.assertIn("Cross-tenant data is visible", sql)
 
+    def test_permission_catalogue_seeds_are_transaction_scoped(self):
+        migrations = sorted((ROOT / "prisma/migrations").glob("*/migration.sql"))
+        for path in migrations:
+            sql = path.read_text(encoding="utf-8")
+            insert = 'INSERT INTO public."Permission"'
+            if insert not in sql:
+                continue
+            policy = 'CREATE POLICY "Permission_catalog_migration_insert"'
+            drop = 'DROP POLICY "Permission_catalog_migration_insert"'
+            self.assertIn(policy, sql, str(path))
+            self.assertIn(drop, sql, str(path))
+            self.assertLess(sql.index("BEGIN;"), sql.index(policy), str(path))
+            self.assertLess(sql.index(policy), sql.index(insert), str(path))
+            self.assertLess(sql.index(insert), sql.index(drop), str(path))
+            self.assertLess(sql.index(drop), sql.index("COMMIT;"), str(path))
+
+    def test_role_permission_backfills_are_transaction_scoped(self):
+        migrations = sorted((ROOT / "prisma/migrations").glob("*/migration.sql"))
+        for path in migrations:
+            sql = path.read_text(encoding="utf-8")
+            insert = 'INSERT INTO public."RolePermission"'
+            if insert not in sql:
+                continue
+            required = (
+                'CREATE POLICY "Role_migration_seed_select"',
+                'CREATE POLICY "RolePermission_migration_seed_insert"',
+                'DROP POLICY "RolePermission_migration_seed_insert"',
+                'DROP POLICY "Role_migration_seed_select"',
+            )
+            for token in required:
+                self.assertIn(token, sql, str(path))
+            self.assertLess(sql.index("BEGIN;"), sql.index(required[0]), str(path))
+            self.assertLess(sql.index(required[0]), sql.index(insert), str(path))
+            self.assertLess(sql.index(insert), sql.index(required[2]), str(path))
+            self.assertLess(sql.index(required[2]), sql.index("COMMIT;"), str(path))
+
 if __name__ == "__main__":
     unittest.main()
