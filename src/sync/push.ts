@@ -6,6 +6,7 @@ import { requirePermissions } from "../auth/permissions.js";
 const MAX_BATCH = 25;
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
+const MAX_NEW_OPERATIONS_PER_DEVICE_WINDOW = 250;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const AGGREGATE_TYPE = /^[a-z][a-z0-9_.-]{1,63}$/;
 
@@ -166,6 +167,7 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
   // makes preflight + insert atomic across concurrent requests and tabs.
   const lockKeys = new Set<string>();
   for (const op of parsed.operations) {
+    lockKeys.add(context.organizationId + ":sync:device:" + parsed.deviceId);
     lockKeys.add(context.organizationId + ":sync:idem:" + op.idempotencyKey);
     lockKeys.add(context.organizationId + ":sync:sequence:" + op.aggregateType + ":" + op.aggregateId + ":" + op.sequence);
   }
@@ -205,6 +207,18 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
       return json(409, { error: "Séquence d’agrégat déjà reçue sous une autre opération.", code: "AGGREGATE_SEQUENCE_REUSED" });
     }
     decisions.push({ operation: op });
+  }
+
+  const newOperationCount = decisions.filter((decision) => !decision.existing).length;
+  const recent = await tx.$queryRaw<Array<{ count: number }>>`
+    SELECT COUNT(*)::int AS count
+    FROM public."SyncInboxOperation"
+    WHERE "organizationId" = ${context.organizationId}::uuid
+      AND "deviceId" = ${parsed.deviceId}::uuid
+      AND "receivedAt" >= now() - interval '5 minutes'
+  `;
+  if ((recent[0]?.count ?? 0) + newOperationCount > MAX_NEW_OPERATIONS_PER_DEVICE_WINDOW) {
+    return json(429, { error: "Limite temporaire de synchronisation atteinte.", code: "SYNC_PUSH_RATE_LIMITED" });
   }
 
   const results: Array<{ idempotencyKey: string; operationId: string; status: "queued"; duplicate: boolean }> = [];
