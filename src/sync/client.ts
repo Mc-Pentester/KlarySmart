@@ -368,7 +368,7 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
           lockRetries = 0;
           const summary = await client.syncOnce();
           onResult(summary);
-          if (summary.serverPending > 0) scheduleFollowUp();
+          if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
           else followUpDelay = 2_000;
         });
         if (!acquired && !stopped) {
@@ -378,7 +378,7 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
       } else {
         const summary = await client.syncOnce();
         onResult(summary);
-        if (summary.serverPending > 0) scheduleFollowUp();
+        if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
         else followUpDelay = 2_000;
       }
     } catch (error) { onError(error); }
