@@ -12,6 +12,20 @@ Cette branche introduit uniquement le stockage additif requis pour la prochaine 
 - Les snapshots et Pull doivent exclure les lignes avec `deletedAt IS NOT NULL`, tandis que Pull doit continuer à livrer leurs tombstones.
 - La réactivation d'un élève supprimé ne peut pas réutiliser silencieusement son ancienne identité/version; elle devra suivre un parcours métier explicite.
 
-## État de cette tranche
+## État d'implémentation
 
-La migration ajoute les colonnes et index filtrés sans supprimer ni réécrire les données existantes. Le worker, les routes métier, Pull, les tests transactionnels et le schéma Prisma doivent être raccordés avant toute fusion. Aucun déploiement ni migration de production n'est autorisé par cette PR.
+- Migration additive et modèle Prisma raccordés.
+- Le worker Push traite la création, la modification et la suppression logique des élèves.
+- Les modifications et suppressions utilisent un compare-and-swap tenant-scoped sur `syncVersion`; une version périmée est rejetée sans événement métier.
+- Chaque mutation réussie écrit `SyncOperation` et `SyncChange` dans la même transaction que la mutation de l'élève.
+- La suppression conserve la ligne, incrémente la version et publie un tombstone minimal sans données personnelles.
+- Des tests unitaires couvrent la modification versionnée, le rejet CAS et le tombstone.
+
+## Reste à valider avant fusion
+
+- Vérifier que les permissions persistées `student.update` et `student.delete` sont présentes dans le catalogue et attribuées aux rôles appropriés.
+- Ajouter/valider les tests PostgreSQL d'intégration pour la transaction, les contraintes RLS et l'isolation inter-tenant.
+- Vérifier explicitement que Pull expose les tombstones sans PII et que tout parcours de snapshot exclut les élèves supprimés.
+- Faire la revue fonctionnelle complète et attendre une CI verte sur le commit final.
+
+Aucun déploiement ni migration de production n'est autorisé par cette PR.
