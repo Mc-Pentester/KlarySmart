@@ -85,3 +85,6 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."StudentPortalLink" TO klarysmart_r
 -- Phase 8 communication records; tenant API authorization and RLS remain mandatory.
 GRANT SELECT, INSERT, UPDATE ON TABLE public."Announcement" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."Notification" TO klarysmart_runtime;
+
+-- Phase 9 staff directory; salary and payroll tables are deliberately not granted here.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."StaffMember" TO klarysmart_runtime;

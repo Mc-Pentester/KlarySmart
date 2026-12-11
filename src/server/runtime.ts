@@ -20,6 +20,7 @@ import { createCommunicationsHandlers } from "../school/communications.js";
 import { createPortalCommunicationsHandler } from "../school/portal-communications.js";
 import { createNotificationPreferenceHandlers } from "../school/notification-preferences.js";
 import { createPrivateMessageHandlers } from "../school/private-messages.js";
+import { createStaffRouteHandlers } from "../school/staff.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -50,6 +51,7 @@ function createRuntime() {
   const portalCommunications = createPortalCommunicationsHandler(authService, runtimePrisma);
   const notificationPreferences = createNotificationPreferenceHandlers(authService, runtimePrisma);
   const privateMessages = createPrivateMessageHandlers(authService, runtimePrisma);
+  const staff = createStaffRouteHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -67,6 +69,7 @@ function createRuntime() {
     portalCommunications,
     notificationPreferences,
     privateMessages,
+    staff,
     authService,
   };
 }
@@ -188,3 +191,7 @@ export function handleNotificationPreferencesUpdate(request: Request): Promise<R
 export function handleParentMessages(request:Request):Promise<Response>{return getRuntime().privateMessages.parent(request);}
 export function handleSchoolMessages(request:Request):Promise<Response>{return getRuntime().privateMessages.staffList(request);}
 export function handleSchoolMessageReply(request:Request):Promise<Response>{return getRuntime().privateMessages.staffReply(request);}
+
+export function handleStaffList(request: Request): Promise<Response> { return getRuntime().staff.list(request); }
+export function handleStaffCreate(request: Request): Promise<Response> { return getRuntime().staff.create(request); }
+export function handleStaffUpdate(request: Request): Promise<Response> { return getRuntime().staff.update(request); }
