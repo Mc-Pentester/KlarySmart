@@ -224,3 +224,4 @@ export function handleStaffPayrollGenerate(r:Request):Promise<Response>{return g
 export function handleStaffPayrollTransition(r:Request):Promise<Response>{return getRuntime().staffPayroll.transition(r);}
 
 export function handleReportStatistics(request: Request): Promise<Response> { return getRuntime().reports.dashboard(request); }
+export function handleReportAcademicYears(request: Request): Promise<Response> { return getRuntime().reports.academicYears(request); }
