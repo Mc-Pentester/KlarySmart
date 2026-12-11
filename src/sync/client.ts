@@ -17,6 +17,7 @@ export interface SyncClientStore {
   state(): Promise<ClientState | null>;
   saveState(state: ClientState): Promise<void>;
   students(): Promise<LocalStudent[]>;
+  upsertStudent(student: LocalStudent): Promise<void>;
   applySnapshot(students: LocalStudent[], cursor: string): Promise<void>;
   applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
 }
@@ -107,6 +108,24 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       if (isStudent(value)) result.push(value);
     }
     return result;
+  }
+  async upsertStudent(student: LocalStudent): Promise<void> {
+    if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
+    const context = contextFor(student);
+    const row: StoredStudent = {
+      id: student.id,
+      version: student.syncVersion,
+      context,
+      payload: await this.cipher.encrypt(student as unknown as Record<string, unknown>, context),
+    };
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("students", "readwrite");
+      tx.objectStore("students").put(row);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   }
   async applySnapshot(students: LocalStudent[], cursor: string): Promise<void> {
     if (students.length > 5000 || students.some(s => !isStudent(s))) throw new Error("Snapshot étudiant invalide ou trop volumineux.");
@@ -208,6 +227,36 @@ export class PwaSyncClient {
       throw new SyncHttpError(response.status, code);
     }
     return await response.json() as T;
+  }
+  async localStudents(): Promise<LocalStudent[]> {
+    return this.store.students();
+  }
+  async enqueueStudentMutation(student: LocalStudent, operationKind: "CREATE" | "UPDATE"): Promise<void> {
+    if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
+    const state = await this.store.state();
+    if (!state?.initialized) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    const baseVersion = operationKind === "CREATE" ? 0 : student.syncVersion - 1;
+    const sequence = student.syncVersion;
+    if ((operationKind === "CREATE" && sequence !== 1) ||
+        (operationKind === "UPDATE" && baseVersion < 1)) {
+      throw new Error("SYNC_STUDENT_VERSION_INVALID");
+    }
+    await this.outbox.enqueue({
+      idempotencyKey: this.makeId(),
+      aggregateType: "student",
+      aggregateId: student.id,
+      operationKind,
+      sequence,
+      baseVersion,
+      payload: {
+        admissionNumber: student.admissionNumber,
+        firstName: student.firstName,
+        lastName: student.lastName,
+        dateOfBirth: student.dateOfBirth,
+        campusId: student.campusId,
+      },
+    });
+    await this.store.upsertStudent(student);
   }
   async syncOnce(): Promise<SyncSummary> {
     let state = await this.store.state();
