@@ -336,7 +336,17 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   lockRetryBaseMs = 1_000): () => void {
   let running = false, stopped = false, pending = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let followUpTimer: ReturnType<typeof setTimeout> | undefined;
+  let followUpDelay = 2_000;
   let lockRetries = 0;
+  const scheduleFollowUp = () => {
+    if (stopped || followUpTimer) return;
+    followUpTimer = setTimeout(() => {
+      followUpTimer = undefined;
+      void run();
+    }, followUpDelay);
+    followUpDelay = Math.min(30_000, followUpDelay * 2);
+  };
   const scheduleLockRetry = () => {
     if (stopped || retryTimer) return;
     const delay = Math.min(30_000, lockRetryBaseMs * 2 ** Math.min(lockRetries, 5));
@@ -356,14 +366,20 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
           if (!lock || stopped) return;
           acquired = true;
           lockRetries = 0;
-          onResult(await client.syncOnce());
+          const summary = await client.syncOnce();
+          onResult(summary);
+          if (summary.serverPending > 0) scheduleFollowUp();
+          else followUpDelay = 2_000;
         });
         if (!acquired && !stopped) {
           onError(new Error("SYNC_LOCK_BUSY"));
           scheduleLockRetry();
         }
       } else {
-        onResult(await client.syncOnce());
+        const summary = await client.syncOnce();
+        onResult(summary);
+        if (summary.serverPending > 0) scheduleFollowUp();
+        else followUpDelay = 2_000;
       }
     } catch (error) { onError(error); }
     finally { running = false; if (pending && !stopped) { pending = false; void run(); } }
@@ -376,7 +392,9 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   return () => {
     stopped = true;
     if (retryTimer) clearTimeout(retryTimer);
+    if (followUpTimer) clearTimeout(followUpTimer);
     retryTimer = undefined;
+    followUpTimer = undefined;
     target.removeEventListener("online", online);
     target.removeEventListener("focus", online);
     target.removeEventListener("klarysmart:sync", online as EventListener);
