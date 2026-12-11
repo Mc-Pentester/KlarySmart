@@ -6,7 +6,7 @@ import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/syn
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01",
   firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 };
 class MemoryStore implements SyncClientStore {
-  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean } | null = null;
+  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
   records = new Map<string, LocalStudent>();
   async state() { return this.value; }
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
@@ -164,6 +164,30 @@ nodeTest("accepted Push stays pending until the worker change is observed by Pul
   const second = await client.syncOnce();
   assert.equal(second.serverPending, 0);
   assert.equal(second.pulled, 1);
+});
+
+nodeTest("accepted Push acknowledgement survives a failed Pull request", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true };
+  const queue = new EmptyQueue();
+  let failPull = true;
+  const fetcher = async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/push")) return response({ accepted: 1, operations: [] }, 202);
+    if (String(input).endsWith("/pull")) {
+      if (failPull) throw new Error("network interrupted");
+      return response({ changes: [{ entityType: "student", entityId: student.id, changeVersion: 1,
+        data: { student } }], nextCursor: "cursor-2", hasMore: false });
+    }
+    throw new Error("Unexpected endpoint");
+  };
+  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(queue));
+  await client.enqueueStudentMutation(student, "CREATE");
+  await assert.rejects(() => client.syncOnce(), /NETWORK_UNAVAILABLE/);
+  assert.equal(store.value?.awaiting?.length, 1);
+  failPull = false;
+  const resumed = await client.syncOnce();
+  assert.equal(resumed.serverPending, 0);
 });
 
 nodeTest("student mutations are rejected until the first complete snapshot exists", async () => {
