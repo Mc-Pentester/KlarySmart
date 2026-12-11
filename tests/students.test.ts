@@ -10,7 +10,7 @@ const principal:AuthPrincipal={
  membershipId:"40000000-0000-4000-8000-000000000001",
  sessionId:"90000000-0000-4000-8000-000000000001",
 };
-const student={id:"20000000-0000-4000-8000-000000000001",admissionNumber:"2026-001",firstName:"Jean",lastName:"Pierre",dateOfBirth:null,status:"ACTIVE",campusId:null,campusName:null,createdAt:"2026-12-08T00:00:00Z",updatedAt:"2026-12-08T00:00:00Z"};
+const student={id:"20000000-0000-4000-8000-000000000001",admissionNumber:"2026-001",firstName:"Jean",lastName:"Pierre",dateOfBirth:null,status:"ACTIVE",campusId:null,campusName:null,syncVersion:1,createdAt:"2026-12-08T00:00:00Z",updatedAt:"2026-12-08T00:00:00Z"};
 function fixture(options:{allowed?:boolean;duplicate?:boolean;missingStudent?:boolean}={}){
  const queries:string[]=[];const values:unknown[][]=[];
  const auth={async authenticate(){return principal;}};
@@ -20,7 +20,8 @@ function fixture(options:{allowed?:boolean;duplicate?:boolean;missingStudent?:bo
   if(sql.includes('FROM public."Membership"'))return [{id:principal.membershipId}] as T;
   if(sql.includes('FROM public."MembershipRole"'))return [{grantedCount:options.allowed===false?0:1}] as T;
   if(sql.includes('INSERT INTO public."Student"'))return (options.duplicate?[]:[student]) as T;
-  if(sql.includes('UPDATE public."Student"'))return [student] as T;
+  if(sql.includes('INSERT INTO public."SyncOperation"')||sql.includes('INSERT INTO public."SyncChange"')||sql.includes('INSERT INTO public."AuditEvent"'))return [] as T;
+  if(sql.includes('UPDATE public."Student"'))return [{...student,syncVersion:2}] as T;
   if(sql.includes('FROM public."Student" s')&&sql.includes("count(*)"))return [{count:1}] as T;
   if(sql.includes('FROM public."Student" s'))return [student] as T;
   if(sql.includes('FROM public."StudentGuardian"'))return [] as T;
@@ -44,6 +45,18 @@ test("student creation normalizes admission number and binds authenticated tenan
  const f=fixture();const response=await f.handlers.create(request("POST",undefined,{admissionNumber:" 2026-001 ",firstName:" Jean ",lastName:" Pierre "}));
  assert.equal(response.status,201);const insert=f.queries.findIndex(q=>q.includes('INSERT INTO public."Student"'));
  assert.ok(f.values[insert].includes(principal.organizationId));assert.ok(f.values[insert].includes("2026-001"));
+});
+test("online student create writes operation and change journal",async()=>{
+ const f=fixture();const response=await f.handlers.create(request("POST",undefined,{admissionNumber:"2026-001",firstName:"Jean",lastName:"Pierre"}));
+ assert.equal(response.status,201);assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."SyncOperation"')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."SyncChange"')));
+});
+test("online student update increments version and journals the change",async()=>{
+ const f=fixture();const response=await f.handlers.update(request("PATCH","https://school.example.test/api/school/students/"+student.id,{firstName:"Jean-Pierre"}));
+ assert.equal(response.status,200);assert.ok(f.queries.some(q=>q.includes('"syncVersion"="syncVersion"+1')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."SyncChange"')));
+});
+test("online student delete creates a PII-free tombstone",async()=>{
+ const f=fixture();const response=await f.handlers.delete(request("DELETE","https://school.example.test/api/school/students/"+student.id,{}));
+ assert.equal(response.status,200);assert.ok(f.queries.some(q=>q.includes('"deletedAt"=now()')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."SyncChange"')));
 });
 test("duplicate admission number returns conflict without exposing SQL details",async()=>{
  const f=fixture({duplicate:true});const response=await f.handlers.create(request("POST",undefined,{admissionNumber:"2026-001",firstName:"Jean",lastName:"Pierre"}));

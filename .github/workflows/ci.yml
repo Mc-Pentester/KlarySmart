@@ -69,6 +69,11 @@ jobs:
             -f scripts/postgres/provision-privileged-roles.sql
       - name: Grant least-privilege runtime access
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f scripts/postgres/grant-runtime-privileges.sql
+      - name: Provision restricted sync scheduler
+        run: |
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f scripts/postgres/provision-sync-scheduler.sql
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "ALTER ROLE klarysmart_runtime PASSWORD 'runtime-ci-only'"
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "ALTER ROLE klarysmart_sync_scheduler PASSWORD 'scheduler-ci-only'"
       - name: Verify privileged role boundaries and onboarding flow
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/privileged_role_provisioning.sql
       - name: Verify authentication database boundary
@@ -109,5 +114,15 @@ jobs:
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/sync_devices_integration.sql
       - name: Run student sync tombstone PostgreSQL integration test
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/student_sync_tombstones_integration.sql
+      - name: Run real sync worker PostgreSQL integration test
+        run: npx tsx --test tests/sync-worker-postgres.integration.test.ts
+        env:
+          DATABASE_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
+          SYNC_POSTGRES_INTEGRATION: "1"
+      - name: Smoke test scheduled sync worker entry point
+        run: npm run sync:worker
+        env:
+          DATABASE_URL: postgresql://klarysmart_runtime:runtime-ci-only@localhost:5432/klarysmart?schema=public
+          SYNC_WORKER_ENUM_DATABASE_URL: postgresql://klarysmart_sync_scheduler:scheduler-ci-only@localhost:5432/klarysmart?schema=public
       - name: Check whitespace
         run: git diff --check

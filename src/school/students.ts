@@ -1,13 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
-import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
+import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute, type TenantTransaction } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
 
 type JsonObject = Record<string, unknown>;
 type StudentRow = {
   id: string; admissionNumber: string; firstName: string; lastName: string;
   dateOfBirth: Date | string | null; status: string; campusId: string | null;
-  campusName: string | null; createdAt: Date | string; updatedAt: Date | string;
+  campusName: string | null; syncVersion: number; createdAt: Date | string; updatedAt: Date | string;
 };
 type GuardianRow = {
   id: string; firstName: string; lastName: string; phone: string | null;
@@ -48,6 +48,41 @@ function validDate(value:unknown):string|null|undefined {
   const date=new Date(value+"T00:00:00.000Z");
   return Number.isNaN(date.getTime())||date.toISOString().slice(0,10)!==value||date.getTime()>Date.now()?undefined:value;
 }
+async function recordOnlineStudentChange(tx: TenantTransaction, context: import("../auth/tenant-context.js").TenantRequestContext, student: StudentRow, deleted = false): Promise<void> {
+  const operationId = randomUUID();
+  const idempotencyKey = "online:" + randomUUID();
+  const payloadHash = createHash("sha256").update(JSON.stringify({ id: student.id, admissionNumber: student.admissionNumber, firstName: student.firstName, lastName: student.lastName, dateOfBirth: student.dateOfBirth, campusId: student.campusId, status: student.status, syncVersion: student.syncVersion, deleted })).digest("hex");
+  await tx.$queryRaw`
+    INSERT INTO public."SyncOperation"
+      ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType", "status", "receivedAt", "completedAt")
+    VALUES (${operationId}::uuid, ${context.organizationId}::uuid, NULL, ${idempotencyKey}, ${payloadHash},
+      'PUSH'::"SyncOperationType", 'COMPLETED'::"SyncOperationStatus", now(), now())
+  `;
+  if (deleted) {
+    await tx.$queryRaw`
+      INSERT INTO public."SyncChange"
+        ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
+      VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${operationId}::uuid, 'student', ${student.id}, ${student.syncVersion},
+        jsonb_build_object('tombstone', jsonb_build_object('id', ${student.id}::uuid, 'version', ${student.syncVersion}::integer, 'deletedAt', now())), now())
+    `;
+  } else {
+    await tx.$queryRaw`
+      INSERT INTO public."SyncChange"
+        ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
+      VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${operationId}::uuid, 'student', ${student.id}, ${student.syncVersion},
+        jsonb_build_object('student', jsonb_build_object('id', ${student.id}::uuid, 'admissionNumber', ${student.admissionNumber}::text,
+          'firstName', ${student.firstName}::text, 'lastName', ${student.lastName}::text, 'dateOfBirth', ${student.dateOfBirth}::date,
+          'campusId', ${student.campusId}::uuid, 'status', ${student.status}::text, 'syncVersion', ${student.syncVersion}::integer)), now())
+    `;
+  }
+  await tx.$queryRaw`
+    INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
+    VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid,
+      ${deleted ? "student.deleted" : "student.changed"}, 'Student', ${student.id},
+      jsonb_build_object('syncOperationId', ${operationId}::uuid, 'syncVersion', ${student.syncVersion}::integer))
+  `;
+}
+
 function listStudentsRoute():TenantRoute {
  return async(request,context,tx)=>{
   if(request.method!=="GET")return json(405,{error:"Méthode non autorisée."},{Allow:"GET"});
@@ -98,9 +133,10 @@ function createStudentRoute():TenantRoute {
    INSERT INTO public."Student" ("id","organizationId","campusId","admissionNumber","firstName","lastName","dateOfBirth")
    VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${campusId}::uuid,${admissionNumber},${firstName},${lastName},${dateOfBirth}::date)
    ON CONFLICT ("organizationId","admissionNumber") DO NOTHING
-   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","createdAt","updatedAt"
+   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","syncVersion","createdAt","updatedAt"
   `;
   if(!rows.length)return json(409,{error:"Ce numéro d’admission est déjà utilisé dans cet établissement."});
+  await recordOnlineStudentChange(tx, context, rows[0]);
   return json(201,{student:rows[0]});
  };
 }
@@ -125,13 +161,31 @@ function updateStudentRoute():TenantRoute {
     "lastName"=COALESCE(${lastName}, "lastName"),
     "dateOfBirth"=CASE WHEN ${body.dateOfBirth!==undefined} THEN ${dob??null}::date ELSE "dateOfBirth" END,
     "campusId"=CASE WHEN ${body.campusId!==undefined} THEN ${campusId}::uuid ELSE "campusId" END,
-    "updatedAt"=now()
+    "syncVersion"="syncVersion"+1, "updatedAt"=now()
    WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL
-   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","createdAt","updatedAt"
+   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","syncVersion","createdAt","updatedAt"
   `;
-  return rows.length?json(200,{student:rows[0]}):json(404,{error:"Élève introuvable."});
+  if(!rows.length)return json(404,{error:"Élève introuvable."});
+  await recordOnlineStudentChange(tx, context, rows[0]);
+  return json(200,{student:rows[0]});
  };
 }
+function deleteStudentRoute():TenantRoute {
+ return async(request,context,tx)=>{
+  if(request.method!=="DELETE")return json(405,{error:"Méthode non autorisée."},{Allow:"DELETE"});
+  if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
+  const id=pathId(request);if(!id)return json(400,{error:"Identifiant d’élève invalide."});
+  const rows=await tx.$queryRaw<StudentRow[]> `
+   UPDATE public."Student" SET "deletedAt"=now(), "syncVersion"="syncVersion"+1, "updatedAt"=now()
+   WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL
+   RETURNING "id","admissionNumber","firstName","lastName","dateOfBirth","status"::text AS "status","campusId","syncVersion","createdAt","updatedAt"
+  `;
+  if(!rows.length)return json(404,{error:"Élève introuvable."});
+  await recordOnlineStudentChange(tx, context, rows[0], true);
+  return json(200,{deleted:true,id:rows[0].id,syncVersion:rows[0].syncVersion});
+ };
+}
+
 function listGuardiansRoute():TenantRoute {
  return async(request,context,tx)=>{
   if(request.method!=="GET")return json(405,{error:"Méthode non autorisée."},{Allow:"GET"});
@@ -189,6 +243,7 @@ export function createStudentRouteHandlers(auth:Pick<AuthHttpService,"authentica
   list:protect(["student.read"],listStudentsRoute()),
   create:protect(["student.create"],createStudentRoute()),
   update:protect(["student.update"],updateStudentRoute()),
+  delete:protect(["student.archive"],deleteStudentRoute()),
   listGuardians:protect(["guardian.read"],listGuardiansRoute()),
   createGuardian:protect(["guardian.create"],createGuardianRoute()),
  };

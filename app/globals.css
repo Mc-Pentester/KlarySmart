@@ -205,3 +205,12 @@ h1{font:800 27px Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:-.8px;c
 .parent-message-thread,.school-message-thread{align-items:stretch!important}
 .parent-message-thread p,.school-message-thread p{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fa;border-radius:8px;padding:.6rem;font-size:12px;color:#34465a}
 .school-messages{margin-top:1.2rem}
+
+
+/* Phase 12 — visible, non-intrusive PWA synchronization status */
+.pwa-sync-indicator{position:fixed;right:18px;bottom:18px;z-index:20;display:flex;align-items:center;gap:9px;max-width:min(440px,calc(100vw - 32px));padding:10px 13px;border:1px solid #dce5ee;border-radius:999px;background:#fff;color:#52647b;box-shadow:0 5px 20px #102d5018;font-size:11px;line-height:1.4}
+.pwa-sync-indicator__dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:#8b9aab}
+.pwa-sync-indicator[data-sync-state="synced"] .pwa-sync-indicator__dot{background:#19a68c}
+.pwa-sync-indicator[data-sync-state="queued"] .pwa-sync-indicator__dot,.pwa-sync-indicator[data-sync-state="pending"] .pwa-sync-indicator__dot{background:#d69a2d}
+.pwa-sync-indicator[data-sync-state="blocked"] .pwa-sync-indicator__dot,.pwa-sync-indicator[data-sync-state="error"] .pwa-sync-indicator__dot{background:#c64d4d}
+@media(max-width:760px){.pwa-sync-indicator{right:10px;bottom:10px;max-width:calc(100vw - 20px);font-size:10px;padding:9px 11px}}
