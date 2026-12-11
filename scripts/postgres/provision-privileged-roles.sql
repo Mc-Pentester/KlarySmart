@@ -115,7 +115,12 @@ SELECT COALESCE((
 -- This script runs after prisma migrate deploy as the DBA. The auth
 -- definer needed temporary CREATE on public while the migration batch was
 -- assigning function ownership; it no longer needs schema-creation rights.
-REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer;
+-- The pre-migration DBA grant is owned by pg_database_owner. Also
+-- remove the legacy migrator-granted ACL from earlier iterations safely.
+REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer
+  GRANTED BY pg_database_owner;
+REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer
+  GRANTED BY klarysmart_migrator;
 
 DO $post_migration_acl$
 BEGIN
