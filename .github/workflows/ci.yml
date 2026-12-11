@@ -54,6 +54,8 @@ jobs:
         env:
           DATABASE_URL: postgresql://klarysmart_runtime:runtime-ci-only@localhost:5432/klarysmart?schema=public
           DIRECT_URL: postgresql://klarysmart_migrator:migrator-ci-only@localhost:5432/klarysmart?schema=public
+      - name: Restore migrator schema privileges before migrations
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator WITH GRANT OPTION"
       - name: Apply migrations as the dedicated migrator
         run: npx prisma migrate deploy
         env:
