@@ -44,6 +44,9 @@ CREATE OR REPLACE FUNCTION public.lock_sync_journal_state(p_organization_id UUID
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 DECLARE current_sequence BIGINT;
 BEGIN
+  IF p_organization_id IS DISTINCT FROM app_current_organization_id() THEN
+    RAISE EXCEPTION USING MESSAGE = 'tenant context mismatch';
+  END IF;
   INSERT INTO public."SyncJournalState" ("organizationId", "lastSequence")
   VALUES (p_organization_id, 0) ON CONFLICT ("organizationId") DO NOTHING;
   SELECT "lastSequence" INTO current_sequence
@@ -52,6 +55,7 @@ BEGIN
   RETURN current_sequence;
 END;
 $$;
+REVOKE ALL ON FUNCTION public.lock_sync_journal_state(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.lock_sync_journal_state(UUID) TO klarysmart_runtime;
 
 -- The state table is accessed only by the SECURITY DEFINER trigger/lock functions.
