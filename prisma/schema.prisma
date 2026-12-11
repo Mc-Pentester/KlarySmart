@@ -222,6 +222,7 @@ model SyncInboxOperation {
   aggregateId     String @db.Uuid
   sequence        Int
   baseVersion     Int
+  operationKind   String @default("CREATE") @db.VarChar(8)
   payloadHash     String @db.Char(64)
   payload         Json
   status          SyncOperationStatus @default(PENDING)
