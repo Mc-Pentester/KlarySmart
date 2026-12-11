@@ -51,6 +51,7 @@ model Organization {
   memberships Membership[]
   devices     Device[]
   syncOperations SyncOperation[]
+  syncInboxOperations SyncInboxOperation[]
   syncCursors SyncCursor[]
   auditEvents AuditEvent[]
   students Student[]
@@ -187,6 +188,7 @@ model Device {
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   membership      Membership @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Cascade)
   syncOperations  SyncOperation[]
+  syncInboxOperations SyncInboxOperation[]
   syncCursors     SyncCursor[]
   @@unique([organizationId, id])
   @@unique([organizationId, deviceKey])
@@ -209,6 +211,28 @@ model SyncOperation {
   @@unique([organizationId, id])
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, status, receivedAt])
+}
+
+model SyncInboxOperation {
+  id              String @id @default(uuid()) @db.Uuid
+  organizationId  String @db.Uuid
+  deviceId        String @db.Uuid
+  idempotencyKey  String
+  aggregateType   String @db.VarChar(64)
+  aggregateId     String @db.Uuid
+  sequence        Int
+  baseVersion     Int
+  payloadHash     String @db.Char(64)
+  payload         Json
+  status          SyncOperationStatus @default(PENDING)
+  receivedAt      DateTime @default(now())
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  device          Device @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Cascade)
+  @@unique([organizationId, id])
+  @@unique([organizationId, idempotencyKey])
+  @@unique([organizationId, aggregateType, aggregateId, sequence])
+  @@index([organizationId, status, receivedAt])
+  @@index([organizationId, deviceId, receivedAt])
 }
 
 model SyncChange {
