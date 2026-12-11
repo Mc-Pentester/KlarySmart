@@ -41,7 +41,10 @@ test("API requests are not intercepted or cached",()=>{
   assert.equal(intercepted,false); assert.equal(w.entries.has("/api/school/students"),false);
 });
 test("static assets are cached while successful navigations remain network-only",async()=>{
-  const w=createWorker(async req=>new Response("network:"+new URL(req.url).pathname)); let response:Promise<Response>|undefined;
+  const w=createWorker(async req=>{
+    const response=new Response("network:"+new URL(req.url).pathname);
+    return new Proxy(response,{get(target,key){if(key==="type")return "basic";const value=Reflect.get(target,key,target);return typeof value==="function"?value.bind(target):value;}});
+  }); let response:Promise<Response>|undefined;
   w.listeners.get("fetch")!({request:new Request("https://school.example.test/_next/static/chunks/app.js"),waitUntil(p:Promise<void>){void p;},respondWith(p:Promise<Response>){response=p;}});
   assert.equal(await (await response!).text(),"network:/_next/static/chunks/app.js"); await new Promise(r=>setImmediate(r)); assert.ok(w.entries.has("/_next/static/chunks/app.js"));
   w.listeners.get("fetch")!({request:{url:"https://school.example.test/dashboard",method:"GET",mode:"navigate"} as Request,respondWith(p:Promise<Response>){response=p;}});
