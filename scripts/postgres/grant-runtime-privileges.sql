@@ -88,3 +88,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."Notification" TO klarysmart_runtim
 
 -- Phase 9 staff directory; salary and payroll tables are deliberately not granted here.
 GRANT SELECT, INSERT, UPDATE ON TABLE public."StaffMember" TO klarysmart_runtime;
+
+-- Phase 9.2 staff contracts: operational contract data only, no payroll fields.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."StaffContract" TO klarysmart_runtime;
+GRANT SELECT, INSERT ON TABLE public."StaffContractHistory" TO klarysmart_runtime;
