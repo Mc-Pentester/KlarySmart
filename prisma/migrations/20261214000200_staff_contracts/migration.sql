@@ -58,8 +58,20 @@ CREATE POLICY "StaffContractHistory_tenant_isolation" ON public."StaffContractHi
 -- Contract history is append-only for the runtime application role.
 REVOKE UPDATE, DELETE ON TABLE public."StaffContractHistory" FROM klarysmart_runtime;
 
+BEGIN;
+
+CREATE POLICY "Permission_catalog_migration_insert"
+  ON public."Permission"
+  FOR INSERT
+  TO klarysmart_migrator
+  WITH CHECK (true);
+
 INSERT INTO public."Permission" ("id","key","description") VALUES
  ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9079','staff.contract.read','Consulter les contrats et leur historique.'),
  ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9080','staff.contract.create','Créer les contrats du personnel.'),
  ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9081','staff.contract.update','Modifier les contrats et leur statut.')
 ON CONFLICT ("key") DO NOTHING;
+
+DROP POLICY "Permission_catalog_migration_insert" ON public."Permission";
+
+COMMIT;
