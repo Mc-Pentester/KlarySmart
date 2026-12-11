@@ -117,7 +117,7 @@ nodeTest("PWA sync refuses an incomplete or oversized initial snapshot", async (
 });
 
 
-nodeTest("student create mutations are encrypted in the outbox and update the local replica", async () => {
+nodeTest("student create mutations are stored in the outbox and update the local replica", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
     deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
