@@ -150,15 +150,59 @@ BEGIN
 END
 $migration_check$;
 
-REVOKE ALL ON public."AuthCredential",public."AuthSession" FROM PUBLIC;
+-- The migrator still owns the tables, so it removes direct table access first.
+REVOKE ALL ON public."AuthCredential", public."AuthSession" FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO klarysmart_auth_service;
+
+-- Ownership was transferred above. Only the effective function owner may now
+-- reliably alter the function ACLs; doing this as the migrator produced
+-- "no privileges could be revoked/granted" warnings on PostgreSQL.
+SET ROLE klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.auth_find_login_identity(text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_create_session(text,uuid,uuid,uuid,timestamptz,timestamptz,timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_find_session(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_touch_session(uuid,timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_revoke_session(text,timestamptz) FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_find_login_identity(text,text) TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_create_session(text,uuid,uuid,uuid,timestamptz,timestamptz,timestamptz) TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_find_session(text) TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_touch_session(uuid,timestamptz) TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_revoke_session(text,timestamptz) TO klarysmart_auth_service;
+RESET ROLE;
+
+-- Fail closed if any authentication function is still executable by PUBLIC,
+-- or if the dedicated login cannot execute every required entry point.
+DO $acl_contract$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+     WHERE n.nspname = 'public'
+       AND p.proname IN ('auth_find_login_identity','auth_create_session','auth_find_session','auth_touch_session','auth_revoke_session')
+       AND a.grantee = 0
+       AND a.privilege_type = 'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'Authentication SECURITY DEFINER functions must not be executable by PUBLIC';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname IN ('auth_find_login_identity','auth_create_session','auth_find_session','auth_touch_session','auth_revoke_session')
+       AND (pg_get_userbyid(p.proowner) <> 'klarysmart_auth_definer'
+            OR NOT has_function_privilege('klarysmart_auth_service', p.oid, 'EXECUTE'))
+  ) THEN
+    RAISE EXCEPTION 'Authentication function owner/EXECUTE grant contract is incomplete';
+  END IF;
+
+  IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
+     OR NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
+    RAISE EXCEPTION 'Migrator lost USAGE/CREATE after authentication ownership transfer; ACL=%',
+      (SELECT nspacl FROM pg_namespace WHERE nspname = 'public');
+  END IF;
+END
+$acl_contract$;
