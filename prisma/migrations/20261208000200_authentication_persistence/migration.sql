@@ -136,6 +136,20 @@ ALTER FUNCTION public.auth_touch_session(uuid,timestamptz) OWNER TO klarysmart_a
 ALTER FUNCTION public.auth_revoke_session(text,timestamptz) OWNER TO klarysmart_auth_definer;
 REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer;
 
+-- Keep the migration principal able to create subsequent migration objects.
+-- The temporary CREATE grant above is only for transferring function ownership
+-- to auth_definer; revoking it must not remove the migrator's own capability.
+GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator WITH GRANT OPTION;
+
+DO $
+BEGIN
+  IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
+     OR NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
+    RAISE EXCEPTION 'Migration principal % lost required USAGE/CREATE on schema public', current_user;
+  END IF;
+END
+$;
+
 REVOKE ALL ON public."AuthCredential",public."AuthSession" FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_find_login_identity(text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_create_session(text,uuid,uuid,uuid,timestamptz,timestamptz,timestamptz) FROM PUBLIC;
