@@ -24,18 +24,24 @@ export function StudentManager(){
 
  useEffect(()=>{
   let disposed=false;
+  let scopeGeneration=0;
   const initialize=async()=>{
+   const generation=++scopeGeneration;
    if(!navigator.onLine)return;
    try{
     const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
-    if(response.status===401){if(!disposed){setSyncClient(null);setStudents([]);setSelected(null);setGuardians([]);}return;}
+    if(response.status===401){if(!disposed){setSyncClient(null);setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);}return;}
     if(!response.ok)return;
     const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
     const organizationId=session.principal?.organizationId;const membershipId=session.principal?.membershipId;
     if(typeof organizationId!=="string"||typeof membershipId!=="string")return;
     const client=createScopedPwaSyncClient(organizationId,membershipId);
     if(disposed)return;
-    setStudents([]);setSelected(null);setGuardians([]);
+    setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);
+    void fetch("/api/school/campuses",{credentials:"same-origin",cache:"no-store"})
+     .then(r=>r.ok?r.json():{campuses:[]})
+     .then(v=>{if(!disposed&&generation===scopeGeneration)setCampuses(v.campuses??[]);})
+     .catch(()=>{if(!disposed&&generation===scopeGeneration)setCampuses([]);});
     setSyncClient(client);
     try{
      const lockName="klarysmart-sync:"+organizationId.toLowerCase()+":"+membershipId.toLowerCase();
@@ -78,7 +84,7 @@ export function StudentManager(){
   window.addEventListener("klarysmart:sync-settled",refresh);
   return()=>{window.removeEventListener("offline",refresh);window.removeEventListener("klarysmart:sync-settled",refresh);};
  },[load]);
- useEffect(()=>{fetch("/api/school/campuses",{credentials:"same-origin",cache:"no-store"}).then(r=>r.ok?r.json():{campuses:[]}).then(v=>setCampuses(v.campuses??[])).catch(()=>setCampuses([]));},[]);
+
  async function submitStudent(event:FormEvent<HTMLFormElement>){
   event.preventDefault();setSaving(true);setError("");setNotice("");
   try{
