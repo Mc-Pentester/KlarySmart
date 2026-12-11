@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
 import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
@@ -7,7 +7,7 @@ type JsonObject = Record<string, unknown>;
 type StudentRow = {
   id: string; admissionNumber: string; firstName: string; lastName: string;
   dateOfBirth: Date | string | null; status: string; campusId: string | null;
-  campusName: string | null; createdAt: Date | string; updatedAt: Date | string;
+  campusName: string | null; syncVersion: number; createdAt: Date | string; updatedAt: Date | string;
 };
 type GuardianRow = {
   id: string; firstName: string; lastName: string; phone: string | null;
@@ -48,6 +48,41 @@ function validDate(value:unknown):string|null|undefined {
   const date=new Date(value+"T00:00:00.000Z");
   return Number.isNaN(date.getTime())||date.toISOString().slice(0,10)!==value||date.getTime()>Date.now()?undefined:value;
 }
+async function recordOnlineStudentChange(tx: TenantTransaction, context: import("../auth/tenant-context.js").TenantRequestContext, student: StudentRow, deleted = false): Promise<void> {
+  const operationId = randomUUID();
+  const idempotencyKey = "online:" + randomUUID();
+  const payloadHash = createHash("sha256").update(JSON.stringify({ id: student.id, syncVersion: student.syncVersion, deleted })).digest("hex");
+  await tx.$queryRaw`
+    INSERT INTO public."SyncOperation"
+      ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType", "status", "receivedAt", "completedAt")
+    VALUES (${operationId}::uuid, ${context.organizationId}::uuid, NULL, ${idempotencyKey}, ${payloadHash},
+      'PUSH'::"SyncOperationType", 'COMPLETED'::"SyncOperationStatus", now(), now())
+  `;
+  if (deleted) {
+    await tx.$queryRaw`
+      INSERT INTO public."SyncChange"
+        ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
+      VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${operationId}::uuid, 'student', ${student.id}, ${student.syncVersion},
+        jsonb_build_object('tombstone', jsonb_build_object('id', ${student.id}, 'version', ${student.syncVersion}, 'deletedAt', now())), now())
+    `;
+  } else {
+    await tx.$queryRaw`
+      INSERT INTO public."SyncChange"
+        ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
+      VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${operationId}::uuid, 'student', ${student.id}, ${student.syncVersion},
+        jsonb_build_object('student', jsonb_build_object('id', ${student.id}, 'admissionNumber', ${student.admissionNumber},
+          'firstName', ${student.firstName}, 'lastName', ${student.lastName}, 'dateOfBirth', ${student.dateOfBirth},
+          'campusId', ${student.campusId}, 'status', ${student.status}, 'syncVersion', ${student.syncVersion})), now())
+    `;
+  }
+  await tx.$queryRaw`
+    INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
+    VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid,
+      ${deleted ? "student.deleted" : "student.changed"}, 'Student', ${student.id},
+      jsonb_build_object('syncOperationId', ${operationId}, 'syncVersion', ${student.syncVersion}))
+  `;
+}
+
 function listStudentsRoute():TenantRoute {
  return async(request,context,tx)=>{
   if(request.method!=="GET")return json(405,{error:"Méthode non autorisée."},{Allow:"GET"});
