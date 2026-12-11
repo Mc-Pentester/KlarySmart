@@ -106,7 +106,7 @@ function listStudentsRoute():TenantRoute {
   `;
   const totals=await tx.$queryRaw<Array<{count:number}>>`
    SELECT count(*)::int AS "count" FROM public."Student" s
-   WHERE s."organizationId"=${context.organizationId}::uuid
+   WHERE s."organizationId"=${context.organizationId}::uuid AND s."deletedAt" IS NULL
      AND (${search}='' OR s."admissionNumber" ILIKE '%'||${search}||'%' OR s."firstName" ILIKE '%'||${search}||'%' OR s."lastName" ILIKE '%'||${search}||'%')
      AND (${campusId}::uuid IS NULL OR s."campusId"=${campusId}::uuid)
      AND (${status}::text IS NULL OR s."status"::text=${status})
