@@ -47,19 +47,17 @@ jobs:
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_platform_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_auth_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE klarysmart TO klarysmart_migrator, klarysmart_runtime, klarysmart_onboarding_service, klarysmart_platform_service, klarysmart_auth_service"
-          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator WITH GRANT OPTION"
-          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT klarysmart_auth_definer TO klarysmart_migrator WITH INHERIT FALSE, SET TRUE"
+      - name: Provision the dedicated migration role contract
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f scripts/postgres/provision-migration-roles.sql
       - name: Validate Prisma schema
         run: npx prisma validate
         env:
           DATABASE_URL: postgresql://klarysmart_runtime:runtime-ci-only@localhost:5432/klarysmart?schema=public
           DIRECT_URL: postgresql://klarysmart_migrator:migrator-ci-only@localhost:5432/klarysmart?schema=public
-      - name: Restore migrator schema privileges before migrations
-        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator WITH GRANT OPTION"
-      - name: Diagnose effective migrator schema ACL
+      - name: Verify migrator schema ACL with its dedicated login
         run: |
-          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 <<'SQL'
-          SELECT current_user AS diagnostic_user,
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 <<'SQL'
+          SELECT current_user AS provisioner,
                  n.nspname,
                  pg_get_userbyid(n.nspowner) AS schema_owner,
                  n.nspacl,
@@ -68,10 +66,6 @@ jobs:
             FROM pg_namespace n
            WHERE n.nspname = 'public';
 
-          SELECT rolname, rolcanlogin, rolinherit, rolsuper, rolcreaterole
-            FROM pg_roles
-           WHERE rolname IN ('klarysmart', 'klarysmart_migrator', 'klarysmart_auth_definer');
-
           SELECT member_role.rolname AS member,
                  granted_role.rolname AS granted_role,
                  m.admin_option, m.inherit_option, m.set_option
@@ -79,15 +73,14 @@ jobs:
             JOIN pg_roles member_role ON member_role.oid = m.member
             JOIN pg_roles granted_role ON granted_role.oid = m.roleid
            WHERE member_role.rolname = 'klarysmart_migrator';
-
-          SET ROLE klarysmart_migrator;
+          SQL
+          PGPASSWORD=migrator-ci-only psql "postgresql://klarysmart_migrator:migrator-ci-only@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 <<'SQL'
           SELECT current_user AS effective_role,
                  session_user,
                  has_schema_privilege(current_user, 'public', 'USAGE') AS effective_usage,
                  has_schema_privilege(current_user, 'public', 'CREATE') AS effective_create;
           CREATE TABLE public.__klarysmart_migrator_acl_probe (id integer);
           DROP TABLE public.__klarysmart_migrator_acl_probe;
-          RESET ROLE;
           SQL
       - name: Apply migrations as the dedicated migrator
         run: npx prisma migrate deploy
