@@ -47,7 +47,7 @@ jobs:
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_platform_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_auth_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE klarysmart TO klarysmart_migrator, klarysmart_runtime, klarysmart_onboarding_service, klarysmart_platform_service, klarysmart_auth_service"
-          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator"
+          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator WITH GRANT OPTION"
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT klarysmart_auth_definer TO klarysmart_migrator WITH INHERIT FALSE, SET TRUE"
       - name: Validate Prisma schema
         run: npx prisma validate
