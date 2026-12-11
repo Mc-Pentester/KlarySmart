@@ -24,7 +24,11 @@ CREATE ROLE klarysmart_platform_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB N
 CREATE ROLE klarysmart_auth_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
 GRANT CONNECT ON DATABASE klarysmart TO klarysmart_migrator, klarysmart_runtime, klarysmart_onboarding_service, klarysmart_platform_service, klarysmart_auth_service;
-GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator;
+
+-- Le migrateur crée les objets du schéma et doit pouvoir déléguer
+-- temporairement USAGE à auth_definer pendant le transfert de propriété.
+-- La délégation reste limitée au schéma public et au compte de migration.
+GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator WITH GRANT OPTION;
 
 -- Autorise uniquement le migrateur dédié à transférer la propriété des
 -- fonctions SECURITY DEFINER vers le rôle NOLOGIN BYPASSRLS.
@@ -51,7 +55,7 @@ npx prisma generate
 npx prisma migrate deploy
 ```
 
-Ne jamais exécuter les migrations avec le compte DBA ou le runtime. La migration d'authentification utilise `klarysmart_auth_definer` pour la propriété de fonctions SECURITY DEFINER; l'appartenance SET-only du migrateur à ce rôle est donc nécessaire. Aucun compte applicatif ne reçoit cette appartenance.
+Ne jamais exécuter les migrations avec le compte DBA ou le runtime. La migration d'authentification délègue temporairement USAGE sur `public` à `klarysmart_auth_definer` avant de transférer la propriété des fonctions SECURITY DEFINER; le droit de délégation du migrateur et son appartenance SET-only à `auth_definer` sont donc nécessaires. Aucun compte applicatif ne reçoit ces droits.
 
 ## 3. Appliquer les privilèges minimaux
 
