@@ -63,6 +63,7 @@ test("pull rejects invalid cursors and unregistered devices", async () => {
   const f = fixture([]);
   const first = await f.handler(request({ deviceId }));
   const cursor = (await first.json() as { nextCursor: string }).nextCursor;
+  assert.equal((await f.handler(request({ deviceId, cursor }))).status, 200);
   const [iv, encoded, tag] = cursor.split(".");
   const tampered = iv + "." + (encoded.startsWith("A") ? "B" : "A") + encoded.slice(1) + "." + tag;
   assert.equal((await f.handler(request({ deviceId, cursor: tampered }))).status, 400);
