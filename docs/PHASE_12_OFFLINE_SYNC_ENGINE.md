@@ -58,3 +58,14 @@ Route : `POST /api/school/sync/push`.
 - Réponse 202 = opération durablement mise en attente (`PENDING`), pas confirmation d'application métier.
 
 **Limite fonctionnelle explicite :** cette tranche sécurise l'authentification, l'autorisation, l'acceptation durable et l'idempotence du transport. Elle ne modifie pas encore les dossiers élèves, présences, notes, finances ou autres données métier. Un worker/dispatch et des adaptateurs par domaine devront contrôler la version de base, les règles métier, les droits fins et l'audit avant toute application. Aucune donnée n'est appliquée automatiquement par cette route.
+
+
+## Worker serveur — premier adaptateur métier
+
+- Point d'entrée interne : `processSyncInboxBatch(database, organizationId, limit)`. Il n'est pas exposé par une route HTTP; son appel doit provenir d'un ordonnanceur serveur de confiance qui énumère les établissements. Aucun identifiant de tenant provenant du navigateur n'est accepté.
+- Chaque opération est sélectionnée avec `FOR UPDATE SKIP LOCKED`, puis validée et appliquée dans la même transaction tenant-scoped. Plusieurs workers peuvent donc traiter des lignes différentes sans double application.
+- Le worker revérifie l'état de l'établissement, de l'adhésion, de l'appareil et la permission métier actuelle `student.create`; une révocation depuis le push bloque l'application.
+- Premier adaptateur livré : création d'élève uniquement (`aggregateType=student`, `sequence=1`, `baseVersion=0`). L'identifiant de l'agrégat devient l'identifiant de l'élève. Le numéro d'admission, les champs, la date et l'appartenance du campus sont revalidés côté serveur.
+- Les opérations inconnues, versions non prises en charge, doublons d'identifiant/numéro d'admission, campus invalide, permission révoquée ou appareil/adhésion inactif passent à `FAILED`; elles ne sont jamais rejouées automatiquement. Chaque rejet et chaque application produit un événement d'audit.
+- L'application métier et le passage à `COMPLETED` sont atomiques. Une panne avant commit laisse l'opération `PENDING` pour une reprise sûre.
+- Limite actuelle : pas encore de mise à jour d'élève, de Pull API, de résolution humaine ni de déclencheur/ordonnanceur déployé. Cette fonction est un worker invocable côté serveur, pas un service d'arrière-plan automatiquement actif.

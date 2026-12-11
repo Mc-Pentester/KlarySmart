@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto";
+import type { TenantDatabase, TenantTransaction } from "../auth/tenant-context.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MAX_BATCH = 25;
+
+type InboxOperation = {
+  id: string;
+  organizationId: string;
+  deviceId: string;
+  membershipId: string;
+  actorUserId: string | null;
+  deviceActive: boolean;
+  membershipActive: boolean;
+  aggregateType: string;
+  aggregateId: string;
+  sequence: number;
+  baseVersion: number;
+  payload: unknown;
+};
+
+type StudentPayload = {
+  admissionNumber: string;
+  firstName: string;
+  lastName: string;
+  dateOfBirth: string | null;
+  campusId: string | null;
+};
+
+export type SyncWorkerResult = {
+  processed: number;
+  applied: number;
+  failed: number;
+};
+
+function parseStudentCreate(payload: unknown): StudentPayload | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const body = payload as Record<string, unknown>;
+  const allowed = ["admissionNumber", "firstName", "lastName", "dateOfBirth", "campusId"];
+  if (Object.keys(body).some((key) => !allowed.includes(key)) ||
+      !["admissionNumber", "firstName", "lastName"].every((key) => Object.hasOwn(body, key))) return null;
+
+  const admissionNumber = typeof body.admissionNumber === "string" ? body.admissionNumber.trim().toUpperCase() : "";
+  const firstName = typeof body.firstName === "string" ? body.firstName.trim() : "";
+  const lastName = typeof body.lastName === "string" ? body.lastName.trim() : "";
+  const dateOfBirth = body.dateOfBirth === undefined || body.dateOfBirth === null || body.dateOfBirth === ""
+    ? null : body.dateOfBirth;
+  const campusId = body.campusId === undefined || body.campusId === "" || body.campusId === null
+    ? null : body.campusId;
+
+  if (!/^[A-Z0-9][A-Z0-9._/-]{0,39}$/.test(admissionNumber) ||
+      firstName.length < 1 || firstName.length > 100 ||
+      lastName.length < 1 || lastName.length > 100 ||
+      (dateOfBirth !== null && (typeof dateOfBirth !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) ||
+        Number.isNaN(Date.parse(dateOfBirth)) ||
+        new Date(dateOfBirth + "T00:00:00.000Z").toISOString().slice(0, 10) !== dateOfBirth ||
+        new Date(dateOfBirth + "T00:00:00.000Z").getTime() > Date.now())) ||
+      (campusId !== null && (typeof campusId !== "string" || !UUID.test(campusId)))) return null;
+
+  return { admissionNumber, firstName, lastName, dateOfBirth: dateOfBirth as string | null, campusId: campusId as string | null };
+}
+
+async function audit(
+  tx: TenantTransaction,
+  operation: InboxOperation,
+  action: string,
+  reason?: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    INSERT INTO public."AuditEvent"
+      ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
+    VALUES (
+      ${randomUUID()}::uuid, ${operation.organizationId}::uuid, ${operation.actorUserId}::uuid,
+      ${action}, 'SyncInboxOperation', ${operation.id},
+      jsonb_build_object('deviceId', ${operation.deviceId}, 'aggregateType', ${operation.aggregateType},
+        'aggregateId', ${operation.aggregateId}, 'sequence', ${operation.sequence},
+        'reason', ${reason ?? null})
+    )
+  `;
+}
+
+async function fail(tx: TenantTransaction, operation: InboxOperation, reason: string): Promise<void> {
+  await tx.$queryRaw`
+    UPDATE public."SyncInboxOperation" SET "status" = 'FAILED'::"SyncOperationStatus"
+    WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${operation.id}::uuid
+      AND "status" = 'PENDING'::"SyncOperationStatus"
+  `;
+  await audit(tx, operation, "sync.operation.rejected", reason);
+}
+
+async function applyStudentCreate(tx: TenantTransaction, operation: InboxOperation): Promise<string | null> {
+  if (operation.sequence !== 1 || operation.baseVersion !== 0) return "VERSION_CONFLICT";
+  const payload = parseStudentCreate(operation.payload);
+  if (!payload) return "INVALID_STUDENT_PAYLOAD";
+
+  const duplicateId = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM public."Student"
+    WHERE "organizationId" = ${operation.organizationId}::uuid
+      AND "id" = ${operation.aggregateId}::uuid
+    LIMIT 1
+  `;
+  if (duplicateId.length) return "AGGREGATE_ALREADY_EXISTS";
+
+  const duplicateAdmission = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM public."Student"
+    WHERE "organizationId" = ${operation.organizationId}::uuid
+      AND "admissionNumber" = ${payload.admissionNumber}
+    LIMIT 1
+  `;
+  if (duplicateAdmission.length) return "ADMISSION_NUMBER_ALREADY_USED";
+
+  if (payload.campusId) {
+    const campus = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM public."Campus"
+      WHERE "organizationId" = ${operation.organizationId}::uuid
+        AND "id" = ${payload.campusId}::uuid
+      LIMIT 1
+    `;
+    if (!campus.length) return "CAMPUS_NOT_FOUND";
+  }
+
+  await tx.$queryRaw`
+    INSERT INTO public."Student"
+      ("id", "organizationId", "campusId", "admissionNumber", "firstName", "lastName",
+       "dateOfBirth", "status", "createdAt", "updatedAt")
+    VALUES (
+      ${operation.aggregateId}::uuid, ${operation.organizationId}::uuid, ${payload.campusId}::uuid,
+      ${payload.admissionNumber}, ${payload.firstName}, ${payload.lastName},
+      ${payload.dateOfBirth}::date, 'ACTIVE'::"StudentStatus", now(), now()
+    )
+  `;
+  return null;
+}
+
+/**
+ * Trusted server-side worker entry point. The organization ID must come from
+ * the scheduler's trusted tenant enumeration, never from a browser request.
+ * Each claim and domain mutation commit in the same tenant-scoped transaction.
+ */
+export async function processSyncInboxBatch(
+  database: TenantDatabase,
+  organizationId: string,
+  requestedLimit = MAX_BATCH,
+): Promise<SyncWorkerResult> {
+  if (!UUID.test(organizationId)) throw new Error("Invalid sync worker tenant.");
+  if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > MAX_BATCH) {
+    throw new Error("Invalid sync worker batch size.");
+  }
+
+  const result: SyncWorkerResult = { processed: 0, applied: 0, failed: 0 };
+  for (let index = 0; index < requestedLimit; index++) {
+    const outcome = await database.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT set_config('app.current_organization_id', ${organizationId}, true),
+          set_config('app.current_user_id', '', true),
+          set_config('app.current_membership_id', '', true),
+          set_config('app.current_session_id', '', true)
+      `;
+      const rows = await tx.$queryRaw<InboxOperation[]>`
+        SELECT inbox."id", inbox."organizationId", inbox."deviceId",
+          device."membershipId", membership."userId" AS "actorUserId",
+          (device."revokedAt" IS NULL) AS "deviceActive",
+          (membership."status" = 'ACTIVE' AND organization."status" = 'ACTIVE') AS "membershipActive",
+          inbox."aggregateType", inbox."aggregateId", inbox."sequence", inbox."baseVersion", inbox."payload"
+        FROM public."SyncInboxOperation" inbox
+        JOIN public."Device" device
+          ON device."organizationId" = inbox."organizationId" AND device."id" = inbox."deviceId"
+        JOIN public."Membership" membership
+          ON membership."organizationId" = device."organizationId" AND membership."id" = device."membershipId"
+        JOIN public."Organization" organization ON organization."id" = inbox."organizationId"
+        WHERE inbox."organizationId" = ${organizationId}::uuid
+          AND inbox."status" = 'PENDING'::"SyncOperationStatus"
+        ORDER BY inbox."receivedAt", inbox."id"
+        LIMIT 1
+        FOR UPDATE OF inbox SKIP LOCKED
+      `;
+      const operation = rows[0];
+      if (!operation) return "empty" as const;
+
+      if (!operation.deviceActive || !operation.membershipActive) {
+        await fail(tx, operation, "DEVICE_OR_MEMBERSHIP_INACTIVE");
+        return "failed" as const;
+      }
+
+      const grants = await tx.$queryRaw<Array<{ grantedCount: number }>>`
+        SELECT COUNT(DISTINCT permission."key")::int AS "grantedCount"
+        FROM public."MembershipRole" membership_role
+        JOIN public."Role" role ON role."id" = membership_role."roleId"
+          AND (role."organizationId" IS NULL OR role."organizationId" = ${organizationId}::uuid)
+        JOIN public."RolePermission" role_permission ON role_permission."roleId" = role."id"
+        JOIN public."Permission" permission ON permission."id" = role_permission."permissionId"
+        WHERE membership_role."organizationId" = ${organizationId}::uuid
+          AND membership_role."membershipId" = ${operation.membershipId}::uuid
+          AND permission."key" = 'student.create'
+      `;
+      if ((grants[0]?.grantedCount ?? 0) !== 1) {
+        await fail(tx, operation, "STUDENT_CREATE_PERMISSION_REVOKED");
+        return "failed" as const;
+      }
+
+      if (operation.aggregateType !== "student") {
+        await fail(tx, operation, "UNSUPPORTED_AGGREGATE_TYPE");
+        return "failed" as const;
+      }
+
+      const reason = await applyStudentCreate(tx, operation);
+      if (reason) {
+        await fail(tx, operation, reason);
+        return "failed" as const;
+      }
+
+      await tx.$queryRaw`
+        UPDATE public."SyncInboxOperation" SET "status" = 'COMPLETED'::"SyncOperationStatus"
+        WHERE "organizationId" = ${organizationId}::uuid AND "id" = ${operation.id}::uuid
+          AND "status" = 'PENDING'::"SyncOperationStatus"
+      `;
+      await audit(tx, operation, "sync.operation.applied");
+      return "applied" as const;
+    }, { isolationLevel: "ReadCommitted", maxWait: 2_000, timeout: 10_000 });
+
+    if (outcome === "empty") break;
+    result.processed++;
+    if (outcome === "applied") result.applied++;
+    else result.failed++;
+  }
+  return result;
+}
