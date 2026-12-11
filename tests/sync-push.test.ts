@@ -96,6 +96,9 @@ test("authenticated push stores pending operations under the session tenant and 
   assert.ok(f.values[insertIndex].includes(deviceId));
   assert.ok(f.queries.some((sql) => sql.includes('INSERT INTO public."AuditEvent"')));
   assert.ok(f.queries.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
+  const idemIndex = f.queries.findIndex((sql) => sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"idempotencyKey" = ?'));
+  assert.ok(idemIndex >= 0);
+  assert.ok(f.values[idemIndex].includes(deviceId));
 });
 
 test("idempotent retry returns the existing inbox operation without another insert", async () => {
