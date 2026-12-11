@@ -65,10 +65,16 @@ GRANT klarysmart_auth_definer TO klarysmart_migrator
 GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator
   WITH GRANT OPTION;
 
+-- The DBA, not the migrator, owns the temporary auth_definer schema grant.
+-- This lets the same DBA revoke it deterministically after all migrations.
+GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_auth_definer;
+
 DO $migration_acl$
 BEGIN
   IF NOT has_schema_privilege('klarysmart_migrator', 'public', 'USAGE')
      OR NOT has_schema_privilege('klarysmart_migrator', 'public', 'CREATE')
+     OR NOT has_schema_privilege('klarysmart_auth_definer', 'public', 'USAGE')
+     OR NOT has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE')
      OR NOT pg_has_role('klarysmart_migrator', 'klarysmart_auth_definer', 'MEMBER') THEN
     RAISE EXCEPTION 'Migration role contract was not established; public ACL=%',
       (SELECT nspacl FROM pg_namespace WHERE nspname = 'public');
