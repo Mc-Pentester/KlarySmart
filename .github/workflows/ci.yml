@@ -68,7 +68,8 @@ jobs:
             -v auth_service_role=klarysmart_auth_service \
             -f scripts/postgres/provision-privileged-roles.sql
       - name: Grant least-privilege runtime access
-        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f scripts/postgres/grant-runtime-privileges.sql      - name: Provision restricted sync scheduler
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f scripts/postgres/grant-runtime-privileges.sql
+      - name: Provision restricted sync scheduler
         run: |
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f scripts/postgres/provision-sync-scheduler.sql
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "ALTER ROLE klarysmart_runtime PASSWORD 'runtime-ci-only'"
