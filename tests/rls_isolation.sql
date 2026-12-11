@@ -38,6 +38,32 @@ VALUES ('80000000-0000-4000-8000-000000000001',
        ('80000000-0000-4000-8000-000000000002',
         '10000000-0000-4000-8000-000000000002',
         '40000000-0000-4000-8000-000000000002', 'device-b', 'ANDROID');
+INSERT INTO "Device" ("id", "organizationId", "membershipId", "deviceKey", "platform")
+VALUES ('80000000-0000-4000-8000-000000000003',
+        '10000000-0000-4000-8000-000000000001',
+        '40000000-0000-4000-8000-000000000003', 'device-a-second', 'WEB');
+INSERT INTO "SyncInboxOperation"
+  ("id", "organizationId", "deviceId", "idempotencyKey", "aggregateType", "aggregateId",
+   "sequence", "baseVersion", "payloadHash", "payload")
+VALUES
+  ('83000000-0000-4000-8000-000000000001',
+   '10000000-0000-4000-8000-000000000001',
+   '80000000-0000-4000-8000-000000000001',
+   '83000000-0000-4000-8000-000000000101',
+   'student', '84000000-0000-4000-8000-000000000001', 1, 0,
+   repeat('a', 64), '{"firstName":"A"}'::jsonb),
+  ('83000000-0000-4000-8000-000000000002',
+   '10000000-0000-4000-8000-000000000001',
+   '80000000-0000-4000-8000-000000000003',
+   '83000000-0000-4000-8000-000000000101',
+   'student', '84000000-0000-4000-8000-000000000002', 1, 0,
+   repeat('b', 64), '{"firstName":"Second device"}'::jsonb),
+  ('83000000-0000-4000-8000-000000000003',
+   '10000000-0000-4000-8000-000000000002',
+   '80000000-0000-4000-8000-000000000002',
+   '83000000-0000-4000-8000-000000000101',
+   'student', '84000000-0000-4000-8000-000000000003', 1, 0,
+   repeat('c', 64), '{"firstName":"B"}'::jsonb);
 INSERT INTO "SyncOperation"
   ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType")
 VALUES ('81000000-0000-4000-8000-000000000001',
@@ -158,6 +184,9 @@ BEGIN
   IF (SELECT count(*) FROM "SyncChange") <> 1 THEN
     RAISE EXCEPTION 'SyncChange RLS leaked or hid tenant A';
   END IF;
+  IF (SELECT count(*) FROM "SyncInboxOperation") <> 2 THEN
+    RAISE EXCEPTION 'SyncInboxOperation RLS leaked or hid tenant A';
+  END IF;
 END $tenant_validation$;
 
 -- Staff attendance is isolated by organization and cannot write across tenants.
@@ -225,6 +254,25 @@ BEGIN
     NULL;
   END;
 END $$;
+
+-- Sync inbox rows remain tenant-isolated and idempotency keys are scoped per device.
+DO $sync_inbox_tenant$
+BEGIN
+  BEGIN
+    INSERT INTO "SyncInboxOperation"
+      ("id", "organizationId", "deviceId", "idempotencyKey", "aggregateType", "aggregateId",
+       "sequence", "baseVersion", "payloadHash", "payload")
+    VALUES ('83000000-0000-4000-8000-000000000099',
+            '10000000-0000-4000-8000-000000000002',
+            '80000000-0000-4000-8000-000000000002',
+            '83000000-0000-4000-8000-000000000199',
+            'student', '84000000-0000-4000-8000-000000000099', 1, 0,
+            repeat('d', 64), '{}'::jsonb);
+    RAISE EXCEPTION 'Tenant A unexpectedly inserted a sync inbox row for tenant B';
+  EXCEPTION WHEN insufficient_privilege OR foreign_key_violation THEN
+    NULL;
+  END;
+END $sync_inbox_tenant$;
 
 -- A tenant runtime role must not create global identities, even if it has the
 -- table-level INSERT privilege. The RLS policy is the final boundary.
