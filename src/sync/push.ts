@@ -7,6 +7,7 @@ const MAX_BATCH = 25;
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
 const MAX_NEW_OPERATIONS_PER_DEVICE_WINDOW = 250;
+const MAX_POSTGRES_INTEGER = 2_147_483_647;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const AGGREGATE_TYPE = /^[a-z][a-z0-9_.-]{1,63}$/;
 
@@ -117,8 +118,8 @@ function parseBatch(value: unknown): { deviceId: string; operations: PushOperati
         typeof op.idempotencyKey !== "string" || !UUID.test(op.idempotencyKey) ||
         typeof op.aggregateType !== "string" || !AGGREGATE_TYPE.test(op.aggregateType) ||
         typeof op.aggregateId !== "string" || !UUID.test(op.aggregateId) ||
-        !Number.isSafeInteger(op.sequence) || (op.sequence as number) < 1 ||
-        !Number.isSafeInteger(op.baseVersion) || (op.baseVersion as number) < 0 ||
+        !Number.isSafeInteger(op.sequence) || (op.sequence as number) < 1 || (op.sequence as number) > MAX_POSTGRES_INTEGER ||
+        !Number.isSafeInteger(op.baseVersion) || (op.baseVersion as number) < 0 || (op.baseVersion as number) > MAX_POSTGRES_INTEGER ||
         !op.payload || typeof op.payload !== "object" || Array.isArray(op.payload)) return null;
 
     let canonical: string;
