@@ -103,5 +103,7 @@ jobs:
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/staff_contracts_integration.sql
       - name: Run staff payroll PostgreSQL integration test
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/staff_payroll_integration.sql
+      - name: Run reports PostgreSQL integration test
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/reports_statistics_integration.sql
       - name: Check whitespace
         run: git diff --check
