@@ -28,12 +28,19 @@ test("install precaches the offline shell and activation removes obsolete caches
   w.listeners.get("activate")!({waitUntil(p:Promise<void>){task=p;}}); await task;
   assert.equal(w.names.has("klarysmart-static-old"),false);
 });
-test("offline navigation serves fallback and never caches private HTML", async () => {
-  const w=createWorker(async()=>{throw new TypeError("offline");}); let task:Promise<void>|undefined;
+test("offline navigation serves fallback and resumes normal navigation after network recovery", async () => {
+  let online=false;
+  const w=createWorker(async()=>{if(!online)throw new TypeError("offline");return new Response("network-restored");});
+  let task:Promise<void>|undefined;
   w.listeners.get("install")!({waitUntil(p:Promise<void>){task=p;}}); await task;
   let response:Promise<Response>|undefined;
-  w.listeners.get("fetch")!({request:{url:"https://school.example.test/secret/student-records",method:"GET",mode:"navigate"} as Request,respondWith(p:Promise<Response>){response=p;}});
-  assert.equal(await (await response!).text(),"cached:/hors-ligne"); assert.equal(w.entries.has("/secret/student-records"),false);
+  const navigate=(path:string)=>w.listeners.get("fetch")!({request:{url:"https://school.example.test"+path,method:"GET",mode:"navigate"} as Request,respondWith(p:Promise<Response>){response=p;}});
+  navigate("/secret/student-records");
+  assert.equal(await (await response!).text(),"cached:/hors-ligne");
+  assert.equal(w.entries.has("/secret/student-records"),false);
+  online=true; response=undefined; navigate("/secret/student-records");
+  assert.equal(await (await response!).text(),"network-restored");
+  assert.equal(w.entries.has("/secret/student-records"),false);
 });
 test("API requests are not intercepted or cached",()=>{
   const w=createWorker(async()=>new Response("private")); let intercepted=false;
