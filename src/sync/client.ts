@@ -1,0 +1,242 @@
+import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
+import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry } from "./outbox.js";
+
+export interface LocalStudent {
+  id: string;
+  admissionNumber: string;
+  firstName: string;
+  lastName: string;
+  dateOfBirth: string | null;
+  campusId: string | null;
+  status: string;
+  syncVersion: number;
+}
+interface ClientState { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean }
+interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
+export interface SyncClientStore {
+  state(): Promise<ClientState | null>;
+  saveState(state: ClientState): Promise<void>;
+  students(): Promise<LocalStudent[]>;
+  applySnapshot(students: LocalStudent[], cursor: string): Promise<void>;
+  applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
+}
+export interface SyncChange {
+  entityType: string; entityId: string; changeVersion: number;
+  data: { student?: LocalStudent; tombstone?: { id: string; version: number; deletedAt: string } };
+}
+export interface SyncSummary {
+  registered: boolean; snapshotApplied: boolean; pushed: number; blocked: number;
+  retried: number; pulled: number; pages: number; hasMore: boolean;
+}
+export class SyncHttpError extends Error {
+  constructor(readonly status: number, readonly code: string) { super(code); }
+}
+type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+function isStudent(value: unknown): value is LocalStudent {
+  if (!value || typeof value !== "object") return false;
+  const s = value as Record<string, unknown>;
+  return typeof s.id === "string" && typeof s.admissionNumber === "string" &&
+    typeof s.firstName === "string" && typeof s.lastName === "string" &&
+    (typeof s.dateOfBirth === "string" || s.dateOfBirth === null) &&
+    (typeof s.campusId === "string" || s.campusId === null) &&
+    typeof s.status === "string" && Number.isSafeInteger(s.syncVersion) && (s.syncVersion as number) > 0;
+}
+function contextFor(student: LocalStudent) {
+  return { idempotencyKey: student.id, aggregateType: "student", aggregateId: student.id,
+    sequence: student.syncVersion, baseVersion: student.syncVersion - 1 };
+}
+
+export class IndexedDbSyncClientStore implements SyncClientStore {
+  private db?: Promise<IDBDatabase>;
+  private readonly cipher: SyncPayloadCipher;
+  constructor(private readonly factory: IDBFactory = indexedDB, cryptoProvider: Crypto = globalThis.crypto) {
+    this.cipher = new SyncPayloadCipher(new IndexedDbDeviceKeyStore(factory, cryptoProvider), cryptoProvider);
+  }
+  private open(): Promise<IDBDatabase> {
+    this.db ??= new Promise((resolve, reject) => {
+      const request = this.factory.open("klarysmart-sync", 4);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains("outbox")) {
+          const outbox = db.createObjectStore("outbox", { keyPath: "id" });
+          outbox.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
+          outbox.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
+        }
+        if (!db.objectStoreNames.contains("students")) db.createObjectStore("students", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("sync-meta")) db.createObjectStore("sync-meta", { keyPath: "id" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("IndexedDB indisponible."));
+      request.onblocked = () => reject(new Error("Mise à niveau IndexedDB bloquée par un autre onglet."));
+    });
+    return this.db;
+  }
+  async state(): Promise<ClientState | null> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const req = db.transaction("sync-meta", "readonly").objectStore("sync-meta").get("state");
+      req.onsuccess = () => resolve((req.result?.value as ClientState | undefined) ?? null);
+      req.onerror = () => reject(req.error ?? new Error("Lecture de l'état de synchronisation impossible."));
+    });
+  }
+  async saveState(state: ClientState): Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("sync-meta", "readwrite");
+      tx.objectStore("sync-meta").put({ id: "state", value: state });
+      tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
+    });
+  }
+  async students(): Promise<LocalStudent[]> {
+    const db = await this.open();
+    const rows = await new Promise<StoredStudent[]>((resolve, reject) => {
+      const req = db.transaction("students", "readonly").objectStore("students").getAll();
+      req.onsuccess = () => resolve(req.result as StoredStudent[]); req.onerror = () => reject(req.error);
+    });
+    const result: LocalStudent[] = [];
+    for (const row of rows) {
+      const value = await this.cipher.decrypt(row.payload, row.context);
+      if (isStudent(value)) result.push(value);
+    }
+    return result;
+  }
+  async applySnapshot(students: LocalStudent[], cursor: string): Promise<void> {
+    if (students.length > 5000 || students.some(s => !isStudent(s))) throw new Error("Snapshot étudiant invalide ou trop volumineux.");
+    const encrypted = await Promise.all(students.map(async student => ({
+      id: student.id, version: student.syncVersion, context: contextFor(student),
+      payload: await this.cipher.encrypt(student as unknown as Record<string, unknown>, contextFor(student)),
+    } satisfies StoredStudent)));
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(["students", "sync-meta"], "readwrite");
+      const store = tx.objectStore("students"); store.clear();
+      for (const row of encrypted) store.put(row);
+      tx.objectStore("sync-meta").put({ id: "state", value: { ...(undefined as unknown as ClientState), cursor, initialized: true } });
+      tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
+    });
+  }
+  async applyChanges(changes: SyncChange[], cursor: string): Promise<void> {
+    const current = new Map((await this.readStored()).map(row => [row.id, row]));
+    const writes: StoredStudent[] = []; const deletes: string[] = [];
+    for (const change of changes) {
+      if (change.entityType !== "student" || !Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1) continue;
+      const existing = current.get(change.entityId);
+      if (existing && existing.version >= change.changeVersion) continue;
+      if (change.data?.tombstone) {
+        if (change.data.tombstone.id === change.entityId && change.data.tombstone.version === change.changeVersion) deletes.push(change.entityId);
+      } else if (change.data?.student && isStudent(change.data.student) &&
+          change.data.student.id === change.entityId && change.data.student.syncVersion === change.changeVersion) {
+        const student = change.data.student; const context = contextFor(student);
+        writes.push({ id: student.id, version: student.syncVersion, context,
+          payload: await this.cipher.encrypt(student as unknown as Record<string, unknown>, context) });
+      }
+    }
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(["students", "sync-meta"], "readwrite");
+      const store = tx.objectStore("students");
+      for (const id of deletes) store.delete(id);
+      for (const row of writes) store.put(row);
+      const meta = tx.objectStore("sync-meta");
+      const get = meta.get("state");
+      get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor } });
+      tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
+    });
+  }
+  private async readStored(): Promise<StoredStudent[]> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const req = db.transaction("students", "readonly").objectStore("students").getAll();
+      req.onsuccess = () => resolve(req.result as StoredStudent[]); req.onerror = () => reject(req.error);
+    });
+  }
+}
+
+export class PwaSyncClient {
+  private readonly outbox: SyncOutbox;
+  constructor(private readonly store: SyncClientStore, private readonly fetcher: FetchLike = fetch,
+    outbox?: SyncOutbox, private readonly makeId: () => string = () => crypto.randomUUID()) {
+    this.outbox = outbox ?? new SyncOutbox(new IndexedDbSyncQueueStore());
+  }
+  private async json<T>(path: string, body?: unknown): Promise<T> {
+    let response: Response;
+    try {
+      response = await this.fetcher(path, { method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
+    } catch { throw new SyncHttpError(0, "NETWORK_UNAVAILABLE"); }
+    if (!response.ok) {
+      let code = "SYNC_REQUEST_FAILED";
+      try { const data = await response.json() as { code?: string }; code = data.code ?? code; } catch { /* non-JSON error */ }
+      throw new SyncHttpError(response.status, code);
+    }
+    return await response.json() as T;
+  }
+  async syncOnce(): Promise<SyncSummary> {
+    let state = await this.store.state();
+    const wasRegistered = !!state?.deviceId;
+    if (!state) {
+      state = { deviceKey: this.makeId(), deviceId: null, cursor: null, initialized: false };
+      await this.store.saveState(state);
+    }
+    if (!state.deviceId) {
+      const registered = await this.json<{ device: { id: string } }>("/api/school/sync/devices", { deviceKey: state.deviceKey, platform: "WEB" });
+      if (!registered.device?.id) throw new Error("Réponse d'enregistrement d'appareil invalide.");
+      state = { ...state, deviceId: registered.device.id }; await this.store.saveState(state);
+    }
+    let snapshotApplied = false;
+    if (!state.initialized) {
+      const snapshot = await this.json<{ students: LocalStudent[]; cursor: string; complete: boolean }>("/api/school/sync/snapshot", { deviceId: state.deviceId });
+      if (!snapshot.complete || !Array.isArray(snapshot.students) || typeof snapshot.cursor !== "string") throw new Error("Snapshot initial incomplet.");
+      await this.store.applySnapshot(snapshot.students, snapshot.cursor);
+      state = { ...state, cursor: snapshot.cursor, initialized: true }; await this.store.saveState(state);
+      snapshotApplied = true;
+    }
+    const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
+      try {
+        const result = await this.json<{ accepted: number; operations: Array<{ idempotencyKey: string }> }>("/api/school/sync/push", {
+          deviceId: state!.deviceId, operations: [{ idempotencyKey: entry.idempotencyKey, aggregateType: entry.aggregateType,
+            aggregateId: entry.aggregateId, operationKind: entry.operationKind, sequence: entry.sequence,
+            baseVersion: entry.baseVersion, payload: entry.payload }],
+        });
+        return result.accepted === 1 ? { status: "accepted" as const, serverVersion: entry.sequence } : { status: "retry" as const, code: "PUSH_NOT_ACCEPTED" };
+      } catch (error) {
+        if (error instanceof SyncHttpError && error.status >= 400 && error.status < 500 && error.status !== 429)
+          return { status: "conflict" as const, code: error.code };
+        return { status: "retry" as const, code: error instanceof SyncHttpError ? error.code : "PUSH_FAILED" };
+      }
+    });
+    let pulled = 0, pages = 0, hasMore = false;
+    let cursor = state.cursor;
+    do {
+      const page = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean }>("/api/school/sync/pull", {
+        deviceId: state.deviceId, cursor, limit: 100,
+      });
+      if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
+        throw new Error("Réponse Pull invalide.");
+      await this.store.applyChanges(page.changes, page.nextCursor);
+      cursor = page.nextCursor; pulled += page.changes.length; pages++; hasMore = page.hasMore;
+      if (pages >= 50 && hasMore) break;
+    } while (hasMore);
+    state = { ...state, cursor }; await this.store.saveState(state);
+    return { registered: wasRegistered || !!state.deviceId, snapshotApplied, pushed: push.accepted,
+      blocked: push.blocked, retried: push.retried, pulled, pages, hasMore };
+  }
+}
+
+export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEventListener" | "removeEventListener"> = window,
+  onResult: (summary: SyncSummary) => void = () => undefined,
+  onError: (error: unknown) => void = () => undefined): () => void {
+  let running = false, stopped = false, pending = false;
+  const run = async () => {
+    if (stopped) return;
+    if (running) { pending = true; return; }
+    running = true;
+    try { onResult(await client.syncOnce()); } catch (error) { onError(error); }
+    finally { running = false; if (pending && !stopped) { pending = false; void run(); } }
+  };
+  const online = () => { void run(); };
+  target.addEventListener("online", online);
+  void run();
+  return () => { stopped = true; target.removeEventListener("online", online); };
+}
