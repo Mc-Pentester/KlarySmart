@@ -18,7 +18,7 @@ Construire la première brique exécutable du moteur de synchronisation côté c
 ## Limites de sécurité et de périmètre
 
 - Le module de file est une primitive client; seuls les écrans couverts par un adaptateur de domaine validé peuvent y placer des données.
-- L'API serveur de push est activée; le tenant et l'identité utilisateur sont dérivés de la session, puis l'appareil est vérifié dans l'adhésion courante. L'API pull reste à livrer.
+- L'API serveur de push est activée; le tenant et l'identité utilisateur sont dérivés de la session, puis l'appareil est vérifié dans l'adhésion courante. L'API Pull authentifiée avec curseur chiffré et journal des changements d'élèves est livrée; le snapshot complet et les tombstones restent à développer.
 - Les opérations concernant les paiements, notes, présences et permissions nécessitent des adaptateurs dédiés, une validation de version et une piste d'audit. Aucun « dernier timestamp gagnant ».
 - Les payloads peuvent être chiffrés avant stockage avec AES-GCM-256, un IV aléatoire de 96 bits et une authentification du contexte (clé d'idempotence, agrégat, séquence et version de base). La clé est non exportable et conservée dans un magasin IndexedDB distinct; sa destruction rend les payloads existants irrécupérables.
 - Le chiffrement local réduit l'exposition des données au repos, mais ne protège pas contre un navigateur compromis, un XSS ou un script exécuté dans la même origine. Il ne remplace ni le contrôle d'accès serveur ni la gestion sécurisée des sessions.
@@ -28,7 +28,7 @@ Construire la première brique exécutable du moteur de synchronisation côté c
 
 1. **Livré dans cette suite :** chiffrement AES-GCM-256 des payloads, clé d'appareil non exportable, liaison cryptographique du contexte et destruction explicite de la clé.
 2. **Livré dans cette suite :** API push authentifiée, tenant-scoped, idempotente; premier worker serveur et adaptateur de création d'élève.
-3. Journal de changements et API pull avec curseurs opaques sans saut.
+3. **Livré dans cette suite :** journal des changements d'élèves et API Pull avec pagination déterministe et curseurs chiffrés liés au tenant/appareil.
 4. Résolution humaine et auditée des conflits par domaine.
 5. Tests PostgreSQL concurrents et tests navigateur réels (mode avion, redémarrage, reprise).
 6. Intégration UI progressive derrière un indicateur de fonctionnalité désactivé par défaut.
