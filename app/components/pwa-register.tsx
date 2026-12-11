@@ -81,7 +81,7 @@ export function PwaRegister() {
           if (disposed) return;
           if (error instanceof SyncHttpError && error.status === 401) setSyncState("auth-required");
           else if (error instanceof SyncHttpError && error.status === 0) setSyncState("offline");
-          else if (error instanceof Error && error.message === "SYNC_LOCK_UNAVAILABLE") setSyncState("error");
+          else if (error instanceof Error && error.message === "SYNC_LOCK_BUSY") setSyncState("pending");
           else setSyncState("error");
         }, lockName);
       } catch {
@@ -110,8 +110,9 @@ export function PwaRegister() {
       <div role="status" aria-live="polite" className="sr-only" data-network-state={online ? "online" : "offline"}>
         {online ? "Connexion réseau disponible" : "Connexion réseau indisponible"}
       </div>
-      <div role="status" aria-live="polite" className="sr-only" data-sync-state={syncState}>
-        {statusText}
+      <div role="status" aria-live="polite" className="pwa-sync-indicator" data-sync-state={syncState}>
+        <span className="pwa-sync-indicator__dot" aria-hidden="true" />
+        <span>{statusText}</span>
       </div>
     </>
   );
