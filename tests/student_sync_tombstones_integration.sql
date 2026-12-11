@@ -86,7 +86,7 @@ VALUES
 SET LOCAL ROLE klarysmart_runtime;
 SELECT set_config('app.current_organization_id','91000000-0000-4000-8000-000000000001',true);
 DO $tenant_a$
-DECLARE v_metadata jsonb; v_count integer;
+DECLARE v_metadata jsonb; v_count integer; v_sequence bigint; v_highwater bigint;
 BEGIN
   SELECT count(*) INTO v_count FROM public."Student"
   WHERE "organizationId"='91000000-0000-4000-8000-000000000001'::uuid AND "deletedAt" IS NULL;
@@ -95,6 +95,14 @@ BEGIN
   SELECT count(*) INTO v_count FROM public."Student"
   WHERE "organizationId"='91000000-0000-4000-8000-000000000001'::uuid AND "deletedAt" IS NOT NULL;
   IF v_count <> 1 THEN RAISE EXCEPTION 'Logical tombstone row missing'; END IF;
+
+  SELECT "sequence" INTO v_sequence FROM public."SyncChange"
+  WHERE "organizationId"='91000000-0000-4000-8000-000000000001'::uuid
+    AND "id"='97000000-0000-4000-8000-000000000002'::uuid;
+  v_highwater := public.lock_sync_journal_state('91000000-0000-4000-8000-000000000001'::uuid);
+  IF v_sequence IS NULL OR v_sequence < 1 OR v_highwater < v_sequence THEN
+    RAISE EXCEPTION 'Commit-ordered sync journal sequence is missing or regressed';
+  END IF;
 
   SELECT "metadata" INTO v_metadata FROM public."SyncChange"
   WHERE "organizationId"='91000000-0000-4000-8000-000000000001'::uuid

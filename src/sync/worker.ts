@@ -76,9 +76,9 @@ async function audit(
     VALUES (
       ${randomUUID()}::uuid, ${operation.organizationId}::uuid, ${operation.actorUserId}::uuid,
       ${action}, 'SyncInboxOperation', ${operation.id},
-      jsonb_build_object('deviceId', ${operation.deviceId}, 'aggregateType', ${operation.aggregateType},
-        'aggregateId', ${operation.aggregateId}, 'sequence', ${operation.sequence},
-        'reason', ${reason ?? null})
+      jsonb_build_object('deviceId', ${operation.deviceId}::uuid, 'aggregateType', ${operation.aggregateType}::text,
+        'aggregateId', ${operation.aggregateId}::uuid, 'sequence', ${operation.sequence}::integer,
+        'reason', ${reason ?? null}::text)
     )
   `;
 }
@@ -118,7 +118,7 @@ async function recordStudentChange(
         ${randomUUID()}::uuid, ${operation.organizationId}::uuid, ${syncOperationId}::uuid,
         'student', ${operation.aggregateId}, ${version},
         jsonb_build_object('tombstone', jsonb_build_object(
-          'id', ${operation.aggregateId}, 'version', ${version}, 'deletedAt', now()
+          'id', ${operation.aggregateId}::uuid, 'version', ${version}::integer, 'deletedAt', now()
         )), now()
       )
     `;
@@ -132,10 +132,10 @@ async function recordStudentChange(
       ${randomUUID()}::uuid, ${operation.organizationId}::uuid, ${syncOperationId}::uuid,
       'student', ${operation.aggregateId}, ${version},
       jsonb_build_object('student', jsonb_build_object(
-        'id', ${operation.aggregateId}, 'admissionNumber', ${payload.admissionNumber},
-        'firstName', ${payload.firstName}, 'lastName', ${payload.lastName},
-        'dateOfBirth', ${payload.dateOfBirth}, 'campusId', ${payload.campusId}, 'status', 'ACTIVE',
-        'syncVersion', ${version}
+        'id', ${operation.aggregateId}::uuid, 'admissionNumber', ${payload.admissionNumber}::text,
+        'firstName', ${payload.firstName}::text, 'lastName', ${payload.lastName}::text,
+        'dateOfBirth', ${payload.dateOfBirth}::date, 'campusId', ${payload.campusId}::uuid, 'status', 'ACTIVE'::text,
+        'syncVersion', ${version}::integer
       )), now()
     )
   `;
