@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { webcrypto } from "node:crypto";
+import { SyncPayloadCipher, isEncryptedSyncPayload } from "../src/sync/crypto.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 
 class MemoryStore implements SyncQueueStore {
@@ -105,4 +107,37 @@ test("payload size and aggregate sequence are validated", async () => {
   await assert.rejects(() => f.queue.enqueue({ ...input(), payload: { value: "x".repeat(70_000) } }), /Invalid or oversized/);
   await f.queue.enqueue(input());
   await assert.rejects(() => f.queue.enqueue({ ...input(), idempotencyKey: uuid("2") }), /sequence already queued/);
+});
+
+
+test("encrypted outbox persists ciphertext and sends plaintext only to the transport", async () => {
+  const f = setup();
+  const cryptoProvider = webcrypto as unknown as Crypto;
+  let key: CryptoKey | undefined;
+  const keyStore = {
+    async getOrCreate() {
+      key ??= await cryptoProvider.subtle.generateKey(
+        { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+      );
+      return key;
+    },
+    async destroy() { key = undefined; },
+  };
+  const cipher = new SyncPayloadCipher(keyStore, cryptoProvider);
+  const encryptedQueue = new SyncOutbox(f.store, () => 1_000_000, () => uuid("77"), cipher);
+  const sensitivePayload = { note: "confidential student attendance detail", present: true };
+  const queued = await encryptedQueue.enqueue(input());
+  assert.equal(isEncryptedSyncPayload(queued.payload), true);
+  assert.equal(JSON.stringify(queued.payload).includes("confidential student attendance detail"), false);
+
+  const duplicate = await encryptedQueue.enqueue(input());
+  assert.equal(duplicate.id, queued.id);
+
+  let sentPayload: Record<string, unknown> | undefined;
+  const result = await encryptedQueue.flush(async (entry) => {
+    sentPayload = entry.payload;
+    return { status: "accepted", serverVersion: 1 };
+  });
+  assert.equal(result.accepted, 1);
+  assert.deepEqual(sentPayload, input().payload);
 });
