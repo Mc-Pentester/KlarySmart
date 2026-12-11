@@ -719,7 +719,11 @@ model StaffAttendanceRecord {
   @@index([organizationId, staffMemberId, attendanceDate])
 }
 
-enum PayrollRunStatus { DRAFT APPROVED PAID }
+enum PayrollRunStatus {
+  DRAFT
+  APPROVED
+  PAID
+}
 model StaffPayProfile {
  id String @id @default(uuid()) @db.Uuid
  organizationId String @db.Uuid
