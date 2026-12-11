@@ -76,9 +76,9 @@ async function audit(
     VALUES (
       ${randomUUID()}::uuid, ${operation.organizationId}::uuid, ${operation.actorUserId}::uuid,
       ${action}, 'SyncInboxOperation', ${operation.id},
-      jsonb_build_object('deviceId', ${operation.deviceId}, 'aggregateType', ${operation.aggregateType},
-        'aggregateId', ${operation.aggregateId}, 'sequence', ${operation.sequence},
-        'reason', ${reason ?? null})
+      jsonb_build_object('deviceId', ${operation.deviceId}::uuid, 'aggregateType', ${operation.aggregateType}::text,
+        'aggregateId', ${operation.aggregateId}::uuid, 'sequence', ${operation.sequence}::integer,
+        'reason', ${reason ?? null}::text)
     )
   `;
 }
