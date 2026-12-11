@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createSyncPullHandler, createSyncSnapshotHandler } from "../src/sync/pull.js";
+import type { AuthPrincipal } from "../src/auth/service.js";
+import type { TenantDatabase, TenantTransaction } from "../src/auth/tenant-context.js";
+
+const principal: AuthPrincipal = {
+  userId: "30000000-0000-4000-8000-000000000001",
+  organizationId: "10000000-0000-4000-8000-000000000001",
+  membershipId: "40000000-0000-4000-8000-000000000001",
+  sessionId: "90000000-0000-4000-8000-000000000001",
+};
+const deviceId = "70000000-0000-4000-8000-000000000001";
+const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
+const changeId = "80000000-0000-4000-8000-000000000001";
+
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
+  const queries: string[] = [];
+  const values: unknown[][] = [];
+  const tx: TenantTransaction = {
+    $queryRaw: async <T>(parts: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
+      const sql = parts.join("?"); queries.push(sql); values.push(params);
+      if (sql.includes("set_config")) return [] as T;
+      if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
+      if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
+      if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
+      if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
+      if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
+      if (sql.includes('FROM public."SyncChange"')) return rows as T;
+      if (sql.includes('UPDATE public."Device" SET "lastSeenAt"')) return [] as T;
+      throw new Error("Unexpected SQL: " + sql);
+    },
+  };
+  const database: TenantDatabase = { $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>) => callback(tx) };
+  const auth = { async authenticate() { return principal; } };
+  return { handler: createSyncPullHandler(auth, database, options.secret ?? secret), snapshotHandler: createSyncSnapshotHandler(auth, database, options.secret ?? secret), queries, values };
+}
+
+function request(body: unknown, origin = "https://school.example.test") {
+  return new Request("https://school.example.test/api/school/sync/pull", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+test("pull returns only tenant-scoped student changes with a signed opaque cursor", async () => {
+  const createdAt = new Date("2026-12-11T16:00:00.000Z");
+  const f = fixture([
+    { id: changeId, sequence: 1n, entityType: "student", entityId: "60000000-0000-4000-8000-000000000001", changeVersion: 1, metadata: { student: { firstName: "Marie" } }, createdAt },
+    { id: "80000000-0000-4000-8000-000000000002", sequence: 2n, entityType: "student", entityId: "60000000-0000-4000-8000-000000000002", changeVersion: 1, metadata: { student: { firstName: "Jean" } }, createdAt: new Date("2026-12-11T16:00:01.000Z") },
+  ]);
+  const response = await f.handler(request({ deviceId, limit: 1 }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { changes: Array<{ id: string }>; nextCursor: string; hasMore: boolean };
+  assert.equal(body.changes.length, 1); assert.equal(body.changes[0].id, changeId);
+  assert.equal(body.hasMore, true); assert.match(body.nextCursor, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  const query = f.queries.find((sql) => sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes('change."organizationId" = ?::uuid'));
+  assert.ok(query?.includes('change."sequence" > ?::bigint'));
+  assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
+  assert.ok(query?.includes("change.\"entityType\" = 'student'"));
+  assert.ok(f.queries.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
+});
+
+test("pull rejects invalid cursors and unregistered devices", async () => {
+  const f = fixture([]);
+  const first = await f.handler(request({ deviceId }));
+  const cursor = (await first.json() as { nextCursor: string }).nextCursor;
+  assert.equal((await f.handler(request({ deviceId, cursor }))).status, 200);
+  const [iv, encoded, tag] = cursor.split(".");
+  const tampered = iv + "." + (encoded.startsWith("A") ? "B" : "A") + encoded.slice(1) + "." + tag;
+  assert.equal((await f.handler(request({ deviceId, cursor: tampered }))).status, 400);
+  assert.equal((await fixture([], { deviceActive: false }).handler(request({ deviceId }))).status, 403);
+  assert.equal((await f.handler(request({ deviceId }, "https://attacker.example"))).status, 403);
+  assert.equal((await f.handler(request({ deviceId, limit: 101 }))).status, 400);
+});
+
+test("pull fails closed when the cursor signing secret is too short", async () => {
+  assert.equal((await fixture([], { secret: "short" }).handler(request({ deviceId }))).status, 503);
+});
+
+test("pull requires both sync.pull and student.read", async () => {
+  const f = fixture([], { allowed: false });
+  assert.equal((await f.handler(request({ deviceId }))).status, 403);
+  assert.equal(f.queries.some((sql) => sql.includes('FROM public."SyncChange"')), false);
+});
+
+test("pull delivers a PII-free student tombstone with its version and deletion timestamp", async () => {
+  const deletedAt = "2026-12-11T17:30:00.000Z";
+  const tombstone = {
+    tombstone: {
+      id: "60000000-0000-4000-8000-000000000099",
+      version: 3,
+      deletedAt,
+    },
+  };
+  const f = fixture([{
+    id: "80000000-0000-4000-8000-000000000099",
+    sequence: 3n,
+    entityType: "student",
+    entityId: tombstone.tombstone.id,
+    changeVersion: 3,
+    metadata: tombstone,
+    createdAt: new Date("2026-12-11T17:30:01.000Z"),
+  }]);
+  const response = await f.handler(request({ deviceId }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as {
+    changes: Array<{ entityType: string; entityId: string; changeVersion: number; data: typeof tombstone }>;
+  };
+  assert.equal(body.changes.length, 1);
+  const delivered = body.changes[0];
+  assert.equal(delivered.entityType, "student");
+  assert.equal(delivered.entityId, tombstone.tombstone.id);
+  assert.equal(delivered.changeVersion, 3);
+  assert.deepEqual(delivered.data, tombstone);
+  assert.equal(JSON.stringify(delivered).includes("firstName"), false);
+  assert.equal(JSON.stringify(delivered).includes("admissionNumber"), false);
+  assert.equal(JSON.stringify(delivered).includes("lastName"), false);
+});
+
+test("initial snapshot locks the tenant journal and returns a resumable high-water cursor", async () => {
+  const f = fixture();
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId }),
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { students: Array<{ id: string }>; cursor: string; snapshotSequence: string; complete: boolean };
+  assert.equal(body.students.length, 1);
+  assert.equal(body.snapshotSequence, "2");
+  assert.equal(body.complete, true);
+  assert.ok(body.cursor.length > 20);
+  const lockIndex = f.queries.findIndex(sql => sql.includes("lock_sync_journal_state"));
+  const studentIndex = f.queries.findIndex(sql => sql.includes('FROM public."Student"'));
+  assert.ok(lockIndex >= 0 && studentIndex > lockIndex);
+  assert.ok(f.queries[studentIndex].includes('"deletedAt" IS NULL'));
+});

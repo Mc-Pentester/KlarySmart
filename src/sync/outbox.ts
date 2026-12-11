@@ -7,6 +7,7 @@ export interface SyncQueueEntry {
   idempotencyKey: string;
   aggregateType: string;
   aggregateId: string;
+  operationKind: "CREATE" | "UPDATE" | "DELETE";
   sequence: number;
   baseVersion: number;
   payload: Record<string, unknown>;
@@ -54,6 +55,10 @@ export class SyncOutbox {
   async enqueue(input: Omit<SyncQueueEntry, "id" | "state" | "attempts" | "nextAttemptAt" | "leaseUntil" | "lastError" | "createdAt">): Promise<SyncQueueEntry> {
     if (!validUuid(input.idempotencyKey) || !validUuid(input.aggregateId) ||
         !/^[a-z][a-z0-9_.-]{1,63}$/.test(input.aggregateType) ||
+        !["CREATE", "UPDATE", "DELETE"].includes(input.operationKind) ||
+        (input.operationKind === "CREATE" && (input.baseVersion !== 0 || input.sequence !== 1)) ||
+        (input.operationKind !== "CREATE" && (input.baseVersion < 1 || input.sequence !== input.baseVersion + 1)) ||
+        (input.operationKind === "DELETE" && Object.keys(input.payload ?? {}).length !== 0) ||
         !Number.isSafeInteger(input.sequence) || input.sequence < 1 ||
         !Number.isSafeInteger(input.baseVersion) || input.baseVersion < 0 ||
         !input.payload || typeof input.payload !== "object" || Array.isArray(input.payload) ||
@@ -78,6 +83,7 @@ export class SyncOutbox {
         : duplicate.payload;
       if (duplicate.aggregateType !== input.aggregateType ||
           duplicate.aggregateId !== input.aggregateId ||
+          duplicate.operationKind !== input.operationKind ||
           duplicate.sequence !== input.sequence ||
           duplicate.baseVersion !== input.baseVersion ||
           JSON.stringify(duplicatePayload) !== JSON.stringify(input.payload)) {
@@ -110,7 +116,7 @@ export class SyncOutbox {
       const latest = await this.store.all();
       const racedDuplicate = latest.find((candidate) => candidate.idempotencyKey === input.idempotencyKey);
       if (racedDuplicate && racedDuplicate.aggregateType === input.aggregateType &&
-          racedDuplicate.aggregateId === input.aggregateId && racedDuplicate.sequence === input.sequence &&
+          racedDuplicate.aggregateId === input.aggregateId && racedDuplicate.operationKind === input.operationKind && racedDuplicate.sequence === input.sequence &&
           racedDuplicate.baseVersion === input.baseVersion) {
         const racedPayload = this.cipher && isEncryptedSyncPayload(racedDuplicate.payload)
           ? await this.cipher.decrypt(racedDuplicate.payload as unknown as EncryptedSyncPayload, context)
@@ -191,24 +197,40 @@ export class SyncOutbox {
 }
 
 const DB_NAME = "klarysmart-sync";
-const DB_VERSION = 2;
+const DB_VERSION = 4;
 const STORE_NAME = "outbox";
 
 export class IndexedDbSyncQueueStore implements SyncQueueStore {
   private database?: Promise<IDBDatabase>;
 
-  constructor(private readonly factory: IDBFactory = indexedDB) {}
+  constructor(private readonly factory: IDBFactory = indexedDB, private readonly databaseName: string = DB_NAME) {}
 
   private open(): Promise<IDBDatabase> {
     this.database ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => {
+      const request = this.factory.open(this.databaseName, DB_VERSION);
+      request.onupgradeneeded = (event) => {
+        const oldVersion = event.oldVersion;
         const db = request.result;
         const store = db.objectStoreNames.contains(STORE_NAME)
           ? request.transaction!.objectStore(STORE_NAME)
           : db.createObjectStore(STORE_NAME, { keyPath: "id" });
         if (!store.indexNames.contains("idempotencyKey")) store.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
         if (!store.indexNames.contains("aggregateSequence")) store.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
+        if (oldVersion < 3) {
+          const cursorRequest = store.openCursor();
+          cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result;
+            if (!cursor) return;
+            const entry = cursor.value as Partial<SyncQueueEntry>;
+            if (!entry.operationKind) {
+              const payload = entry.payload && typeof entry.payload === "object" ? entry.payload : {};
+              const emptyPayload = Object.keys(payload).length === 0;
+              const operationKind = entry.baseVersion === 0 ? "CREATE" : emptyPayload ? "DELETE" : "UPDATE";
+              cursor.update({ ...entry, operationKind });
+            }
+            cursor.continue();
+          };
+        }
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error ?? new Error("IndexedDB unavailable."));

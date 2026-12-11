@@ -15,6 +15,7 @@ type PushOperation = {
   idempotencyKey: string;
   aggregateType: string;
   aggregateId: string;
+  operationKind: "CREATE" | "UPDATE" | "DELETE";
   sequence: number;
   baseVersion: number;
   payload: Record<string, unknown>;
@@ -114,13 +115,17 @@ function parseBatch(value: unknown): { deviceId: string; operations: PushOperati
   for (const item of body.operations) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return null;
     const op = item as Record<string, unknown>;
-    if (Object.keys(op).sort().join(",") !== "aggregateId,aggregateType,baseVersion,idempotencyKey,payload,sequence" ||
+    if (Object.keys(op).sort().join(",") !== "aggregateId,aggregateType,baseVersion,idempotencyKey,operationKind,payload,sequence" ||
+        !["CREATE", "UPDATE", "DELETE"].includes(String(op.operationKind)) ||
         typeof op.idempotencyKey !== "string" || !UUID.test(op.idempotencyKey) ||
         typeof op.aggregateType !== "string" || !AGGREGATE_TYPE.test(op.aggregateType) ||
         typeof op.aggregateId !== "string" || !UUID.test(op.aggregateId) ||
         !Number.isSafeInteger(op.sequence) || (op.sequence as number) < 1 || (op.sequence as number) > MAX_POSTGRES_INTEGER ||
         !Number.isSafeInteger(op.baseVersion) || (op.baseVersion as number) < 0 || (op.baseVersion as number) > MAX_POSTGRES_INTEGER ||
-        !op.payload || typeof op.payload !== "object" || Array.isArray(op.payload)) return null;
+        !op.payload || typeof op.payload !== "object" || Array.isArray(op.payload) ||
+        (op.operationKind === "CREATE" && (op.baseVersion !== 0 || op.sequence !== 1)) ||
+        (op.operationKind !== "CREATE" && ((op.baseVersion as number) < 1 || op.sequence !== (op.baseVersion as number) + 1)) ||
+        (op.operationKind === "DELETE" && Object.keys(op.payload as Record<string, unknown>).length !== 0)) return null;
 
     let canonical: string;
     try {
@@ -138,6 +143,7 @@ function parseBatch(value: unknown): { deviceId: string; operations: PushOperati
       idempotencyKey: op.idempotencyKey,
       aggregateType: op.aggregateType,
       aggregateId: op.aggregateId,
+      operationKind: op.operationKind as PushOperation["operationKind"],
       sequence: op.sequence as number,
       baseVersion: op.baseVersion as number,
       payload: op.payload as Record<string, unknown>,
@@ -234,11 +240,11 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO public."SyncInboxOperation"
         ("id", "organizationId", "deviceId", "idempotencyKey", "aggregateType", "aggregateId",
-         "sequence", "baseVersion", "payloadHash", "payload", "status", "receivedAt")
+         "sequence", "baseVersion", "operationKind", "payloadHash", "payload", "status", "receivedAt")
       VALUES (
         ${id}::uuid, ${context.organizationId}::uuid, ${parsed.deviceId}::uuid,
         ${op.idempotencyKey}, ${op.aggregateType}, ${op.aggregateId}::uuid,
-        ${op.sequence}, ${op.baseVersion}, ${op.payloadHash},
+        ${op.sequence}, ${op.baseVersion}, ${op.operationKind}, ${op.payloadHash},
         ${JSON.stringify(op.payload)}::jsonb, 'PENDING'::"SyncOperationStatus", now()
       )
       RETURNING "id"

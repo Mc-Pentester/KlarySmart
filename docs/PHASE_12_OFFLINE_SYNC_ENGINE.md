@@ -18,7 +18,7 @@ Construire la première brique exécutable du moteur de synchronisation côté c
 ## Limites de sécurité et de périmètre
 
 - Le module de file est une primitive client; seuls les écrans couverts par un adaptateur de domaine validé peuvent y placer des données.
-- L'API serveur de push est activée; le tenant et l'identité utilisateur sont dérivés de la session, puis l'appareil est vérifié dans l'adhésion courante. L'API pull reste à livrer.
+- L'API serveur de push est activée; le tenant et l'identité utilisateur sont dérivés de la session, puis l'appareil est vérifié dans l'adhésion courante. L'API Pull authentifiée avec curseur chiffré et journal des changements d'élèves est livrée; le snapshot complet et les tombstones restent à développer.
 - Les opérations concernant les paiements, notes, présences et permissions nécessitent des adaptateurs dédiés, une validation de version et une piste d'audit. Aucun « dernier timestamp gagnant ».
 - Les payloads peuvent être chiffrés avant stockage avec AES-GCM-256, un IV aléatoire de 96 bits et une authentification du contexte (clé d'idempotence, agrégat, séquence et version de base). La clé est non exportable et conservée dans un magasin IndexedDB distinct; sa destruction rend les payloads existants irrécupérables.
 - Le chiffrement local réduit l'exposition des données au repos, mais ne protège pas contre un navigateur compromis, un XSS ou un script exécuté dans la même origine. Il ne remplace ni le contrôle d'accès serveur ni la gestion sécurisée des sessions.
@@ -28,7 +28,7 @@ Construire la première brique exécutable du moteur de synchronisation côté c
 
 1. **Livré dans cette suite :** chiffrement AES-GCM-256 des payloads, clé d'appareil non exportable, liaison cryptographique du contexte et destruction explicite de la clé.
 2. **Livré dans cette suite :** API push authentifiée, tenant-scoped, idempotente; premier worker serveur et adaptateur de création d'élève.
-3. Journal de changements et API pull avec curseurs opaques sans saut.
+3. **Livré dans cette suite :** journal des changements d'élèves et API Pull avec pagination déterministe et curseurs chiffrés liés au tenant/appareil.
 4. Résolution humaine et auditée des conflits par domaine.
 5. Tests PostgreSQL concurrents et tests navigateur réels (mode avion, redémarrage, reprise).
 6. Intégration UI progressive derrière un indicateur de fonctionnalité désactivé par défaut.
@@ -69,3 +69,20 @@ Route : `POST /api/school/sync/push`.
 - Les opérations inconnues, versions non prises en charge, doublons d'identifiant/numéro d'admission, campus invalide, permission révoquée ou appareil/adhésion inactif passent à `FAILED`; elles ne sont jamais rejouées automatiquement. Chaque rejet et chaque application produit un événement d'audit.
 - L'application métier et le passage à `COMPLETED` sont atomiques. Une panne avant commit laisse l'opération `PENDING` pour une reprise sûre.
 - Limite actuelle : pas encore de mise à jour d'élève, de Pull API, de résolution humaine ni de déclencheur/ordonnanceur déployé. Cette fonction est un worker invocable côté serveur, pas un service d'arrière-plan automatiquement actif.
+
+
+## API Pull authentifiée — première tranche
+
+Route : `POST /api/school/sync/pull`.
+
+- Authentification par la session existante et contexte tenant dérivé côté serveur; l'identifiant d'établissement n'est jamais accepté depuis le corps.
+- Vérification des permissions persistées `sync.pull` **et** `student.read`; la permission de synchronisation seule ne donne pas accès aux données des élèves.
+- L'appareil doit être actif et appartenir à l'adhésion authentifiée. Les requêtes sont same-origin, JSON strict, corps limité à 8 Kio et page limitée à 100 changements.
+- Le worker écrit le journal `SyncOperation` + `SyncChange` dans la même transaction que la création de l'élève et la finalisation de l'opération inbox. Aucun changement ne peut donc être visible dans Pull sans sa mutation métier correspondante.
+- Le flux initial ne publie que les changements d'élèves explicitement supportés; les autres types d'entités sont exclus plutôt que renvoyés de manière générique.
+- Pagination déterministe par le couple `createdAt` / `id`, avec curseur opaque chiffré AES-256-GCM authentifié cryptographiquement et lié à l'établissement et à l'appareil. Les curseurs altérés ou réutilisés sur un autre établissement/appareil sont rejetés. Les reprises avec le même curseur sont idempotentes et ne consomment pas une position serveur.
+- Le secret serveur `SYNC_CURSOR_SECRET` doit contenir au moins 32 octets. Générer une valeur avec `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`, puis la définir uniquement dans l'environnement serveur. En son absence ou s'il est trop court, Pull répond 503 et échoue fermé.
+- Le curseur est stable tant que la clé de chiffrement ne change pas. Une rotation de `SYNC_CURSOR_SECRET` invalide les anciens curseurs; les clients doivent alors redémarrer leur rattrapage depuis le curseur initial.
+- Aucun endpoint de lecture ne renvoie les payloads inbox en attente, les erreurs internes ou les données d'autres tenants.
+
+**Limites restantes :** Pull ne fournit pas encore de snapshot initial complet ni de tombstones pour suppressions; le worker n'est pas encore déclenché automatiquement. L'adaptateur de domaine livré reste limité à la création d'élève.

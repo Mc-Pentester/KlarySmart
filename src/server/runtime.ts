@@ -27,6 +27,7 @@ import { createStaffPayrollHandlers } from "../school/staff-payroll.js";
 import { createReportStatisticsHandlers } from "../school/reports.js";
 import { createSyncDeviceHandlers } from "../school/sync-devices.js";
 import { createSyncPushHandler } from "../sync/push.js";
+import { createSyncPullHandler, createSyncSnapshotHandler } from "../sync/pull.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -64,6 +65,8 @@ function createRuntime() {
   const reports = createReportStatisticsHandlers(authService, runtimePrisma);
   const syncDevices = createSyncDeviceHandlers(authService, runtimePrisma);
   const syncPush = createSyncPushHandler(authService, runtimePrisma);
+  const syncPull = createSyncPullHandler(authService, runtimePrisma, process.env.SYNC_CURSOR_SECRET);
+  const syncSnapshot = createSyncSnapshotHandler(authService, runtimePrisma, process.env.SYNC_CURSOR_SECRET);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -88,6 +91,8 @@ function createRuntime() {
     reports,
     syncDevices,
     syncPush,
+    syncPull,
+    syncSnapshot,
     authService,
   };
 }
@@ -114,6 +119,7 @@ export function handleCampusRename(request: Request): Promise<Response> {
 export function handleStudentsList(request: Request): Promise<Response> { return getRuntime().students.list(request); }
 export function handleStudentCreate(request: Request): Promise<Response> { return getRuntime().students.create(request); }
 export function handleStudentUpdate(request: Request): Promise<Response> { return getRuntime().students.update(request); }
+export function handleStudentDelete(request: Request): Promise<Response> { return getRuntime().students.delete(request); }
 export function handleStudentGuardiansList(request: Request): Promise<Response> { return getRuntime().students.listGuardians(request); }
 export function handleStudentGuardianCreate(request: Request): Promise<Response> { return getRuntime().students.createGuardian(request); }
 
@@ -237,3 +243,5 @@ export function handleSyncDeviceRegister(request: Request): Promise<Response> { 
 export function handleSyncDeviceRevoke(request: Request): Promise<Response> { return getRuntime().syncDevices.revoke(request); }
 
 export function handleSyncPush(request: Request): Promise<Response> { return getRuntime().syncPush(request); }
+export function handleSyncPull(request: Request): Promise<Response> { return getRuntime().syncPull(request); }
+export function handleSyncSnapshot(request: Request): Promise<Response> { return getRuntime().syncSnapshot(request); }

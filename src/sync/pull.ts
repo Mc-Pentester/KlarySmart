@@ -1,0 +1,235 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import type { AuthHttpService } from "../auth/http.js";
+import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
+import { requirePermissions } from "../auth/permissions.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
+const MAX_BODY_BYTES = 8 * 1024;
+const MAX_LIMIT = 100;
+const DEFAULT_LIMIT = 50;
+
+type CursorState = { v: 2; organizationId: string; deviceId: string; sequence: string };
+type LegacyCursorState = { v: 1; organizationId: string; deviceId: string; after: string; id: string };
+type ChangeRow = { id: string; entityType: string; entityId: string; changeVersion: number; sequence: bigint | string; metadata: unknown; createdAt: Date | string };
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
+}
+
+function sameOrigin(request: Request): boolean {
+  const origin = request.headers.get("Origin");
+  try {
+    return !!origin && new URL(origin).origin === origin && origin === new URL(request.url).origin;
+  } catch {
+    return false;
+  }
+}
+
+async function readBody(request: Request): Promise<unknown | null> {
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("content-type") ?? "") || !request.body) return null;
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > MAX_BODY_BYTES) { await reader.cancel(); return null; }
+      chunks.push(part.value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function cursorKey(secret: string): Buffer {
+  return createHash("sha256").update(secret, "utf8").digest();
+}
+
+function signCursor(state: CursorState, secret: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", cursorKey(secret), iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(state), "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return [iv.toString("base64url"), encrypted.toString("base64url"), tag.toString("base64url")].join(".");
+}
+
+function verifyCursor(value: string, secret: string, organizationId: string, deviceId: string): CursorState | LegacyCursorState | null {
+  if (value.length > 1024 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
+  const [encodedIv, encodedPayload, encodedTag] = value.split(".");
+  try {
+    const iv = Buffer.from(encodedIv, "base64url");
+    const encrypted = Buffer.from(encodedPayload, "base64url");
+    const tag = Buffer.from(encodedTag, "base64url");
+    if (iv.length !== 12 || tag.length !== 16 || encrypted.length < 2 || encrypted.length > 512) return null;
+    const decipher = createDecipheriv("aes-256-gcm", cursorKey(secret), iv);
+    decipher.setAuthTag(tag);
+    const decoded = JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8")) as Record<string, unknown>;
+    if (decoded.organizationId !== organizationId || decoded.deviceId !== deviceId) return null;
+    if (decoded.v === 2 && Object.keys(decoded).sort().join(",") === "deviceId,organizationId,sequence,v" && typeof decoded.sequence === "string" && /^(0|[1-9][0-9]{0,18})$/.test(decoded.sequence) && BigInt(decoded.sequence) <= 9223372036854775807n) return decoded as CursorState;
+    if (decoded.v === 1 && Object.keys(decoded).sort().join(",") === "after,deviceId,id,organizationId,v" && typeof decoded.after === "string" && typeof decoded.id === "string" && (decoded.id === ZERO_UUID || UUID.test(decoded.id))) {
+      const date = new Date(decoded.after);
+      if (!Number.isNaN(date.getTime()) && date.toISOString() === decoded.after) return decoded as LegacyCursorState;
+    }
+    return null;
+  } catch { return null; }
+}
+
+function parseRequest(value: unknown): { deviceId: string; cursor: string | null; limit: number } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const body = value as Record<string, unknown>;
+  if (Object.keys(body).some((key) => !["deviceId", "cursor", "limit"].includes(key)) ||
+      typeof body.deviceId !== "string" || !UUID.test(body.deviceId) ||
+      (body.cursor !== undefined && body.cursor !== null && (typeof body.cursor !== "string" || body.cursor.length > 1024)) ||
+      (body.limit !== undefined && (!Number.isInteger(body.limit) || (body.limit as number) < 1 || (body.limit as number) > MAX_LIMIT))) return null;
+  return { deviceId: body.deviceId, cursor: typeof body.cursor === "string" ? body.cursor : null, limit: (body.limit as number | undefined) ?? DEFAULT_LIMIT };
+}
+
+const pullRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
+  if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
+  if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
+  const parsed = parseRequest(await readBody(request));
+  if (!parsed) return json(400, { error: "Requête de synchronisation invalide." });
+
+  const devices = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM public."Device"
+    WHERE "organizationId" = ${context.organizationId}::uuid
+      AND "membershipId" = ${context.membershipId}::uuid
+      AND "id" = ${parsed.deviceId}::uuid AND "revokedAt" IS NULL
+    FOR SHARE
+  `;
+  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
+
+  const verified = parsed.cursor
+    ? verifyCursor(parsed.cursor, secret, context.organizationId, parsed.deviceId)
+    : { v: 2 as const, organizationId: context.organizationId, deviceId: parsed.deviceId, sequence: "0" };
+  if (!verified) return json(400, { error: "Curseur invalide ou incompatible avec cet appareil.", code: "SYNC_CURSOR_INVALID" });
+  let state: CursorState;
+  if (verified.v === 1) {
+    if (verified.id === ZERO_UUID) {
+      state = { v: 2, organizationId: context.organizationId, deviceId: parsed.deviceId, sequence: "0" };
+    } else {
+      const legacy = await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
+        SELECT "sequence" FROM public."SyncChange"
+        WHERE "organizationId" = ${context.organizationId}::uuid AND "id" = ${verified.id}::uuid
+        LIMIT 1
+      `;
+      if (legacy.length !== 1) return json(400, { error: "Curseur invalide ou incompatible avec cet appareil.", code: "SYNC_CURSOR_INVALID" });
+      state = { v: 2, organizationId: context.organizationId, deviceId: parsed.deviceId, sequence: String(legacy[0].sequence) };
+    }
+  } else state = verified;
+
+  const rows = await tx.$queryRaw<ChangeRow[]>`
+    SELECT change."id", change."entityType", change."entityId", change."changeVersion",
+      change."sequence", change."metadata", change."createdAt"
+    FROM public."SyncChange" change
+    INNER JOIN public."SyncOperation" operation
+      ON operation."organizationId" = change."organizationId" AND operation."id" = change."operationId"
+    WHERE change."organizationId" = ${context.organizationId}::uuid
+      AND change."entityType" = 'student'
+      AND operation."operationType" = 'PUSH'::"SyncOperationType"
+      AND operation."status" = 'COMPLETED'::"SyncOperationStatus"
+      AND change."sequence" > ${state.sequence}::bigint
+    ORDER BY change."sequence" ASC
+    LIMIT ${parsed.limit + 1}
+  `;
+  const hasMore = rows.length > parsed.limit;
+  const page = rows.slice(0, parsed.limit);
+  const last = page[page.length - 1];
+  const nextState: CursorState = last
+    ? { v: 2, organizationId: context.organizationId, deviceId: parsed.deviceId, sequence: String(last.sequence) }
+    : state;
+  const nextCursor = signCursor(nextState, secret);
+
+  await tx.$queryRaw`
+    UPDATE public."Device" SET "lastSeenAt" = now()
+    WHERE "organizationId" = ${context.organizationId}::uuid
+      AND "membershipId" = ${context.membershipId}::uuid
+      AND "id" = ${parsed.deviceId}::uuid AND "revokedAt" IS NULL
+  `;
+
+  return json(200, {
+    changes: page.map((change) => ({
+      id: change.id,
+      sequence: String(change.sequence),
+      entityType: change.entityType,
+      entityId: change.entityId,
+      changeVersion: change.changeVersion,
+      data: change.metadata,
+      createdAt: new Date(change.createdAt).toISOString(),
+    })),
+    nextCursor,
+    hasMore,
+  });
+};
+
+export function createSyncPullHandler(
+  auth: Pick<AuthHttpService, "authenticate">,
+  database: TenantDatabase,
+  cursorSecret: string | undefined,
+) {
+  return createTenantContextMiddleware(
+    auth,
+    database,
+    requirePermissions(["sync.pull", "student.read"], pullRoute(cursorSecret)),
+  );
+}
+
+type SnapshotStudentRow = { id: string; admissionNumber: string; firstName: string; lastName: string; dateOfBirth: Date | string | null; campusId: string | null; status: string; syncVersion: number };
+
+const snapshotRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
+  if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
+  if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
+  const body = await readBody(request);
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body as Record<string, unknown>).length !== 1 || typeof (body as Record<string, unknown>).deviceId !== "string" || !UUID.test((body as Record<string, unknown>).deviceId as string)) return json(400, { error: "Requête de snapshot invalide." });
+  const deviceId = (body as { deviceId: string }).deviceId;
+  const devices = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM public."Device"
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
+      AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
+    FOR SHARE
+  `;
+  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
+  // This row lock is held until the snapshot transaction commits. The SyncChange trigger
+  // allocates every new sequence by updating the same row, so no write can slip between
+  // the snapshot contents and its high-water cursor.
+  const highWater = await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
+    SELECT public.lock_sync_journal_state(${context.organizationId}::uuid) AS "sequence"
+  `;
+  const students = await tx.$queryRaw<SnapshotStudentRow[]>`
+    SELECT "id", "admissionNumber", "firstName", "lastName", "dateOfBirth", "campusId",
+      "status"::text AS "status", "syncVersion"
+    FROM public."Student"
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL
+    ORDER BY "id" ASC
+    LIMIT 5001
+  `;
+  if (students.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
+  await tx.$queryRaw`
+    UPDATE public."Device" SET "lastSeenAt" = now()
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
+      AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
+  `;
+  const cursor = signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: String(highWater[0]?.sequence ?? 0) }, secret);
+  return json(200, { students, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true });
+};
+
+export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
+  return createTenantContextMiddleware(auth, database, requirePermissions(["sync.pull", "student.read"], snapshotRoute(cursorSecret)));
+}
