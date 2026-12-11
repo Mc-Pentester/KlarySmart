@@ -49,10 +49,10 @@ Cette première couche ne prétend pas fournir encore la saisie métier hors lig
 - Aucune réplication PostgreSQL bidirectionnelle.
 - Aucun déploiement, accès cloud activé ou changement de base de production.
 
-
 ## Cycle de vie des appareils — durcissement
-- Maximum de 10 appareils actifs par adhésion; un verrou transactionnel sur la ligne Membership sérialise les inscriptions concurrentes.
-- Une réinscription identique actualise lastSeenAt sans créer une seconde ligne ni un audit redondant.
+
+- Maximum de 10 appareils actifs par adhésion. Deux verrous consultatifs transactionnels, pris dans un ordre constant, sérialisent d'une part la limite par adhésion et d'autre part l'unicité de la clé d'appareil dans l'établissement.
+- Une réinscription identique actualise `lastSeenAt` sans créer une seconde ligne ni un audit redondant.
 - Les clés associées à une autre adhésion, à une autre plateforme ou à un appareil révoqué sont refusées.
 - Révocation horodatée et auditée; liste et révocation limitées à l'adhésion authentifiée.
 - CI inclut un scénario PostgreSQL sur les tables réelles, le rôle runtime, RLS, les conflits et la révocation.
