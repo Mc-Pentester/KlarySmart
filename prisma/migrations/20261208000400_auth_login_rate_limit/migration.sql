@@ -5,7 +5,8 @@ DECLARE
 BEGIN
   SELECT nspacl INTO v_acl FROM pg_namespace WHERE nspname = 'public';
   IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
-     OR NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
+     OR NOT has_schema_privilege(current_user, 'public', 'CREATE')
+     OR NOT has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE') THEN
     RAISE EXCEPTION
       'Cannot create AuthLoginRateLimit: current_user=%, session_user=%, public ACL=%',
       current_user, session_user, v_acl;
