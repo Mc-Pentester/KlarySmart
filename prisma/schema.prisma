@@ -246,6 +246,7 @@ model SyncChange {
   createdAt       DateTime @default(now())
   operation       SyncOperation @relation(fields: [organizationId, operationId], references: [organizationId, id], onDelete: Cascade)
   @@index([organizationId, entityType, entityId])
+  @@index([organizationId, entityType, createdAt, id])
 }
 
 model SyncCursor {
