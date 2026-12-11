@@ -102,3 +102,7 @@ GRANT SELECT, INSERT ON TABLE public."PayrollRuleSet" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."PayrollRun" TO klarysmart_runtime;
 GRANT SELECT, INSERT ON TABLE public."PayrollLine" TO klarysmart_runtime;
 GRANT SELECT, INSERT ON TABLE public."PayrollHistory" TO klarysmart_runtime;
+
+-- Version rollover may only close the previous effective range; salary and rule values remain immutable.
+GRANT UPDATE ("effectiveTo") ON TABLE public."StaffPayProfile" TO klarysmart_runtime;
+GRANT UPDATE ("effectiveTo") ON TABLE public."PayrollRuleSet" TO klarysmart_runtime;
