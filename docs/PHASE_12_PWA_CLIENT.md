@@ -27,7 +27,7 @@ Le client PWA utilise les routes same-origin déjà livrées par les PR précéd
 - Le moteur client et son déclencheur sont raccordés au registre des élèves : les formulaires de création et de modification alimentent l'outbox chiffrée et mettent à jour la réplique locale.
 - Le travail hors ligne suppose que l'utilisateur a déjà ouvert l'application en ligne, établi sa session et terminé le snapshot initial sur cet appareil. Un premier démarrage entièrement hors ligne n'est pas pris en charge.
 - La liste hors ligne est filtrée et paginée à partir de la réplique locale ; les données de campus et les autres modules métier ne sont pas encore répliqués par ce lot.
-- Les opérations acceptées par Push restent en attente du worker serveur. L'acceptation HTTP 202 ne confirme pas l'application métier.
+- Les opérations acceptées par Push restent en attente du worker serveur. L'acceptation HTTP 202 ne confirme pas l'application métier ; le client conserve les versions attendues et relance Pull avec un délai progressif jusqu'à observation du changement dans le journal.
 
 
 ## Correctifs de revue fonctionnelle
@@ -62,4 +62,5 @@ Le client PWA utilise les routes same-origin déjà livrées par les PR précéd
 - La lecture du registre expose désormais `syncVersion`, nécessaire pour construire une opération UPDATE avec compare-and-swap.
 - Le composant du registre utilise le même Web Lock établissement/adhésion lors de l'initialisation afin d'éviter une course avec le bootstrap global PWA.
 - Le bootstrap PWA revérifie la session au retour de l'événement navigateur `online`, puis relance le client authentifié.
+- Après un Push accepté, le client conserve les identifiants/version attendus et répète Pull avec un délai progressif plafonné à 30 secondes jusqu'à observer la mutation traitée par le worker. Un traitement serveur en échec reste signalé comme en attente, pas comme synchronisé.
 - Le démarrage à froid hors ligne, la réplication des autres modules et les tests E2E navigateur réels restent hors de ce lot.
