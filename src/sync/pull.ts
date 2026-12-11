@@ -75,7 +75,7 @@ function verifyCursor(value: string, secret: string, organizationId: string, dev
     const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
     if (Object.keys(decoded).sort().join(",") !== "after,deviceId,id,organizationId,v" ||
         decoded.v !== 1 || decoded.organizationId !== organizationId || decoded.deviceId !== deviceId ||
-        typeof decoded.after !== "string" || typeof decoded.id !== "string" || !UUID.test(decoded.id)) return null;
+        typeof decoded.after !== "string" || typeof decoded.id !== "string" || (decoded.id !== ZERO_UUID && !UUID.test(decoded.id))) return null;
     const date = new Date(decoded.after);
     if (Number.isNaN(date.getTime()) || date.toISOString() !== decoded.after) return null;
     return decoded as CursorState;
