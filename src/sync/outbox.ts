@@ -1,0 +1,206 @@
+export type SyncQueueState = "PENDING" | "IN_FLIGHT" | "BLOCKED";
+
+export interface SyncQueueEntry {
+  id: string;
+  idempotencyKey: string;
+  aggregateType: string;
+  aggregateId: string;
+  sequence: number;
+  baseVersion: number;
+  payload: Record<string, unknown>;
+  createdAt: number;
+  state: SyncQueueState;
+  attempts: number;
+  nextAttemptAt: number;
+  leaseUntil: number | null;
+  lastError: string | null;
+}
+
+export interface SyncQueueStore {
+  all(): Promise<SyncQueueEntry[]>;
+  put(entry: SyncQueueEntry): Promise<void>;
+  remove(id: string): Promise<void>;
+}
+
+export type SyncSendResult =
+  | { status: "accepted"; serverVersion: number }
+  | { status: "conflict"; code: string }
+  | { status: "retry"; code: string };
+
+const MAX_BATCH_SIZE = 50;
+const MAX_PAYLOAD_BYTES = 64 * 1024;
+const MAX_RETRY_DELAY_MS = 5 * 60 * 1000;
+
+function payloadSize(payload: Record<string, unknown>): number {
+  return new TextEncoder().encode(JSON.stringify(payload)).byteLength;
+}
+
+function validUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+export class SyncOutbox {
+  constructor(
+    private readonly store: SyncQueueStore,
+    private readonly now: () => number = Date.now,
+    private readonly makeId: () => string = () => crypto.randomUUID(),
+  ) {}
+
+  async enqueue(input: Omit<SyncQueueEntry, "id" | "state" | "attempts" | "nextAttemptAt" | "leaseUntil" | "lastError" | "createdAt">): Promise<SyncQueueEntry> {
+    if (!validUuid(input.idempotencyKey) || !validUuid(input.aggregateId) ||
+        !/^[a-z][a-z0-9_.-]{1,63}$/.test(input.aggregateType) ||
+        !Number.isSafeInteger(input.sequence) || input.sequence < 1 ||
+        !Number.isSafeInteger(input.baseVersion) || input.baseVersion < 0 ||
+        !input.payload || typeof input.payload !== "object" || Array.isArray(input.payload) ||
+        payloadSize(input.payload) > MAX_PAYLOAD_BYTES) {
+      throw new Error("Invalid or oversized offline operation.");
+    }
+
+    const existing = await this.store.all();
+    const duplicate = existing.find((entry) => entry.idempotencyKey === input.idempotencyKey);
+    if (duplicate) {
+      if (duplicate.aggregateType !== input.aggregateType ||
+          duplicate.aggregateId !== input.aggregateId ||
+          duplicate.sequence !== input.sequence ||
+          JSON.stringify(duplicate.payload) !== JSON.stringify(input.payload)) {
+        throw new Error("Idempotency key reused with different content.");
+      }
+      return duplicate;
+    }
+    if (existing.some((entry) => entry.aggregateType === input.aggregateType &&
+        entry.aggregateId === input.aggregateId && entry.sequence === input.sequence)) {
+      throw new Error("Aggregate sequence already queued.");
+    }
+
+    const entry: SyncQueueEntry = {
+      ...input,
+      id: this.makeId(),
+      createdAt: this.now(),
+      state: "PENDING",
+      attempts: 0,
+      nextAttemptAt: this.now(),
+      leaseUntil: null,
+      lastError: null,
+    };
+    await this.store.put(entry);
+    return entry;
+  }
+
+  async pendingCount(): Promise<number> {
+    return (await this.store.all()).filter((entry) => entry.state !== "BLOCKED").length;
+  }
+
+  async flush(
+    send: (entry: SyncQueueEntry) => Promise<SyncSendResult>,
+    options: { batchSize?: number; leaseMs?: number } = {},
+  ): Promise<{ accepted: number; blocked: number; retried: number }> {
+    const batchSize = Math.min(MAX_BATCH_SIZE, Math.max(1, Math.floor(options.batchSize ?? 10)));
+    const leaseMs = Math.max(5_000, Math.min(120_000, options.leaseMs ?? 30_000));
+    const now = this.now();
+    const entries = (await this.store.all()).sort((a, b) =>
+      a.createdAt - b.createdAt || a.sequence - b.sequence || a.id.localeCompare(b.id),
+    );
+    const firstByAggregate = new Set<string>();
+    const due: SyncQueueEntry[] = [];
+    for (const entry of entries) {
+      const aggregate = entry.aggregateType + ":" + entry.aggregateId;
+      if (firstByAggregate.has(aggregate)) continue;
+      firstByAggregate.add(aggregate);
+      if (entry.state === "BLOCKED" || entry.nextAttemptAt > now ||
+          (entry.state === "IN_FLIGHT" && (entry.leaseUntil ?? 0) > now)) continue;
+      const leased = { ...entry, state: "IN_FLIGHT" as const, leaseUntil: now + leaseMs };
+      await this.store.put(leased);
+      due.push(leased);
+      if (due.length >= batchSize) break;
+    }
+
+    let accepted = 0, blocked = 0, retried = 0;
+    for (const entry of due) {
+      try {
+        const result = await send(entry);
+        if (result.status === "accepted") {
+          await this.store.remove(entry.id);
+          accepted++;
+        } else if (result.status === "conflict") {
+          await this.store.put({ ...entry, state: "BLOCKED", leaseUntil: null, lastError: result.code });
+          blocked++;
+        } else {
+          await this.scheduleRetry(entry, result.code);
+          retried++;
+        }
+      } catch {
+        await this.scheduleRetry(entry, "NETWORK_OR_SERVER_UNAVAILABLE");
+        retried++;
+      }
+    }
+    return { accepted, blocked, retried };
+  }
+
+  private async scheduleRetry(entry: SyncQueueEntry, code: string): Promise<void> {
+    const attempts = entry.attempts + 1;
+    const delay = Math.min(MAX_RETRY_DELAY_MS, 1_000 * 2 ** Math.min(attempts - 1, 9));
+    await this.store.put({
+      ...entry,
+      state: "PENDING",
+      attempts,
+      nextAttemptAt: this.now() + delay,
+      leaseUntil: null,
+      lastError: code.slice(0, 80),
+    });
+  }
+}
+
+const DB_NAME = "klarysmart-sync";
+const DB_VERSION = 1;
+const STORE_NAME = "outbox";
+
+export class IndexedDbSyncQueueStore implements SyncQueueStore {
+  private database?: Promise<IDBDatabase>;
+
+  constructor(private readonly factory: IDBFactory = indexedDB) {}
+
+  private open(): Promise<IDBDatabase> {
+    this.database ??= new Promise((resolve, reject) => {
+      const request = this.factory.open(DB_NAME, DB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "id" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("IndexedDB unavailable."));
+      request.onblocked = () => reject(new Error("IndexedDB upgrade is blocked."));
+    });
+    return this.database;
+  }
+
+  async all(): Promise<SyncQueueEntry[]> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAll();
+      request.onsuccess = () => resolve(request.result as SyncQueueEntry[]);
+      request.onerror = () => reject(request.error ?? new Error("Unable to read sync queue."));
+    });
+  }
+
+  async put(entry: SyncQueueEntry): Promise<void> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).put(entry);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Unable to persist sync queue."));
+      tx.onabort = () => reject(tx.error ?? new Error("Sync queue transaction aborted."));
+    });
+  }
+
+  async remove(id: string): Promise<void> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Unable to acknowledge sync operation."));
+      tx.onabort = () => reject(tx.error ?? new Error("Sync queue transaction aborted."));
+    });
+  }
+}
