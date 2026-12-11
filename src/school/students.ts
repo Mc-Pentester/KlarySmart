@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
-import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
+import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute, type TenantTransaction } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
 
 type JsonObject = Record<string, unknown>;
