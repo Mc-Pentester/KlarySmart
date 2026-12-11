@@ -117,6 +117,7 @@ export function handleCampusRename(request: Request): Promise<Response> {
 export function handleStudentsList(request: Request): Promise<Response> { return getRuntime().students.list(request); }
 export function handleStudentCreate(request: Request): Promise<Response> { return getRuntime().students.create(request); }
 export function handleStudentUpdate(request: Request): Promise<Response> { return getRuntime().students.update(request); }
+export function handleStudentDelete(request: Request): Promise<Response> { return getRuntime().students.delete(request); }
 export function handleStudentGuardiansList(request: Request): Promise<Response> { return getRuntime().students.listGuardians(request); }
 export function handleStudentGuardianCreate(request: Request): Promise<Response> { return getRuntime().students.createGuardian(request); }
 
