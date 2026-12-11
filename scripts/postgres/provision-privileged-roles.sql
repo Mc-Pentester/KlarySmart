@@ -119,8 +119,6 @@ SELECT COALESCE((
 -- remove the legacy migrator-granted ACL from earlier iterations safely.
 REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer
   GRANTED BY pg_database_owner;
-REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer
-  GRANTED BY klarysmart_migrator;
 
 DO $post_migration_acl$
 BEGIN
