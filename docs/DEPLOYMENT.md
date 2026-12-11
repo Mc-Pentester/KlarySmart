@@ -8,29 +8,40 @@ Installer PostgreSQL 16+ et Node.js 22+ sur le serveur Windows ou Linux. Créer 
 psql "$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1
 ```
 
-Créer les deux rôles de privilèges NOLOGIN avant les migrations (la migration de sécurité vérifie leur présence), puis les quatre comptes de connexion distincts:
+Les rôles requis doivent exister **avant** les migrations. Les deux rôles d'autorisation, le rôle propriétaire des fonctions SECURITY DEFINER et les comptes de connexion sont distincts:
 
 ```sql
+-- Rôles de privilèges sans connexion.
 CREATE ROLE klarysmart_provisioner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE klarysmart_platform_admin NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE klarysmart_auth_definer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS;
 
+-- Comptes LOGIN séparés par fonction.
 CREATE ROLE klarysmart_migrator LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE klarysmart_runtime LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE klarysmart_onboarding_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE klarysmart_platform_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE klarysmart_auth_service LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
-GRANT CONNECT ON DATABASE klarysmart TO klarysmart_migrator, klarysmart_runtime, klarysmart_onboarding_service, klarysmart_platform_service;
+GRANT CONNECT ON DATABASE klarysmart TO klarysmart_migrator, klarysmart_runtime, klarysmart_onboarding_service, klarysmart_platform_service, klarysmart_auth_service;
 GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator;
+
+-- Autorise uniquement le migrateur dédié à transférer la propriété des
+-- fonctions SECURITY DEFINER vers le rôle NOLOGIN BYPASSRLS.
+-- INHERIT FALSE évite l'héritage automatique; SET TRUE permet SET ROLE.
+GRANT klarysmart_auth_definer TO klarysmart_migrator WITH INHERIT FALSE, SET TRUE;
 ```
 
-Définir chaque mot de passe avec les commandes interactives `\password nom_du_role` dans la session `psql`, une par compte. Ne jamais transmettre de mot de passe dans une commande SQL, une variable versionnée, un argument de processus, un journal ou le dépôt. Stocker les secrets dans le gestionnaire de secrets du serveur.
+Le migrateur est un compte de confiance réservé aux déploiements. Il peut temporairement exécuter `SET ROLE klarysmart_auth_definer`; ne jamais réutiliser son secret dans l'application. Le runtime, l'authentification, l'onboarding et l'administration plateforme ne doivent être membres ni du rôle migrateur ni d'un rôle privilégié autre que leur rôle dédié explicitement provisionné.
+
+Définir chaque mot de passe avec les commandes interactives `\\password nom_du_role` dans la session `psql`, une par compte LOGIN. Ne pas définir de mot de passe pour les rôles NOLOGIN. Ne jamais transmettre de mot de passe dans une commande SQL, une variable versionnée, un argument de processus, un journal ou le dépôt. Stocker les secrets dans le gestionnaire de secrets du serveur.
 
 ## 2. Appliquer les migrations
 
 Copier `.env.example` vers `.env` et configurer:
 
-- `DATABASE_URL`: connexion avec `klarysmart_runtime`.
-- `DIRECT_URL`: connexion avec `klarysmart_migrator`.
+- `DATABASE_URL`: connexion avec `klarysmart_runtime` pour l'application.
+- `DIRECT_URL`: connexion avec `klarysmart_migrator` pour Prisma Migrate.
 
 Installer les dépendances, générer le client Prisma et appliquer les migrations avec le compte migrateur:
 
@@ -40,7 +51,7 @@ npx prisma generate
 npx prisma migrate deploy
 ```
 
-Ne jamais exécuter les migrations avec le compte DBA ou le runtime.
+Ne jamais exécuter les migrations avec le compte DBA ou le runtime. La migration d'authentification utilise `klarysmart_auth_definer` pour la propriété de fonctions SECURITY DEFINER; l'appartenance SET-only du migrateur à ce rôle est donc nécessaire. Aucun compte applicatif ne reçoit cette appartenance.
 
 ## 3. Appliquer les privilèges minimaux
 
@@ -52,14 +63,18 @@ psql "$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/postgres/grant-runti
 psql "$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
   -v onboarding_service_role='klarysmart_onboarding_service' \
   -v platform_service_role='klarysmart_platform_service' \
+  -v auth_service_role='klarysmart_auth_service' \
   -f scripts/postgres/provision-privileged-roles.sql
 ```
 
-Le premier script accorde les droits applicatifs minimaux au runtime et refuse les rôles dangereux ou membres d'un rôle privilégié. Le second relie chaque compte de service à son rôle NOLOGIN correspondant avec `SET ROLE` explicite. Les deux comptes de service doivent rester distincts et utiliser des connexions/pools dédiés; ils ne doivent jamais être réutilisés par le runtime.
+Le premier script accorde les droits applicatifs minimaux au runtime et refuse les rôles dangereux ou membres d'un rôle privilégié. Le second configure les deux rôles NOLOGIN dédiés et leurs comptes LOGIN correspondants; il crée aussi `klarysmart_auth_definer` de manière idempotente et vérifie le compte d'authentification. Fournir les trois variables indiquées est obligatoire.
+
+Les services d'onboarding, de plateforme et d'authentification doivent rester distincts et utiliser des connexions/pools dédiés. Onboarding et plateforme exécutent explicitement `SET ROLE` vers leur rôle NOLOGIN; l'authentification n'obtient aucun rôle privilégié. Aucun de ces comptes ne doit être réutilisé par le runtime.
 
 ## 4. Vérifications avant ouverture
 
 - Vérifier que `klarysmart_runtime` n'est propriétaire d'aucune table et n'est membre d'aucun rôle privilégié.
+- Vérifier que seul `klarysmart_migrator` peut faire `SET ROLE klarysmart_auth_definer`, et que le secret du migrateur n'est pas utilisé par l'application.
 - Vérifier que les services d'onboarding et de plateforme utilisent chacun leur propre secret et exécutent explicitement `SET ROLE`.
 - Configurer TLS, pare-feu, sauvegardes chiffrées, supervision et rotation des secrets.
 - Tester une restauration complète de sauvegarde avant toute mise en production.
