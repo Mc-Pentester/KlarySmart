@@ -25,7 +25,7 @@ const DIRECTION_PERMISSIONS = [
   "fee.read", "fee.create", "fee.update",
   "payment.read", "payment.create", "payment.refund",
   "finance.read", "finance.account.manage", "invoice.read", "invoice.create", "expense.read", "expense.create",
-  "report.academic.read", "report.academic.create", "report.academic.publish", "report.attendance.read", "report.financial.read", "report.export",
+  "report.academic.read", "report.academic.create", "report.academic.publish", "report.attendance.read", "report.financial.read", "report.export", "report.statistics.read",
   "user.read", "user.invite", "user.update", "user.suspend",
   "role.read", "role.create", "role.update", "role.assign", "audit.read",
   "announcement.read", "announcement.create", "announcement.publish",

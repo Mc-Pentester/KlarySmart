@@ -24,6 +24,7 @@ import { createStaffRouteHandlers } from "../school/staff.js";
 import { createStaffContractHandlers } from "../school/staff-contracts.js";
 import { createStaffAttendanceHandlers } from "../school/staff-attendance.js";
 import { createStaffPayrollHandlers } from "../school/staff-payroll.js";
+import { createReportStatisticsHandlers } from "../school/reports.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -58,6 +59,7 @@ function createRuntime() {
   const staffContracts = createStaffContractHandlers(authService, runtimePrisma);
   const staffAttendance = createStaffAttendanceHandlers(authService, runtimePrisma);
   const staffPayroll = createStaffPayrollHandlers(authService, runtimePrisma);
+  const reports = createReportStatisticsHandlers(authService, runtimePrisma);
   return {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
@@ -79,6 +81,7 @@ function createRuntime() {
     staffContracts,
     staffAttendance,
     staffPayroll,
+    reports,
     authService,
   };
 }
@@ -219,3 +222,6 @@ export function handleStaffPayrollProfile(r:Request):Promise<Response>{return ge
 export function handleStaffPayrollRules(r:Request):Promise<Response>{return getRuntime().staffPayroll.configure(r);}
 export function handleStaffPayrollGenerate(r:Request):Promise<Response>{return getRuntime().staffPayroll.generate(r);}
 export function handleStaffPayrollTransition(r:Request):Promise<Response>{return getRuntime().staffPayroll.transition(r);}
+
+export function handleReportStatistics(request: Request): Promise<Response> { return getRuntime().reports.dashboard(request); }
+export function handleReportAcademicYears(request: Request): Promise<Response> { return getRuntime().reports.academicYears(request); }
