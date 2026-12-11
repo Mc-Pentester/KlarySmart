@@ -35,7 +35,12 @@ export function StudentManager(){
     const client=createScopedPwaSyncClient(organizationId,membershipId);
     if(disposed)return;
     setSyncClient(client);
-    try{await client.syncOnce();if(!disposed)window.dispatchEvent(new Event("klarysmart:students-updated"));}catch{/* The outbox remains durable and retries on the next sync trigger. */}
+    try{
+     const lockName="klarysmart-sync:"+organizationId.toLowerCase()+":"+membershipId.toLowerCase();
+     if(!navigator.locks)throw new Error("SYNC_LOCK_UNAVAILABLE");
+     await navigator.locks.request(lockName,{mode:"exclusive"},()=>client.syncOnce());
+     if(!disposed)window.dispatchEvent(new Event("klarysmart:sync"));
+    }catch{/* PwaRegister retries through the shared Web Lock; queued data remains durable. */}
    }catch{/* Offline mode can continue with an already initialized client. */}
   };
   void initialize();
@@ -47,6 +52,7 @@ export function StudentManager(){
   try{
    if(!navigator.onLine){
     if(!syncClient)throw new Error("Ouvrez le registre lorsque vous êtes connecté une première fois pour préparer la copie locale chiffrée.");
+    if(!await syncClient.isInitialized())throw new Error("La première synchronisation doit être terminée en ligne avant le travail hors connexion.");
     const local=await syncClient.localStudents();
     const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&
      (!search.trim()||[s.admissionNumber,s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))))
