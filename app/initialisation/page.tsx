@@ -10,7 +10,6 @@ export default function InitialisationPage() {
   const [administratorName, setAdministratorName] = useState("");
   const [administratorEmail, setAdministratorEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [setupToken, setSetupToken] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -25,7 +24,7 @@ export default function InitialisationPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           organizationName, organizationSlug, administratorName,
-          administratorEmail, password, setupToken,
+          administratorEmail, password,
         }),
         credentials: "same-origin",
         cache: "no-store",
@@ -36,7 +35,6 @@ export default function InitialisationPage() {
         return;
       }
       setPassword("");
-      setSetupToken("");
       setSuccess(true);
     } catch {
       setError("Le serveur est momentanément indisponible.");
@@ -48,7 +46,7 @@ export default function InitialisationPage() {
   return <main className="login-shell">
     <section className="login-brand">
       <img className="login-logo" src="/brand/klarysmart-logo.svg" alt="KlarySmart — La gestion scolaire, intelligemment simplifiée." />
-      <p className="login-kicker">PREMIER DÉMARRAGE SÉCURISÉ</p>
+      <p className="login-kicker">PREMIER DÉMARRAGE</p>
       <h1>Votre établissement commence ici.</h1>
       <p className="login-intro">Créez l’espace de votre école et le compte de son premier responsable. Cette opération n’est possible qu’une seule fois sur une installation vierge.</p>
       <div className="login-feature"><span>✓</span> Création atomique de l’école et du responsable.</div>
@@ -62,8 +60,8 @@ export default function InitialisationPage() {
         <Link className="primary-button login-submit" href="/connexion">Aller à la connexion <span aria-hidden="true">→</span></Link>
       </div> : <form className="login-card" onSubmit={submit}>
         <p className="eyebrow">NOUVEL ÉTABLISSEMENT</p>
-        <h2>Initialisation</h2>
-        <p className="login-subtitle">Le code d’initialisation est fourni par l’administrateur du serveur.</p>
+        <h2>Créer mon établissement</h2>
+        <p className="login-subtitle">Renseignez les informations de votre école et du premier responsable.</p>
         <label htmlFor="organizationName">Nom de l’établissement</label>
         <input id="organizationName" required minLength={2} maxLength={160} value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} placeholder="École Lumière" />
         <label htmlFor="organizationSlug">Identifiant de l’établissement</label>
@@ -74,11 +72,9 @@ export default function InitialisationPage() {
         <input id="administratorEmail" type="email" required maxLength={254} autoComplete="username" value={administratorEmail} onChange={(event) => setAdministratorEmail(event.target.value)} placeholder="direction@ecole.ht" />
         <label htmlFor="password">Mot de passe (12 caractères minimum)</label>
         <input id="password" type="password" required minLength={12} maxLength={1024} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
-        <label htmlFor="setupToken">Code d’initialisation du serveur</label>
-        <input id="setupToken" type="password" required minLength={32} maxLength={512} autoComplete="off" value={setupToken} onChange={(event) => setSetupToken(event.target.value)} />
         {error ? <p className="login-error" role="alert">{error}</p> : null}
-        <button className="primary-button login-submit" type="submit" disabled={busy}>{busy ? "Initialisation…" : "Créer mon établissement"} <span aria-hidden="true">→</span></button>
-        <p className="login-footnote"><Link href="/connexion">Retour à la connexion</Link>. Le code secret n’est jamais enregistré dans le navigateur.</p>
+        <button className="primary-button login-submit" type="submit" disabled={busy}>{busy ? "Création…" : "Créer mon établissement"} <span aria-hidden="true">→</span></button>
+        <p className="login-footnote"><Link href="/connexion">Retour à la connexion</Link>. La configuration technique est gérée automatiquement par le serveur.</p>
       </form>}
     </section>
   </main>;
