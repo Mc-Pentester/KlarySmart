@@ -122,11 +122,13 @@ REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer
 
 DO $post_migration_acl$
 BEGIN
-  IF has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE') THEN
-    RAISE EXCEPTION 'auth_definer must not retain CREATE on schema public after provisioning';
+  IF has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE')
+     OR NOT has_schema_privilege('klarysmart_auth_definer', 'public', 'USAGE') THEN
+    RAISE EXCEPTION 'auth_definer must retain USAGE but not CREATE on schema public after provisioning';
   END IF;
-  IF NOT has_schema_privilege('klarysmart_migrator', 'public', 'CREATE') THEN
-    RAISE EXCEPTION 'Migrator must retain CREATE on schema public for future migrations';
+  IF NOT has_schema_privilege('klarysmart_migrator', 'public', 'USAGE')
+     OR NOT has_schema_privilege('klarysmart_migrator', 'public', 'CREATE') THEN
+    RAISE EXCEPTION 'Migrator must retain USAGE/CREATE on schema public for future migrations';
   END IF;
 END
 $post_migration_acl$;
