@@ -142,11 +142,15 @@ const assignStudent:TenantRoute=async(r,c,tx)=>{
   if(!previous.length)return json(409,{error:"L’affectation à remplacer n’est plus active. Actualisez le dossier."});
   if(previous[0].academicYearId!==cls.academicYearId)return json(409,{error:"Le changement de classe doit concerner la même année scolaire."});
   if(previous[0].schoolClassId===cls.id)return json(409,{error:"L’élève est déjà inscrit dans cette classe."});
-  await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='WITHDRAWN',"withdrawnAt"=now(),"updatedAt"=now() WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'`;
  }
  if(cls.capacity!==null&&cls.enrolledCount>=cls.capacity)return json(409,{error:"La capacité maximale de cette classe est atteinte."});
+ if(b.replaceEnrollmentId)await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='WITHDRAWN',"withdrawnAt"=now(),"updatedAt"=now() WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'`;
  const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."StudentEnrollment" ("id","organizationId","studentId","academicYearId","schoolClassId") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${b.studentId}::uuid,${cls.academicYearId}::uuid,${cls.id}::uuid) ON CONFLICT DO NOTHING RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","enrolledAt"`;
- return rows.length?json(201,{enrollment:rows[0],replacedEnrollmentId:b.replaceEnrollmentId??null}):json(409,{error:"Cet élève possède déjà une affectation active pour cette année scolaire."});
+ if(!rows.length){
+  if(b.replaceEnrollmentId)await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='ACTIVE',"withdrawnAt"=NULL,"updatedAt"=now() WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "studentId"=${b.studentId}::uuid AND "status"='WITHDRAWN'`;
+  return json(409,{error:"Cet élève possède déjà une affectation active pour cette année scolaire."});
+ }
+ return json(201,{enrollment:rows[0],replacedEnrollmentId:b.replaceEnrollmentId??null});
 };
 const withdrawEnrollment:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
