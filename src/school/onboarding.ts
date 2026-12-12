@@ -65,6 +65,8 @@ export async function provisionInitialSchool(
   try {
     await database.$transaction(async (tx) => {
       await tx.$executeRawUnsafe("SET LOCAL ROLE klarysmart_provisioner");
+      // Lock separately so READ COMMITTED takes a fresh snapshot after waiting.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(73194721003811)`;
       const claim = await tx.$queryRaw<Array<{ claimed: boolean }>>`
         SELECT public.onboarding_claim_initial_setup() AS claimed
       `;
@@ -94,7 +96,7 @@ export async function provisionInitialSchool(
         INSERT INTO public."AuthCredential" ("userId", "passwordHash")
         VALUES (${userId}::uuid, ${passwordHash})
       `;
-    }, { isolationLevel: "Serializable", maxWait: 10000, timeout: 20000 });
+    }, { isolationLevel: "ReadCommitted", maxWait: 10000, timeout: 20000 });
   } catch (error) {
     if (error instanceof InitialSchoolProvisioningError) throw error;
     const message = error instanceof Error ? error.message : "";
