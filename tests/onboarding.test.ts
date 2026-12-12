@@ -12,6 +12,7 @@ function fixture(claimed = true) {
     async $transaction(callback: (tx: unknown) => Promise<unknown>) {
       return callback({
         async $executeRawUnsafe(sql: string) { statements.push(sql); return 0; },
+        async $executeRaw(strings: TemplateStringsArray) { statements.push(strings.join(" ")); return 1; },
         async $queryRaw(strings: TemplateStringsArray) {
           const sql = strings.join(" ");
           statements.push(sql);
