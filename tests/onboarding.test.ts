@@ -66,12 +66,13 @@ test("initial school provisioning is atomic and creates a dedicated active admin
     email: "direction@example.ht",
   });
   assert.ok(f.statements.includes("SET LOCAL ROLE klarysmart_provisioner"));
+  assert.ok(f.statements.some((sql) => sql.includes("pg_advisory_xact_lock")));
   assert.ok(f.statements.some((sql) => sql.includes("onboarding_claim_initial_setup")));
   assert.ok(f.statements.some((sql) => sql.includes('INSERT INTO public."Organization"')));
   assert.ok(f.statements.some((sql) => sql.includes('INSERT INTO public."User"')));
   assert.ok(f.statements.some((sql) => sql.includes('INSERT INTO public."Membership"')));
   assert.ok(f.statements.some((sql) => sql.includes('INSERT INTO public."AuthCredential"')));
-  assert.equal(f.statements.length, 7);
+  assert.equal(f.statements.length, 8);
 });
 
 test("initial school provisioning cannot be claimed after the first organization exists", async () => {
