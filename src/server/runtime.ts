@@ -123,6 +123,8 @@ export function handleStudentUpdate(request: Request): Promise<Response> { retur
 export function handleStudentDelete(request: Request): Promise<Response> { return getRuntime().students.delete(request); }
 export function handleStudentGuardiansList(request: Request): Promise<Response> { return getRuntime().students.listGuardians(request); }
 export function handleStudentGuardianCreate(request: Request): Promise<Response> { return getRuntime().students.createGuardian(request); }
+export function handleStudentGuardianUpdate(request: Request): Promise<Response> { return getRuntime().students.updateGuardian(request); }
+export function handleStudentGuardianRemove(request: Request): Promise<Response> { return getRuntime().students.removeGuardian(request); }
 
 export async function requireServerSession(): Promise<void> {
   const requestHeaders = await headers();
