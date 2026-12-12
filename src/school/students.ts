@@ -247,6 +247,79 @@ function createGuardianRoute():TenantRoute {
  };
 }
 
+
+function guardianPathIds(request:Request):{studentId:string;guardianId:string}|null {
+ const match=new URL(request.url).pathname.match(/\/students\/([0-9a-f-]{36})\/guardians\/([0-9a-f-]{36})$/i);
+ if(!match||!UUID.test(match[1])||!UUID.test(match[2]))return null;
+ return {studentId:match[1],guardianId:match[2]};
+}
+function updateGuardianRoute():TenantRoute {
+ return async(request,context,tx)=>{
+  if(request.method!=="PATCH")return json(405,{error:"Méthode non autorisée."},{Allow:"PATCH"});
+  if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
+  const ids=guardianPathIds(request);if(!ids)return json(400,{error:"Identifiants du responsable invalides."});
+  const body=await readJson(request);const allowed=["firstName","lastName","relationship","phone","email","isPrimary"];
+  if(!body||Object.keys(body).length===0||Object.keys(body).some(k=>!allowed.includes(k)))return json(400,{error:"Corps JSON invalide."});
+  const firstName=body.firstName===undefined?undefined:typeof body.firstName==="string"?body.firstName.trim():"";
+  const lastName=body.lastName===undefined?undefined:typeof body.lastName==="string"?body.lastName.trim():"";
+  const relationship=body.relationship===undefined?undefined:typeof body.relationship==="string"?body.relationship.trim():"";
+  const phone=body.phone===undefined?undefined:body.phone===""||body.phone===null?null:typeof body.phone==="string"?body.phone.trim():false;
+  const email=body.email===undefined?undefined:body.email===""||body.email===null?null:typeof body.email==="string"?body.email.trim().toLowerCase():false;
+  if(firstName===""||(firstName!==undefined&&firstName.length>100)||lastName===""||(lastName!==undefined&&lastName.length>100)||
+   relationship===""||(relationship!==undefined&&relationship.length>40)||phone===false||(typeof phone==="string"&&(phone.length<3||phone.length>30))||
+   email===false||(typeof email==="string"&&(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))||
+   (body.isPrimary!==undefined&&typeof body.isPrimary!=="boolean"))return json(400,{error:"Coordonnées du responsable invalides."});
+  const exists=await tx.$queryRaw<Array<{id:string}>>`
+   SELECT g."id" FROM public."Guardian" g JOIN public."StudentGuardian" sg
+    ON sg."organizationId"=g."organizationId" AND sg."guardianId"=g."id"
+   JOIN public."Student" s ON s."organizationId"=sg."organizationId" AND s."id"=sg."studentId"
+   WHERE g."organizationId"=${context.organizationId}::uuid AND sg."studentId"=${ids.studentId}::uuid
+    AND g."id"=${ids.guardianId}::uuid AND s."deletedAt" IS NULL
+  `;
+  if(!exists.length)return json(404,{error:"Responsable introuvable dans ce dossier."});
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${ids.studentId}::text, 0))`;
+  if(body.isPrimary===true)await tx.$queryRaw`
+   UPDATE public."StudentGuardian" SET "isPrimary"=false
+   WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "isPrimary"=true
+  `;
+  await tx.$queryRaw`
+   UPDATE public."Guardian" SET
+    "firstName"=COALESCE(${firstName??null},"firstName"),
+    "lastName"=COALESCE(${lastName??null},"lastName"),
+    "phone"=CASE WHEN ${body.phone!==undefined} THEN ${phone??null} ELSE "phone" END,
+    "email"=CASE WHEN ${body.email!==undefined} THEN ${email??null} ELSE "email" END,
+    "updatedAt"=now()
+   WHERE "organizationId"=${context.organizationId}::uuid AND "id"=${ids.guardianId}::uuid
+  `;
+  const links=await tx.$queryRaw<Array<{relationship:string;isPrimary:boolean}>>`
+   UPDATE public."StudentGuardian" SET
+    "relationship"=COALESCE(${relationship??null},"relationship"),
+    "isPrimary"=CASE WHEN ${body.isPrimary!==undefined} THEN ${body.isPrimary===true} ELSE "isPrimary" END
+   WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "guardianId"=${ids.guardianId}::uuid
+   RETURNING "relationship","isPrimary"
+  `;
+  if(!links.length)return json(404,{error:"Lien avec l’élève introuvable."});
+  return json(200,{guardian:{id:ids.guardianId,relationship:links[0].relationship,isPrimary:links[0].isPrimary}});
+ };
+}
+function removeGuardianRoute():TenantRoute {
+ return async(request,context,tx)=>{
+  if(request.method!=="DELETE")return json(405,{error:"Méthode non autorisée."},{Allow:"DELETE"});
+  if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
+  const ids=guardianPathIds(request);if(!ids)return json(400,{error:"Identifiants du responsable invalides."});
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${ids.studentId}::text, 0))`;
+  const removed=await tx.$queryRaw<Array<{guardianId:string}>>`
+   DELETE FROM public."StudentGuardian"
+   WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "guardianId"=${ids.guardianId}::uuid
+    AND EXISTS (SELECT 1 FROM public."Student" s WHERE s."organizationId"=${context.organizationId}::uuid
+     AND s."id"=${ids.studentId}::uuid AND s."deletedAt" IS NULL)
+   RETURNING "guardianId"
+  `;
+  if(!removed.length)return json(404,{error:"Responsable introuvable dans ce dossier."});
+  return json(200,{removed:true,guardianId:ids.guardianId});
+ };
+}
+
 /** All student/guardian routes authenticate, set tenant RLS context and authorize in one transaction. */
 export function createStudentRouteHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){
  const protect=(permissions:string[],route:TenantRoute)=>createTenantContextMiddleware(auth,database,requirePermissions(permissions,route));
@@ -257,5 +330,7 @@ export function createStudentRouteHandlers(auth:Pick<AuthHttpService,"authentica
   delete:protect(["student.archive"],deleteStudentRoute()),
   listGuardians:protect(["guardian.read"],listGuardiansRoute()),
   createGuardian:protect(["guardian.create"],createGuardianRoute()),
+  updateGuardian:protect(["guardian.update"],updateGuardianRoute()),
+  removeGuardian:protect(["guardian.update"],removeGuardianRoute()),
  };
 }
