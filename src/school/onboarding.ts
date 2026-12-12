@@ -50,7 +50,7 @@ export async function provisionInitialSchool(
     await database.$transaction(async (tx) => {
       await tx.$executeRawUnsafe("SET LOCAL ROLE klarysmart_provisioner");
       // Lock separately so READ COMMITTED takes a fresh snapshot after waiting.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(73194721003811)`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(73194721003811)`;
       const claim = await tx.$queryRaw<Array<{ claimed: boolean }>>`
         SELECT public.onboarding_claim_initial_setup() AS claimed
       `;
