@@ -77,22 +77,22 @@ export async function provisionInitialSchool(
       await tx.$queryRaw`
         SELECT set_config('app.current_organization_id', ${organizationId}, true)
       `;
-      await tx.$queryRaw`
+      await tx.$executeRaw`
         INSERT INTO public."Organization"
           ("id", "name", "slug", "countryCode", "currency", "timezone", "status", "createdAt", "updatedAt")
         VALUES
           (${organizationId}::uuid, ${input.organizationName.trim()}, ${input.organizationSlug},
            'HT', 'HTG', 'America/Port-au-Prince', 'ACTIVE', ${now}, ${now})
       `;
-      await tx.$queryRaw`
+      await tx.$executeRaw`
         INSERT INTO public."User" ("id", "email", "displayName")
         VALUES (${userId}::uuid, ${input.administratorEmail.trim().toLowerCase()}, ${input.administratorName.trim()})
       `;
-      await tx.$queryRaw`
+      await tx.$executeRaw`
         INSERT INTO public."Membership" ("id", "organizationId", "userId", "status")
         VALUES (${membershipId}::uuid, ${organizationId}::uuid, ${userId}::uuid, 'ACTIVE')
       `;
-      await tx.$queryRaw`
+      await tx.$executeRaw`
         INSERT INTO public."AuthCredential" ("userId", "passwordHash")
         VALUES (${userId}::uuid, ${passwordHash})
       `;
