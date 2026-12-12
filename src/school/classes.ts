@@ -104,7 +104,7 @@ const updateClass:TenantRoute=async(r,c,tx)=>{
  return rows.length?json(200,{schoolClass:rows[0]}):json(404,{error:"Classe introuvable."});
 };
 const listEnrollments:TenantRoute=async(r,c,tx)=>{
- const params=new URL(r.url).searchParams;const classId=params.get("classId");if(classId&&!UUID.test(classId))return json(400,{error:"Classe invalide."});
+ const params=new URL(r.url).searchParams;const classId=params.get("classId"),studentId=params.get("studentId");if(classId&&!UUID.test(classId))return json(400,{error:"Classe invalide."});if(studentId&&!UUID.test(studentId))return json(400,{error:"Élève invalide."});
  const pageRaw=Number(params.get("page")??"1"),limitRaw=Number(params.get("limit")??"20");
  const page=Number.isInteger(pageRaw)?Math.max(1,Math.min(100000,pageRaw)):1,limit=Number.isInteger(limitRaw)?Math.max(1,Math.min(100,limitRaw)):20;
  const search=(params.get("search")??"").trim().slice(0,100),status=params.get("status");
@@ -115,12 +115,14 @@ const listEnrollments:TenantRoute=async(r,c,tx)=>{
  JOIN public."SchoolClass" cl ON cl."organizationId"=e."organizationId" AND cl."id"=e."schoolClassId"
  JOIN public."AcademicYear" ay ON ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId"
  WHERE e."organizationId"=${c.organizationId}::uuid AND (${classId}::uuid IS NULL OR e."schoolClassId"=${classId}::uuid)
+ AND (${studentId}::uuid IS NULL OR e."studentId"=${studentId}::uuid)
  AND (${status}::text IS NULL OR e."status"::text=${status})
  AND (${search}='' OR s."admissionNumber" ILIKE '%'||${search}||'%' OR s."firstName" ILIKE '%'||${search}||'%' OR s."lastName" ILIKE '%'||${search}||'%')
  ORDER BY e."enrolledAt" DESC,s."lastName",s."firstName" LIMIT ${limit} OFFSET ${(page-1)*limit}`;
  const totals=await tx.$queryRaw<Array<{count:number}>>`SELECT count(*)::int AS "count" FROM public."StudentEnrollment" e
  JOIN public."Student" s ON s."organizationId"=e."organizationId" AND s."id"=e."studentId"
  WHERE e."organizationId"=${c.organizationId}::uuid AND (${classId}::uuid IS NULL OR e."schoolClassId"=${classId}::uuid)
+ AND (${studentId}::uuid IS NULL OR e."studentId"=${studentId}::uuid)
  AND (${status}::text IS NULL OR e."status"::text=${status})
  AND (${search}='' OR s."admissionNumber" ILIKE '%'||${search}||'%' OR s."firstName" ILIKE '%'||${search}||'%' OR s."lastName" ILIKE '%'||${search}||'%')`;
  return json(200,{enrollments:rows,total:totals[0]?.count??0,page,limit});};
