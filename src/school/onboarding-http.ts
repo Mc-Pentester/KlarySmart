@@ -17,15 +17,17 @@ function json(status: number, body: unknown): Response {
   });
 }
 
-function trustedSameOrigin(request: Request): boolean {
+function trustedLocalOrigin(request: Request): boolean {
   const origin = request.headers.get("Origin");
   if (!origin || origin === "null") return false;
   try {
     const parsed = new URL(origin);
     const requestUrl = new URL(request.url);
+    const localHosts = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
     return parsed.origin === origin &&
       parsed.origin === requestUrl.origin &&
-      (parsed.protocol === "https:" || parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+      localHosts.has(requestUrl.hostname) &&
+      (parsed.protocol === "https:" || parsed.protocol === "http:");
   } catch {
     return false;
   }
@@ -60,7 +62,7 @@ async function readBody(request: Request): Promise<InitialSchoolInput | null> {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const input = value as Record<string, unknown>;
     const keys = Object.keys(input).sort().join(",");
-    if (keys !== "administratorEmail,administratorName,organizationName,organizationSlug,password,setupToken") return null;
+    if (keys !== "administratorEmail,administratorName,organizationName,organizationSlug,password") return null;
     if (Object.values(input).some((field) => typeof field !== "string")) return null;
     return input as unknown as InitialSchoolInput;
   } catch {
@@ -72,16 +74,17 @@ async function readBody(request: Request): Promise<InitialSchoolInput | null> {
 
 export function createInitialSchoolOnboardingHandler(
   database: PrismaClient,
-  expectedSetupToken: string,
 ): (request: Request) => Promise<Response> {
   return async (request) => {
     if (request.method !== "POST") return json(405, { error: "Méthode non autorisée." });
-    if (!trustedSameOrigin(request)) return json(403, { error: "Origine non autorisée." });
+    if (!trustedLocalOrigin(request)) {
+      return json(403, { error: "La première initialisation doit être effectuée depuis le navigateur du serveur." });
+    }
     const input = await readBody(request);
     if (!input) return json(400, { error: "Données d’initialisation invalides." });
 
     try {
-      const result = await provisionInitialSchool(database, input, expectedSetupToken);
+      const result = await provisionInitialSchool(database, input);
       return json(201, {
         organization: { id: result.organizationId, slug: result.organizationSlug },
         administrator: { email: result.administratorEmail },
@@ -89,7 +92,6 @@ export function createInitialSchoolOnboardingHandler(
     } catch (error) {
       if (error instanceof InitialSchoolProvisioningError) {
         if (error.code === "ALREADY_INITIALIZED") return json(409, { error: "KlarySmart a déjà été initialisé." });
-        if (error.code === "INVALID_SETUP_TOKEN") return json(403, { error: "Code d’initialisation invalide." });
         if (error.code === "INVALID_INPUT") return json(400, { error: "Les informations fournies sont invalides ou déjà utilisées." });
       }
       return json(503, { error: "Le service d’initialisation est temporairement indisponible." });
