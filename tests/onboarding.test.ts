@@ -3,8 +3,7 @@ import { test } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { createInitialSchoolOnboardingHandler } from "../src/school/onboarding-http.js";
 
-const origin = "https://school.klarysmart.example";
-const setupToken = "initial-setup-token-with-at-least-32-characters";
+const origin = "http://localhost:3000";
 
 function fixture(claimed = true) {
   const statements: string[] = [];
@@ -23,13 +22,13 @@ function fixture(claimed = true) {
     },
   } as unknown as PrismaClient;
   return {
-    handler: createInitialSchoolOnboardingHandler(database, setupToken),
+    handler: createInitialSchoolOnboardingHandler(database),
     statements,
   };
 }
 
-function request(body: unknown, requestOrigin = origin) {
-  return new Request("https://school.klarysmart.example/api/onboarding/initial-school", {
+function request(body: unknown, requestOrigin = origin, url = "http://localhost:3000/api/onboarding/initial-school") {
+  return new Request(url, {
     method: "POST",
     headers: { Origin: requestOrigin, "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -37,7 +36,6 @@ function request(body: unknown, requestOrigin = origin) {
 }
 
 const validInput = {
-  setupToken,
   organizationName: "École Lumière",
   organizationSlug: "ecole-lumiere",
   administratorName: "Direction",
@@ -45,21 +43,21 @@ const validInput = {
   password: "a-strong-password-2026",
 };
 
-test("initial school provisioning requires the exact same origin", async () => {
+test("initial school provisioning requires the exact same local origin", async () => {
   const f = fixture();
   const response = await f.handler(request(validInput, "https://attacker.example"));
   assert.equal(response.status, 403);
   assert.deepEqual(f.statements, []);
 });
 
-test("initial school provisioning rejects an invalid setup token before database access", async () => {
+test("initial school provisioning cannot be claimed through a remote hostname", async () => {
   const f = fixture();
-  const response = await f.handler(request({ ...validInput, setupToken: "wrong-token-that-is-long-enough-to-test" }));
+  const response = await f.handler(request(validInput, "https://school.klarysmart.example", "https://school.klarysmart.example/api/onboarding/initial-school"));
   assert.equal(response.status, 403);
   assert.deepEqual(f.statements, []);
 });
 
-test("initial school provisioning is atomic and creates a dedicated active administrator", async () => {
+test("initial school provisioning is atomic and creates a dedicated active administrator without a client secret", async () => {
   const f = fixture();
   const response = await f.handler(request(validInput));
   assert.equal(response.status, 201);
