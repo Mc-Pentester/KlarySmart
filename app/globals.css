@@ -214,3 +214,23 @@ h1{font:800 27px Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:-.8px;c
 .pwa-sync-indicator[data-sync-state="queued"] .pwa-sync-indicator__dot,.pwa-sync-indicator[data-sync-state="pending"] .pwa-sync-indicator__dot{background:#d69a2d}
 .pwa-sync-indicator[data-sync-state="blocked"] .pwa-sync-indicator__dot,.pwa-sync-indicator[data-sync-state="error"] .pwa-sync-indicator__dot{background:#c64d4d}
 @media(max-width:760px){.pwa-sync-indicator{right:10px;bottom:10px;max-width:calc(100vw - 20px);font-size:10px;padding:9px 11px}}
+
+/* Real-data dashboard */
+.metric-value-money{font-size:clamp(13px,1.5vw,19px);line-height:1.35;overflow-wrap:anywhere}
+.dashboard-alert{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:15px 17px;margin:0 0 20px;border:1px solid #f0d4b5;background:#fffaf4;border-radius:12px}
+.dashboard-alert strong{font-size:12px;color:#8a4b16}.dashboard-alert p{font-size:11px;color:#805f42;margin:5px 0}.dashboard-alert small{font-size:10px;color:#9a8068}
+.dashboard-retry{flex:0 0 auto;border:1px solid #dfc29f;background:#fff;border-radius:8px;padding:9px 12px;color:#80501f;font-size:10px;font-weight:700;cursor:pointer}
+.dashboard-data-grid{margin-top:15px}
+.dashboard-breakdown{display:grid;gap:0;margin-top:13px}
+.dashboard-breakdown-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 2px;border-bottom:1px solid #eff2f6;font-size:11px;color:#6d7c90}
+.dashboard-breakdown-row strong{font-size:12px;color:var(--navy);text-align:right}
+.dashboard-empty{font-size:11px;line-height:1.6;color:var(--muted);padding:22px 4px;margin:0}
+.dashboard-empty a,.dashboard-panel-link{color:var(--blue);font-weight:700}
+.dashboard-panel-link{display:inline-block;margin-top:13px;font-size:10px}
+.dashboard-classes{padding:6px 18px}
+.dashboard-class-list{display:grid}
+.dashboard-class-row{display:flex;align-items:center;gap:11px;padding:12px 0;border-bottom:1px solid #eff2f6}
+.dashboard-class-icon{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:#edf4fc;color:var(--blue)}
+.dashboard-class-name{display:grid;gap:3px;flex:1}.dashboard-class-name strong{font-size:11px;color:var(--navy)}.dashboard-class-name small{font-size:9px;color:var(--muted)}
+.dashboard-class-count{font-size:10px;color:#718096;text-align:right}
+@media(max-width:760px){.dashboard-alert{align-items:flex-start;flex-direction:column}.dashboard-retry{width:100%}.dashboard-class-count{font-size:9px}}
