@@ -1,9 +1,8 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { hashPassword } from "../auth/crypto.js";
 
 export interface InitialSchoolInput {
-  setupToken: string;
   organizationName: string;
   organizationSlug: string;
   administratorName: string;
@@ -12,7 +11,7 @@ export interface InitialSchoolInput {
 }
 
 export class InitialSchoolProvisioningError extends Error {
-  constructor(readonly code: "ALREADY_INITIALIZED" | "INVALID_SETUP_TOKEN" | "INVALID_INPUT" | "UNAVAILABLE") {
+  constructor(readonly code: "ALREADY_INITIALIZED" | "INVALID_INPUT" | "UNAVAILABLE") {
     super(code);
     this.name = "InitialSchoolProvisioningError";
   }
@@ -27,15 +26,7 @@ function validInput(input: InitialSchoolInput): boolean {
     input.administratorEmail.length <= 254 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.administratorEmail) &&
     input.password.length >= 12 &&
-    Buffer.byteLength(input.password, "utf8") <= 1024 &&
-    input.setupToken.length >= 32 &&
-    input.setupToken.length <= 512;
-}
-
-function tokenMatches(provided: string, expected: string): boolean {
-  const actualBytes = Buffer.from(provided, "utf8");
-  const expectedBytes = Buffer.from(expected, "utf8");
-  return actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes);
+    Buffer.byteLength(input.password, "utf8") <= 1024;
 }
 
 /**
@@ -46,15 +37,8 @@ function tokenMatches(provided: string, expected: string): boolean {
 export async function provisionInitialSchool(
   database: PrismaClient,
   input: InitialSchoolInput,
-  expectedSetupToken: string,
 ): Promise<{ organizationId: string; organizationSlug: string; administratorEmail: string }> {
-  if (!expectedSetupToken || Buffer.byteLength(expectedSetupToken, "utf8") < 32) {
-    throw new InitialSchoolProvisioningError("UNAVAILABLE");
-  }
   if (!validInput(input)) throw new InitialSchoolProvisioningError("INVALID_INPUT");
-  if (!tokenMatches(input.setupToken, expectedSetupToken)) {
-    throw new InitialSchoolProvisioningError("INVALID_SETUP_TOKEN");
-  }
 
   const organizationId = randomUUID();
   const userId = randomUUID();

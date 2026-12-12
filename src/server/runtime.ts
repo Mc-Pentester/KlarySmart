@@ -255,9 +255,8 @@ let onboardingHandler: ((request: Request) => Promise<Response>) | undefined;
 export function handleInitialSchoolOnboarding(request: Request): Promise<Response> {
   if (!onboardingHandler) {
     const onboardingDatabaseUrl = requiredEnv("ONBOARDING_DATABASE_URL");
-    const setupToken = requiredEnv("ONBOARDING_SETUP_TOKEN");
     onboardingPrisma = new PrismaClient({ datasources: { db: { url: onboardingDatabaseUrl } } });
-    onboardingHandler = createInitialSchoolOnboardingHandler(onboardingPrisma, setupToken);
+    onboardingHandler = createInitialSchoolOnboardingHandler(onboardingPrisma);
   }
   return onboardingHandler(request);
 }
