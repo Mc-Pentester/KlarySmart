@@ -30,7 +30,7 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     return idempotencyKey;
   };
   const database: TenantDatabase = {
-    $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>, options) => admin.$transaction(async (transaction) => {
+    $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>, options?: { maxWait?: number; timeout?: number; isolationLevel?: "ReadCommitted" | "RepeatableRead" | "Serializable" }) => admin.$transaction(async (transaction) => {
       await transaction.$executeRawUnsafe("SET LOCAL ROLE klarysmart_runtime");
       return callback(transaction as unknown as TenantTransaction);
     }, options) as Promise<T>,
