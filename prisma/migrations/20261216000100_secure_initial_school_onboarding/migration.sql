@@ -1,6 +1,6 @@
 -- The first school is provisioned only by the dedicated onboarding service.
--- The SECURITY DEFINER claim serializes concurrent setup requests globally and
--- checks the complete Organization table despite tenant RLS.
+-- The SECURITY DEFINER claim checks the complete Organization table despite
+-- tenant RLS; the service holds a transaction-scoped advisory lock around it.
 CREATE POLICY "AuthCredential_onboarding_insert" ON public."AuthCredential"
   FOR INSERT
   WITH CHECK (
