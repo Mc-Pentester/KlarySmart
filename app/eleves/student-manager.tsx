@@ -20,6 +20,7 @@ export function StudentManager(){
  const [page,setPage]=useState(1);const [total,setTotal]=useState(0);const limit=20;
  const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [archiving,setArchiving]=useState(false);const [isOnline,setIsOnline]=useState(true);const [error,setError]=useState("");const [notice,setNotice]=useState("");
  const [admissionNumber,setAdmissionNumber]=useState("");const [firstName,setFirstName]=useState("");const [lastName,setLastName]=useState("");const [dateOfBirth,setDateOfBirth]=useState("");const [newCampus,setNewCampus]=useState("");
+ const [editingGuardian,setEditingGuardian]=useState<Guardian|null>(null);const [editGuardianFirst,setEditGuardianFirst]=useState("");const [editGuardianLast,setEditGuardianLast]=useState("");const [editGuardianRelationship,setEditGuardianRelationship]=useState("Parent");const [editGuardianPhone,setEditGuardianPhone]=useState("");const [editGuardianEmail,setEditGuardianEmail]=useState("");const [editGuardianPrimary,setEditGuardianPrimary]=useState(false);
  const [guardianFirst,setGuardianFirst]=useState("");const [guardianLast,setGuardianLast]=useState("");const [relationship,setRelationship]=useState("Parent");const [phone,setPhone]=useState("");const [email,setEmail]=useState("");const [primary,setPrimary]=useState(true);
 
  useEffect(()=>{const update=()=>setIsOnline(navigator.onLine);update();window.addEventListener("online",update);window.addEventListener("offline",update);return()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};},[]);
@@ -132,6 +133,33 @@ export function StudentManager(){
   }catch(cause){setError(cause instanceof Error?cause.message:"Erreur lors de l’archivage.");}
   finally{setArchiving(false);}
  }
+ async function beginEditGuardian(guardian:Guardian){
+  setEditingGuardian(guardian);setEditGuardianFirst(guardian.firstName);setEditGuardianLast(guardian.lastName);
+  setEditGuardianRelationship(guardian.relationship);setEditGuardianPhone(guardian.phone??"");setEditGuardianEmail(guardian.email??"");setEditGuardianPrimary(guardian.isPrimary);
+ }
+ async function saveGuardian(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();if(!selected||!editingGuardian)return;setSaving(true);setError("");setNotice("");
+  try{
+   const response=await fetch(`/api/school/students/${selected.id}/guardians/${editingGuardian.id}`,{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({firstName:editGuardianFirst,lastName:editGuardianLast,relationship:editGuardianRelationship,phone:editGuardianPhone,email:editGuardianEmail,isPrimary:editGuardianPrimary})});
+   const result=await response.json() as ApiError;if(!response.ok)throw new Error(result.error??"Modification du responsable impossible.");
+   const refreshed=await fetch(`/api/school/students/${selected.id}/guardians`,{credentials:"same-origin",cache:"no-store"});
+   const list=await refreshed.json() as {guardians?:Guardian[]}&ApiError;if(!refreshed.ok)throw new Error(list.error??"Actualisation des responsables impossible.");
+   setGuardians(list.guardians??[]);setEditingGuardian(null);setNotice("Responsable mis à jour.");
+  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de modification.");}
+  finally{setSaving(false);}
+ }
+ async function removeGuardian(guardian:Guardian){
+  if(!selected||saving)return;
+  if(!window.confirm("Retirer "+guardian.firstName+" "+guardian.lastName+" de ce dossier ? Sa fiche de responsable ne sera pas supprimée de l’établissement."))return;
+  setSaving(true);setError("");setNotice("");
+  try{
+   const response=await fetch(`/api/school/students/${selected.id}/guardians/${guardian.id}`,{method:"DELETE",credentials:"same-origin",headers:{Accept:"application/json"}});
+   const result=await response.json() as ApiError;if(!response.ok)throw new Error(result.error??"Retrait du responsable impossible.");
+   setGuardians(current=>current.filter(item=>item.id!==guardian.id));if(editingGuardian?.id===guardian.id)setEditingGuardian(null);
+   setNotice("Responsable retiré de ce dossier. Sa fiche établissement est conservée.");
+  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de retrait.");}
+  finally{setSaving(false);}
+ }
  async function addGuardian(event:FormEvent<HTMLFormElement>){
   event.preventDefault();if(!selected)return;setSaving(true);setError("");setNotice("");
   try{
@@ -183,7 +211,15 @@ export function StudentManager(){
     <section className="panel guardian-panel">
      <div className="panel-head"><h3>Responsables légaux</h3><span>{selected?selected.firstName+" "+selected.lastName:"Sélectionnez un élève"}</span></div>
      {!selected?<p className="campus-empty">Sélectionnez un élève dans le registre pour consulter ou ajouter ses responsables.</p>:<>
-      {guardians.length===0?<p className="campus-empty">Aucun responsable enregistré.</p>:guardians.map(g=><div className="guardian-row" key={g.id}><strong>{g.lastName}, {g.firstName}</strong><small>{g.relationship}{g.isPrimary?" · Principal":""}</small><small>{g.phone??g.email??"Aucun contact"}</small></div>)}
+      {guardians.length===0?<p className="campus-empty">Aucun responsable enregistré.</p>:guardians.map(g=><div className="guardian-row" key={g.id}><strong>{g.lastName}, {g.firstName}</strong><small>{g.relationship}{g.isPrimary?" · Principal":""}</small><small>{g.phone??g.email??"Aucun contact"}</small><div className="guardian-actions"><button type="button" className="secondary-button" onClick={()=>beginEditGuardian(g)} disabled={saving}>Modifier</button><button type="button" className="secondary-button" onClick={()=>void removeGuardian(g)} disabled={saving}>Retirer du dossier</button></div></div>)}
+      {editingGuardian?<form className="student-form guardian-form" onSubmit={saveGuardian}>
+       <p className="guardian-form-title">Modifier le responsable</p>
+       <div className="student-form-two"><div><label htmlFor="edit-guardian-first">Prénom</label><input id="edit-guardian-first" required maxLength={100} value={editGuardianFirst} onChange={e=>setEditGuardianFirst(e.target.value)}/></div><div><label htmlFor="edit-guardian-last">Nom</label><input id="edit-guardian-last" required maxLength={100} value={editGuardianLast} onChange={e=>setEditGuardianLast(e.target.value)}/></div></div>
+       <label htmlFor="edit-guardian-relationship">Lien avec l’élève</label><select id="edit-guardian-relationship" value={editGuardianRelationship} onChange={e=>setEditGuardianRelationship(e.target.value)}><option>Parent</option><option>Mère</option><option>Père</option><option>Tuteur légal</option><option>Autre responsable</option></select>
+       <div className="student-form-two"><div><label htmlFor="edit-guardian-phone">Téléphone</label><input id="edit-guardian-phone" type="tel" maxLength={30} value={editGuardianPhone} onChange={e=>setEditGuardianPhone(e.target.value)}/></div><div><label htmlFor="edit-guardian-email">E-mail</label><input id="edit-guardian-email" type="email" maxLength={254} value={editGuardianEmail} onChange={e=>setEditGuardianEmail(e.target.value)}/></div></div>
+       <label className="guardian-primary"><input type="checkbox" checked={editGuardianPrimary} onChange={e=>setEditGuardianPrimary(e.target.checked)}/> Responsable principal</label>
+       <div className="student-form-two"><button className="primary-button" type="submit" disabled={saving}>{saving?"Enregistrement…":"Enregistrer"}</button><button className="secondary-button" type="button" onClick={()=>setEditingGuardian(null)} disabled={saving}>Annuler</button></div>
+      </form>:null}
       <form className="student-form guardian-form" onSubmit={addGuardian}>
        <p className="guardian-form-title">Ajouter un responsable</p>
        <div className="student-form-two"><div><label htmlFor="guardian-first">Prénom</label><input id="guardian-first" required maxLength={100} value={guardianFirst} onChange={e=>setGuardianFirst(e.target.value)}/></div><div><label htmlFor="guardian-last">Nom</label><input id="guardian-last" required maxLength={100} value={guardianLast} onChange={e=>setGuardianLast(e.target.value)}/></div></div>
