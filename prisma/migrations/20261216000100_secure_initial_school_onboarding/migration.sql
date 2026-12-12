@@ -21,9 +21,8 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $function$
 BEGIN
-  -- A fixed transaction-scoped lock prevents two first-run requests from
-  -- both observing an empty database and creating competing administrators.
-  PERFORM pg_advisory_xact_lock(73194721003811);
+  -- The caller acquires the fixed transaction-scoped advisory lock in a
+  -- separate statement so READ COMMITTED sees the preceding commit after waiting.
   RETURN NOT EXISTS (SELECT 1 FROM public."Organization");
 END
 $function$;
