@@ -27,7 +27,11 @@ BEGIN
 END
 $function$;
 
+-- PostgreSQL requires the new function owner to have CREATE on the containing schema
+-- when ownership is transferred. Grant it only for the transfer, then revoke it.
+GRANT CREATE ON SCHEMA public TO klarysmart_auth_definer;
 ALTER FUNCTION public.onboarding_claim_initial_setup() OWNER TO klarysmart_auth_definer;
+REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer;
 
 SET ROLE klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.onboarding_claim_initial_setup() FROM PUBLIC;
