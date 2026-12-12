@@ -18,10 +18,11 @@ export function StudentManager(){
  const [editFirst,setEditFirst]=useState("");const [editLast,setEditLast]=useState("");const [editDob,setEditDob]=useState("");const [editCampus,setEditCampus]=useState("");
  const [search,setSearch]=useState("");const [campusId,setCampusId]=useState("");const [status,setStatus]=useState("ACTIVE");
  const [page,setPage]=useState(1);const [total,setTotal]=useState(0);const limit=20;
- const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [archiving,setArchiving]=useState(false);const [error,setError]=useState("");const [notice,setNotice]=useState("");
+ const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [archiving,setArchiving]=useState(false);const [isOnline,setIsOnline]=useState(true);const [error,setError]=useState("");const [notice,setNotice]=useState("");
  const [admissionNumber,setAdmissionNumber]=useState("");const [firstName,setFirstName]=useState("");const [lastName,setLastName]=useState("");const [dateOfBirth,setDateOfBirth]=useState("");const [newCampus,setNewCampus]=useState("");
  const [guardianFirst,setGuardianFirst]=useState("");const [guardianLast,setGuardianLast]=useState("");const [relationship,setRelationship]=useState("Parent");const [phone,setPhone]=useState("");const [email,setEmail]=useState("");const [primary,setPrimary]=useState(true);
 
+ useEffect(()=>{const update=()=>setIsOnline(navigator.onLine);update();window.addEventListener("online",update);window.addEventListener("offline",update);return()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};},[]);
  useEffect(()=>{
   let disposed=false;
   let scopeGeneration=0;
@@ -176,8 +177,8 @@ export function StudentManager(){
       <div className="student-form-two"><div><label htmlFor="edit-student-dob">Date de naissance</label><input id="edit-student-dob" type="date" value={editDob} onChange={e=>setEditDob(e.target.value)}/></div><div><label htmlFor="edit-student-campus">Campus</label><select id="edit-student-campus" value={editCampus} onChange={e=>setEditCampus(e.target.value)}><option value="">Non défini</option>{campuses.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div></div>
       <button className="primary-button" type="submit" disabled={saving||archiving}>{saving?"Enregistrement…":"Enregistrer les modifications"}</button>
      </form>
-     <button className="secondary-button" type="button" onClick={()=>void archiveStudent()} disabled={archiving||saving||!navigator.onLine||selected.status==="ARCHIVED"} aria-label={"Archiver "+selected.firstName+" "+selected.lastName}>{archiving?"Archivage…":"Archiver le dossier"}</button>
-     {!navigator.onLine?<p className="campus-empty">Connectez-vous pour archiver ce dossier.</p>:null}
+     <button className="secondary-button" type="button" onClick={()=>void archiveStudent()} disabled={archiving||saving||!isOnline} aria-label={"Archiver "+selected.firstName+" "+selected.lastName}>{archiving?"Archivage…":"Archiver le dossier"}</button>
+     {!isOnline?<p className="campus-empty">Connectez-vous pour archiver ce dossier.</p>:null}
     </section>:null}
     <section className="panel guardian-panel">
      <div className="panel-head"><h3>Responsables légaux</h3><span>{selected?selected.firstName+" "+selected.lastName:"Sélectionnez un élève"}</span></div>
