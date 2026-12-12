@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 
 export default function SignInPage() {
   const router = useRouter();
@@ -60,7 +61,7 @@ export default function SignInPage() {
         <input id="password" name="password" type="password" autoComplete="current-password" required maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Votre mot de passe" />
         {error ? <p className="login-error" role="alert">{error}</p> : null}
         <button className="primary-button login-submit" type="submit" disabled={busy}>{busy ? "Connexion…" : "Se connecter"} <span aria-hidden="true">→</span></button>
-        <p className="login-footnote">Accès réservé aux membres actifs de l’établissement.</p>
+        <p className="login-footnote">Accès réservé aux membres actifs de l’établissement. <Link href="/initialisation">Initialiser un nouvel établissement</Link>.</p>
       </form>
     </section>
   </main>;
