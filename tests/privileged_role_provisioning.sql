@@ -96,7 +96,7 @@ BEGIN;
 SET LOCAL ROLE klarysmart_onboarding_service;
 SET LOCAL ROLE klarysmart_provisioner;
 SELECT pg_advisory_xact_lock(73194721003811);
-DO $onboarding_claim$
+DO $onboarding_claim$ BEGIN
   IF NOT public.onboarding_claim_initial_setup() THEN
     RAISE EXCEPTION 'Initial onboarding claim should be available in the empty CI database';
   END IF;
@@ -114,7 +114,7 @@ VALUES ('83000000-0000-4000-8000-000000000001',
         'ACTIVE');
 INSERT INTO public."AuthCredential" ("userId", "passwordHash")
 VALUES ('82000000-0000-4000-8000-000000000001', 'scrypt-ci-test-hash');
-DO $onboarding_claim$
+DO $onboarding_claim$ BEGIN
   IF public.onboarding_claim_initial_setup() THEN
     RAISE EXCEPTION 'Initial onboarding claim remained available after organization creation';
   END IF;
