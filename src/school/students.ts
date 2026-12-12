@@ -223,6 +223,17 @@ function createGuardianRoute():TenantRoute {
    SELECT "id" FROM public."Student" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL
   `;
   if(!student.length)return json(404,{error:"Élève introuvable."});
+  // Serialize guardian-primary changes per student. The transaction lock prevents two
+  // concurrent requests from leaving multiple primary guardians for the same student.
+  await tx.$queryRaw`
+   SELECT pg_advisory_xact_lock(hashtextextended(${id}::text, 0))
+  `;
+  if(isPrimary){
+   await tx.$queryRaw`
+    UPDATE public."StudentGuardian" SET "isPrimary"=false
+    WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${id}::uuid AND "isPrimary"=true
+   `;
+  }
   const guardianId=randomUUID();
   await tx.$queryRaw`
    INSERT INTO public."Guardian" ("id","organizationId","firstName","lastName","phone","email")
