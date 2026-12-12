@@ -124,11 +124,11 @@ const createRoleRoute: TenantRoute = async (request, context, tx) => {
   if (valid.length !== permissions.length) return json(400, { error: "Une ou plusieurs permissions ne figurent pas au catalogue officiel." });
   if (!(await actorCanGrantPermissions(tx, context, permissions))) return json(403, { error: "Vous ne pouvez attribuer que les permissions que vous détenez déjà." });
   const id = randomUUID(); const key = `school_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
-  await tx.$queryRaw`
+  await tx.$executeRaw!`
     INSERT INTO public."Role" ("id", "organizationId", "scopeOrganizationId", "key", "name")
     VALUES (${id}::uuid, ${context.organizationId}::uuid, ${context.organizationId}::uuid, ${key}, ${name})
   `;
-  await tx.$queryRaw`
+  await tx.$executeRaw!`
     INSERT INTO public."RolePermission" ("roleId", "permissionId")
     SELECT ${id}::uuid, p."id" FROM public."Permission" p WHERE p."key" = ANY(${permissions}::text[])
   `;
@@ -168,7 +168,7 @@ const updateRoleRoute: TenantRoute = async (request, context, tx) => {
   }
   await tx.$executeRaw!`UPDATE public."Role" SET "name"=${name} WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
   await tx.$executeRaw!`DELETE FROM public."RolePermission" WHERE "roleId"=${id}::uuid`;
-  await tx.$queryRaw`INSERT INTO public."RolePermission" ("roleId","permissionId") SELECT ${id}::uuid,p."id" FROM public."Permission" p WHERE p."key"=ANY(${permissions}::text[])`;
+  await tx.$executeRaw!`INSERT INTO public."RolePermission" ("roleId","permissionId") SELECT ${id}::uuid,p."id" FROM public."Permission" p WHERE p."key"=ANY(${permissions}::text[])`;
   await tx.$executeRaw!`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'role.updated','Role',${id},jsonb_build_object('name',${name}))`;
   return json(200, { role: { id, name, permissions } });
 };
@@ -291,7 +291,7 @@ const bootstrapRoute: TenantRoute = async (request, context, tx) => {
   if (active.length !== 1 || active[0].id !== context.membershipId || (assigned[0]?.count ?? 0) !== 0) return json(409, { error: "L’initialisation Direction n’est possible que pour l’unique membre actif d’un établissement sans rôle déjà attribué." });
   const existing = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Role" WHERE "organizationId"=${context.organizationId}::uuid AND "key"='direction' FOR UPDATE`;
   const id = existing[0]?.id ?? randomUUID();
-  if (!existing.length) await tx.$executeRaw!`INSERT INTO public."Role"` ("id","organizationId","scopeOrganizationId","key","name") VALUES (${id}::uuid,${context.organizationId}::uuid,${context.organizationId}::uuid,'direction','Direction')`;
+  if (!existing.length) await tx.$executeRaw!`INSERT INTO public."Role" ("id","organizationId","scopeOrganizationId","key","name") VALUES (${id}::uuid,${context.organizationId}::uuid,${context.organizationId}::uuid,'direction','Direction')`;
   await tx.$queryRaw`INSERT INTO public."RolePermission" ("roleId","permissionId") SELECT ${id}::uuid,p."id" FROM public."Permission" p WHERE p."key"=ANY(${[...DIRECTION_PERMISSIONS]}::text[]) ON CONFLICT DO NOTHING`;
   await tx.$executeRaw!`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") VALUES (${context.organizationId}::uuid,${context.membershipId}::uuid,${id}::uuid,${context.organizationId}::uuid)`;
   await tx.$executeRaw!`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'organization.initial_direction_bootstrapped','Role',${id},'{}'::jsonb)`;
