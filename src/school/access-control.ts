@@ -132,7 +132,7 @@ const createRoleRoute: TenantRoute = async (request, context, tx) => {
     INSERT INTO public."RolePermission" ("roleId", "permissionId")
     SELECT ${id}::uuid, p."id" FROM public."Permission" p WHERE p."key" = ANY(${permissions}::text[])
   `;
-  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'role.created','Role',${id},jsonb_build_object('name',${name}))`;
+  await tx.$executeRaw!`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'role.created','Role',${id},jsonb_build_object('name',${name}))`;
   return json(201, { role: { id, key, name, permissions } });
 };
 
@@ -166,10 +166,10 @@ const updateRoleRoute: TenantRoute = async (request, context, tx) => {
     `;
     if ((affected[0]?.count ?? 0) > 0) return json(409, { error: "Ce rôle est nécessaire à un administrateur actif. Attribuez d’abord un autre rôle administratif." });
   }
-  await tx.$queryRaw`UPDATE public."Role" SET "name"=${name} WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
-  await tx.$queryRaw`DELETE FROM public."RolePermission" WHERE "roleId"=${id}::uuid`;
+  await tx.$executeRaw!`UPDATE public."Role" SET "name"=${name} WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
+  await tx.$executeRaw!`DELETE FROM public."RolePermission" WHERE "roleId"=${id}::uuid`;
   await tx.$queryRaw`INSERT INTO public."RolePermission" ("roleId","permissionId") SELECT ${id}::uuid,p."id" FROM public."Permission" p WHERE p."key"=ANY(${permissions}::text[])`;
-  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'role.updated','Role',${id},jsonb_build_object('name',${name}))`;
+  await tx.$executeRaw!`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'role.updated','Role',${id},jsonb_build_object('name',${name}))`;
   return json(200, { role: { id, name, permissions } });
 };
 
@@ -186,7 +186,7 @@ const assignRoleRoute: TenantRoute = async (request, context, tx) => {
   if (!(await actorCanGrantPermissions(tx, context, rolePermissions.map((permission) => permission.key)))) return json(403, { error: "Vous ne pouvez affecter que des rôles dont toutes les permissions vous sont déjà accordées." });
   const inserted = await tx.$queryRaw<Array<{ roleId: string }>>`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") SELECT ${context.organizationId}::uuid,${id}::uuid,r."id",r."scopeOrganizationId" FROM public."Role" r WHERE r."id"=${body.roleId}::uuid ON CONFLICT DO NOTHING RETURNING "roleId"`;
   if (inserted.length > 0) {
-    await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_assigned','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
+    await tx.$executeRaw!`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_assigned','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
   }
   return json(200, { assigned: inserted.length > 0, unchanged: inserted.length === 0 });
 };
@@ -230,8 +230,8 @@ const unassignRoleRoute: TenantRoute = async (request, context, tx) => {
       if ((admins[0]?.count ?? 0) <= 1) return json(409, { error: "Impossible de retirer le dernier accès administrateur actif." });
     }
   }
-  await tx.$queryRaw`DELETE FROM public."MembershipRole" WHERE "organizationId"=${context.organizationId}::uuid AND "membershipId"=${id}::uuid AND "roleId"=${body.roleId}::uuid`;
-  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_removed','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
+  await tx.$executeRaw!`DELETE FROM public."MembershipRole" WHERE "organizationId"=${context.organizationId}::uuid AND "membershipId"=${id}::uuid AND "roleId"=${body.roleId}::uuid`;
+  await tx.$executeRaw!`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.role_removed','Membership',${id},jsonb_build_object('roleId',${body.roleId}))`;
   return json(200, { removed: true });
 };
 
@@ -275,8 +275,8 @@ function memberStatusRoute(allowedStatus: "ACTIVE" | "SUSPENDED"): TenantRoute {
     `;
     if (targetAdmin[0]?.permissionCount === 2 && (activeAdmins[0]?.count ?? 0) <= 1) return json(409, { error: "Impossible de suspendre le dernier administrateur actif." });
   }
-  await tx.$queryRaw`UPDATE public."Membership" SET "status"=${body.status}::"MembershipStatus" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
-  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.status_changed','Membership',${id},jsonb_build_object('status',${body.status}))`;
+  await tx.$executeRaw!`UPDATE public."Membership" SET "status"=${body.status}::"MembershipStatus" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
+  await tx.$executeRaw!`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'membership.status_changed','Membership',${id},jsonb_build_object('status',${body.status}))`;
   return json(200, { membershipId: id, status: body.status });
   };
 }
@@ -291,10 +291,10 @@ const bootstrapRoute: TenantRoute = async (request, context, tx) => {
   if (active.length !== 1 || active[0].id !== context.membershipId || (assigned[0]?.count ?? 0) !== 0) return json(409, { error: "L’initialisation Direction n’est possible que pour l’unique membre actif d’un établissement sans rôle déjà attribué." });
   const existing = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Role" WHERE "organizationId"=${context.organizationId}::uuid AND "key"='direction' FOR UPDATE`;
   const id = existing[0]?.id ?? randomUUID();
-  if (!existing.length) await tx.$queryRaw`INSERT INTO public."Role" ("id","organizationId","scopeOrganizationId","key","name") VALUES (${id}::uuid,${context.organizationId}::uuid,${context.organizationId}::uuid,'direction','Direction')`;
+  if (!existing.length) await tx.$executeRaw!`INSERT INTO public."Role"` ("id","organizationId","scopeOrganizationId","key","name") VALUES (${id}::uuid,${context.organizationId}::uuid,${context.organizationId}::uuid,'direction','Direction')`;
   await tx.$queryRaw`INSERT INTO public."RolePermission" ("roleId","permissionId") SELECT ${id}::uuid,p."id" FROM public."Permission" p WHERE p."key"=ANY(${[...DIRECTION_PERMISSIONS]}::text[]) ON CONFLICT DO NOTHING`;
-  await tx.$queryRaw`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") VALUES (${context.organizationId}::uuid,${context.membershipId}::uuid,${id}::uuid,${context.organizationId}::uuid)`;
-  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'organization.initial_direction_bootstrapped','Role',${id},'{}'::jsonb)`;
+  await tx.$executeRaw!`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") VALUES (${context.organizationId}::uuid,${context.membershipId}::uuid,${id}::uuid,${context.organizationId}::uuid)`;
+  await tx.$executeRaw!`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'organization.initial_direction_bootstrapped','Role',${id},'{}'::jsonb)`;
   return json(201, { role: { id, key: "direction", name: "Direction", permissions: [...DIRECTION_PERMISSIONS] } });
 };
 
