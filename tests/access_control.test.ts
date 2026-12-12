@@ -14,6 +14,10 @@ const token = "A".repeat(43);
 function setup(activeMemberships: string[]) {
   const statements: string[] = [];
   const tx: TenantTransaction = {
+    async $executeRaw(strings: TemplateStringsArray): Promise<number> {
+      statements.push(strings.join(" "));
+      return 1;
+    },
     async $queryRaw<T>(strings: TemplateStringsArray): Promise<T> {
       const sql = strings.join(" ");
       statements.push(sql);
