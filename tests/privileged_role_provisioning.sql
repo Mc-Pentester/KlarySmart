@@ -15,6 +15,27 @@ BEGIN
     RAISE EXCEPTION 'Expected privileged and service roles are missing';
   END IF;
 
+  IF has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE')
+     OR NOT has_schema_privilege('klarysmart_auth_definer', 'public', 'USAGE') THEN
+    RAISE EXCEPTION 'auth_definer must retain USAGE but not CREATE on public after migrations';
+  END IF;
+  IF NOT has_schema_privilege('klarysmart_migrator', 'public', 'USAGE')
+     OR NOT has_schema_privilege('klarysmart_migrator', 'public', 'CREATE') THEN
+    RAISE EXCEPTION 'migrator must retain USAGE/CREATE on public for future migrations';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_policy
+     WHERE polname IN (
+       'Permission_catalog_migration_insert',
+       'Role_migration_seed_select',
+       'RolePermission_migration_seed_insert'
+     )
+  ) THEN
+    RAISE EXCEPTION 'Temporary migration RLS policies must not survive the migration batch';
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1 FROM pg_auth_members
     WHERE roleid = onboarding_oid AND member = onboarding_login

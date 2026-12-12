@@ -19,8 +19,10 @@ BEGIN
   END IF;
   IF pg_has_role('klarysmart_auth_service','klarysmart_runtime','MEMBER')
      OR pg_has_role('klarysmart_auth_service','klarysmart_provisioner','MEMBER')
-     OR pg_has_role('klarysmart_auth_service','klarysmart_platform_admin','MEMBER') THEN
-    RAISE EXCEPTION 'Authentication role must be isolated from other service roles';
+     OR pg_has_role('klarysmart_auth_service','klarysmart_platform_admin','MEMBER')
+     OR pg_has_role('klarysmart_auth_service','klarysmart_migrator','MEMBER')
+     OR pg_has_role('klarysmart_auth_service','klarysmart_auth_definer','MEMBER') THEN
+    RAISE EXCEPTION 'Authentication role must be isolated from runtime, privileged and migration roles';
   END IF;
 END $$;
 
@@ -123,28 +125,89 @@ AS $function$
 $function$;
 
 -- A non-login BYPASSRLS role owns only these narrow SECURITY DEFINER functions.
--- It is not granted to any login role and has no general schema-creation rights.
-GRANT USAGE ON SCHEMA public TO klarysmart_auth_definer;
+-- The DBA pre-provisions its temporary USAGE/CREATE schema grant before the
+-- migration batch and revokes CREATE after every pending migration completes.
 GRANT SELECT ON public."User", public."Membership", public."Organization",
   public."AuthCredential", public."AuthSession" TO klarysmart_auth_definer;
 GRANT INSERT, UPDATE ON public."AuthSession" TO klarysmart_auth_definer;
-GRANT CREATE ON SCHEMA public TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_find_login_identity(text,text) OWNER TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_create_session(text,uuid,uuid,uuid,timestamptz,timestamptz,timestamptz) OWNER TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_find_session(text) OWNER TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_touch_session(uuid,timestamptz) OWNER TO klarysmart_auth_definer;
 ALTER FUNCTION public.auth_revoke_session(text,timestamptz) OWNER TO klarysmart_auth_definer;
-REVOKE CREATE ON SCHEMA public FROM klarysmart_auth_definer;
+-- CREATE on public is revoked by the DBA after the complete migration batch.
 
-REVOKE ALL ON public."AuthCredential",public."AuthSession" FROM PUBLIC;
+-- The migrator's USAGE/CREATE (including grant option) is provisioned
+-- by the DBA before migrations. Do not re-grant it from this migration:
+-- PostgreSQL rejects granting a privilege back to the role that granted it.
+-- auth_definer retains temporary CREATE until the DBA revokes it after the
+-- complete migration batch, preserving the migrator's own schema ACL.
+
+DO $migration_check$
+BEGIN
+  IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
+     OR NOT has_schema_privilege(current_user, 'public', 'CREATE')
+     OR NOT has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE') THEN
+    RAISE EXCEPTION
+      'Migration schema ACL contract incomplete: current_user=%, public ACL=%',
+      current_user, (SELECT nspacl FROM pg_namespace WHERE nspname = 'public');
+  END IF;
+END
+$migration_check$;
+
+-- The migrator still owns the tables, so it removes direct table access first.
+REVOKE ALL ON public."AuthCredential", public."AuthSession" FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO klarysmart_auth_service;
+
+-- Ownership was transferred above. Only the effective function owner may now
+-- reliably alter the function ACLs; doing this as the migrator produced
+-- "no privileges could be revoked/granted" warnings on PostgreSQL.
+SET ROLE klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.auth_find_login_identity(text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_create_session(text,uuid,uuid,uuid,timestamptz,timestamptz,timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_find_session(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_touch_session(uuid,timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.auth_revoke_session(text,timestamptz) FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_find_login_identity(text,text) TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_create_session(text,uuid,uuid,uuid,timestamptz,timestamptz,timestamptz) TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_find_session(text) TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_touch_session(uuid,timestamptz) TO klarysmart_auth_service;
 GRANT EXECUTE ON FUNCTION public.auth_revoke_session(text,timestamptz) TO klarysmart_auth_service;
+RESET ROLE;
+
+-- Fail closed if any authentication function is still executable by PUBLIC,
+-- or if the dedicated login cannot execute every required entry point.
+DO $acl_contract$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+     WHERE n.nspname = 'public'
+       AND p.proname IN ('auth_find_login_identity','auth_create_session','auth_find_session','auth_touch_session','auth_revoke_session')
+       AND a.grantee = 0
+       AND a.privilege_type = 'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'Authentication SECURITY DEFINER functions must not be executable by PUBLIC';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname IN ('auth_find_login_identity','auth_create_session','auth_find_session','auth_touch_session','auth_revoke_session')
+       AND (pg_get_userbyid(p.proowner) <> 'klarysmart_auth_definer'
+            OR NOT has_function_privilege('klarysmart_auth_service', p.oid, 'EXECUTE'))
+  ) THEN
+    RAISE EXCEPTION 'Authentication function owner/EXECUTE grant contract is incomplete';
+  END IF;
+
+  IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
+     OR NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
+    RAISE EXCEPTION 'Migrator lost USAGE/CREATE after authentication ownership transfer; ACL=%',
+      (SELECT nspacl FROM pg_namespace WHERE nspname = 'public');
+  END IF;
+END
+$acl_contract$;

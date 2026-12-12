@@ -1,4 +1,21 @@
 -- Phase 9.5: separation of duties for sensitive payroll operations.
+BEGIN;
+
+-- These are global catalogue/backfill writes, not tenant runtime operations.
+-- Temporary policies apply only to this trusted migration transaction.
+CREATE POLICY "Permission_catalog_migration_insert"
+  ON public."Permission"
+  FOR INSERT TO klarysmart_migrator
+  WITH CHECK (true);
+CREATE POLICY "Role_migration_seed_select"
+  ON public."Role"
+  FOR SELECT TO klarysmart_migrator
+  USING (true);
+CREATE POLICY "RolePermission_migration_seed_insert"
+  ON public."RolePermission"
+  FOR INSERT TO klarysmart_migrator
+  WITH CHECK (true);
+
 INSERT INTO public."Permission"("id","key","description")
 VALUES ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9090','staff.payroll.settle','Enregistrer le règlement administratif d’une paie approuvée.')
 ON CONFLICT ("key") DO NOTHING;
@@ -19,6 +36,12 @@ JOIN public."Permission" permission
   ]::text[])
 WHERE role."key"='direction' AND role."organizationId" IS NOT NULL
 ON CONFLICT DO NOTHING;
+
+DROP POLICY "RolePermission_migration_seed_insert" ON public."RolePermission";
+DROP POLICY "Role_migration_seed_select" ON public."Role";
+DROP POLICY "Permission_catalog_migration_insert" ON public."Permission";
+
+COMMIT;
 
 CREATE OR REPLACE FUNCTION public.guard_payroll_run_transition() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

@@ -1,5 +1,8 @@
 -- Opportunistic, bounded cleanup keeps the shared login throttle table small
 -- without requiring pg_cron or an external scheduler in local-first installs.
+-- The function is already owned by auth_definer, so perform replacement and
+-- ACL changes under that role rather than relying on NOINHERIT membership.
+SET ROLE klarysmart_auth_definer;
 CREATE OR REPLACE FUNCTION public.auth_consume_login_attempt(p_key_hash text, p_now timestamptz)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, public
@@ -27,6 +30,26 @@ BEGIN
   RETURN current_count <= 5;
 END
 $function$;
-ALTER FUNCTION public.auth_consume_login_attempt(text, timestamptz) OWNER TO klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.auth_consume_login_attempt(text, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.auth_consume_login_attempt(text, timestamptz) TO klarysmart_auth_service;
+RESET ROLE;
+
+DO $rate_limit_cleanup_acl$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+      FROM pg_proc p
+      CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+     WHERE p.oid = 'public.auth_consume_login_attempt(text,timestamp with time zone)'::regprocedure
+       AND a.grantee = 0
+       AND a.privilege_type = 'EXECUTE'
+  )
+     OR NOT has_function_privilege('klarysmart_auth_service',
+          'public.auth_consume_login_attempt(text,timestamp with time zone)', 'EXECUTE')
+     OR (SELECT pg_get_userbyid(proowner) FROM pg_proc
+          WHERE oid = 'public.auth_consume_login_attempt(text,timestamp with time zone)'::regprocedure)
+          <> 'klarysmart_auth_definer' THEN
+    RAISE EXCEPTION 'Authentication rate-limit cleanup function ACL/owner contract is incomplete';
+  END IF;
+END
+$rate_limit_cleanup_acl$;

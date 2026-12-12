@@ -16,8 +16,12 @@ AS $$
 $$;
 GRANT SELECT ON public."NotificationPreference" TO klarysmart_auth_definer;
 ALTER FUNCTION public.notification_preference_enabled(uuid,uuid,text) OWNER TO klarysmart_auth_definer;
+
+-- Apply the function ACL as its new owner; the migrator is SET-only.
+SET ROLE klarysmart_auth_definer;
 REVOKE ALL ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) TO klarysmart_runtime;
+RESET ROLE;
 
 -- Phase 8 functional hardening: honor notification preferences for event-generated notifications.
 CREATE OR REPLACE FUNCTION public.notify_student_portal_event(

@@ -28,8 +28,20 @@ ALTER TABLE public."StaffAttendanceRecord" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "StaffAttendance_tenant_isolation" ON public."StaffAttendanceRecord"
  USING ("organizationId"=app_current_organization_id())
  WITH CHECK ("organizationId"=app_current_organization_id());
+BEGIN;
+
+CREATE POLICY "Permission_catalog_migration_insert"
+  ON public."Permission"
+  FOR INSERT
+  TO klarysmart_migrator
+  WITH CHECK (true);
+
 INSERT INTO public."Permission" ("id","key","description") VALUES
  ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9082','staff.attendance.read','Consulter les présences du personnel.'),
  ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9083','staff.attendance.create','Enregistrer les présences du personnel.'),
  ('9f6c2e18-7a41-4b93-8d20-1c5a7e3b9084','staff.attendance.update','Corriger les présences du personnel.')
 ON CONFLICT ("key") DO NOTHING;
+
+DROP POLICY "Permission_catalog_migration_insert" ON public."Permission";
+
+COMMIT;

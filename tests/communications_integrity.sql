@@ -20,7 +20,7 @@ BEGIN
 
   SELECT pg_get_functiondef('public.notify_issued_report_card()'::regprocedure)
     INTO report_card_function;
-  IF report_card_function NOT ILIKE '%TG_OP=''UPDATE''%' OR
+  IF report_card_function !~* 'TG_OP[[:space:]]*=[[:space:]]*''UPDATE''' OR
      report_card_function NOT ILIKE '%OLD."status"%' THEN
     RAISE EXCEPTION 'Report-card event handler must ignore unchanged status updates';
   END IF;

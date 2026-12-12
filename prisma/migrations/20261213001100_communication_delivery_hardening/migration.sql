@@ -2,6 +2,9 @@
 ALTER TABLE public."NotificationPreference"
   ADD COLUMN "messages" boolean NOT NULL DEFAULT true;
 
+-- The function was transferred to auth_definer in migration 009.
+-- Replace it and update its ACL while acting as its actual owner.
+SET ROLE klarysmart_auth_definer;
 CREATE OR REPLACE FUNCTION public.notification_preference_enabled(
   p_organization_id uuid, p_user_id uuid, p_category text
 ) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
@@ -15,31 +18,45 @@ SET search_path = pg_catalog, public AS $$
     ELSE COALESCE((SELECT np."system" FROM public."NotificationPreference" np WHERE np."organizationId"=p_organization_id AND np."userId"=p_user_id),true)
   END;
 $$;
-GRANT SELECT ON public."NotificationPreference" TO klarysmart_auth_definer;
-ALTER FUNCTION public.notification_preference_enabled(uuid,uuid,text) OWNER TO klarysmart_auth_definer;
+-- auth_definer already has SELECT from migration 009; only the function
+-- owner ACL is changed in this owner context.
 REVOKE ALL ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.notification_preference_enabled(uuid,uuid,text) TO klarysmart_runtime;
+RESET ROLE;
 
 -- ReportCardStatus currently supports ISSUED and VOIDED; there is no draft state.
 -- Handle initial issuance and a future transition back to ISSUED. The existing
 -- per-report-card dedupe key prevents duplicate deliveries.
 CREATE OR REPLACE FUNCTION public.notify_issued_report_card()
-RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
-DECLARE student_id uuid;
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $report_card$
+DECLARE
+  student_id uuid;
 BEGIN
-  IF NEW."status"<>'ISSUED' OR
-     (TG_OP='UPDATE' AND OLD."status" IS NOT DISTINCT FROM NEW."status") THEN RETURN NEW; END IF;
-  SELECT e."studentId" INTO student_id FROM public."StudentEnrollment" e
-  WHERE e."organizationId"=NEW."organizationId" AND e."id"=NEW."enrollmentId";
+  IF NEW."status" <> 'ISSUED' OR
+     (TG_OP = 'UPDATE' AND OLD."status" IS NOT DISTINCT FROM NEW."status") THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT e."studentId"
+    INTO student_id
+    FROM public."StudentEnrollment" e
+   WHERE e."organizationId" = NEW."organizationId"
+     AND e."id" = NEW."enrollmentId";
+
   IF student_id IS NOT NULL THEN
     PERFORM public.notify_student_portal_event(
-      NEW."organizationId",student_id,'GRADE','Bulletin disponible',
+      NEW."organizationId", student_id, 'GRADE', 'Bulletin disponible',
       'Un bulletin scolaire a été émis. Connectez-vous à votre espace sécurisé pour le consulter.',
-      'report-card:'||NEW."id"::text,'/portail');
+      'report-card:' || NEW."id"::text, '/portail'
+    );
   END IF;
+
   RETURN NEW;
 END;
-$$;
+$report_card$;
 DROP TRIGGER IF EXISTS "ReportCard_notify_issued" ON public."ReportCard";
 CREATE TRIGGER "ReportCard_notify_issued"
 AFTER INSERT OR UPDATE OF "status" ON public."ReportCard"

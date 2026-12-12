@@ -1,5 +1,17 @@
 -- Seed a stable, global, read-only permission catalogue. Tenant runtime roles
 -- receive SELECT only; permissions are never editable by school administrators.
+--
+-- The dedicated migrator receives a narrowly scoped, transaction-local INSERT
+-- policy for this seed only. The policy is removed before the migration commits,
+-- so no application or later migration session retains catalogue write access.
+BEGIN;
+
+CREATE POLICY "Permission_catalog_migration_insert"
+  ON public."Permission"
+  FOR INSERT
+  TO klarysmart_migrator
+  WITH CHECK (true);
+
 INSERT INTO public."Permission" ("id", "key", "description")
 VALUES
   ('61000000-0000-4000-8000-000000000001', 'organization.read', 'Consulter les paramètres de l’établissement.'),
@@ -68,3 +80,25 @@ VALUES
   ('61000000-0000-4000-8000-000000000064', 'sync.push', 'Envoyer des changements de synchronisation.'),
   ('61000000-0000-4000-8000-000000000065', 'sync.pull', 'Récupérer les changements de synchronisation.')
 ON CONFLICT ("key") DO NOTHING;
+
+DROP POLICY "Permission_catalog_migration_insert" ON public."Permission";
+
+-- Preserve the migrator contract after the RLS-protected catalogue seed.
+-- This checkpoint localizes any ACL regression to this migration rather than
+-- allowing the next CREATE TABLE to fail with an opaque schema error.
+DO $schema_acl_contract$
+DECLARE
+  v_acl aclitem[];
+BEGIN
+  IF NOT has_schema_privilege(current_user, 'public', 'USAGE')
+     OR NOT has_schema_privilege(current_user, 'public', 'CREATE')
+     OR NOT has_schema_privilege('klarysmart_auth_definer', 'public', 'CREATE') THEN
+    SELECT nspacl INTO v_acl FROM pg_namespace WHERE nspname = 'public';
+    RAISE EXCEPTION
+      'Migration principal % lost USAGE/CREATE on public after permission catalogue seed; session_user=%, ACL=%',
+      current_user, session_user, v_acl;
+  END IF;
+END
+$schema_acl_contract$;
+
+COMMIT;
