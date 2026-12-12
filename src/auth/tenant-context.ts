@@ -4,6 +4,7 @@ import type { AuthPrincipal } from "./service.js";
 
 export interface TenantTransaction {
   $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>;
+  $executeRaw?(query: TemplateStringsArray, ...values: unknown[]): Promise<number>;
 }
 
 export interface TenantDatabase {
