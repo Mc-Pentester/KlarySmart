@@ -16,7 +16,8 @@ export function StudentManager(){
  const [students,setStudents]=useState<Student[]>([]);
  const [syncClient,setSyncClient]=useState<PwaSyncClient|null>(null);
  const [campuses,setCampuses]=useState<Campus[]>([]);
- const [guardians,setGuardians]=useState<Guardian[]>([]);\n const [academicYear,setAcademicYear]=useState<AcademicYear|null>(null);const [classOptions,setClassOptions]=useState<SchoolClass[]>([]);const [enrollmentHistory,setEnrollmentHistory]=useState<Enrollment[]>([]);const [classChoice,setClassChoice]=useState("");const [loadingEnrollments,setLoadingEnrollments]=useState(false);const [enrollmentSaving,setEnrollmentSaving]=useState(false);
+ const [guardians,setGuardians]=useState<Guardian[]>([]);
+ const [academicYear,setAcademicYear]=useState<AcademicYear|null>(null);const [classOptions,setClassOptions]=useState<SchoolClass[]>([]);const [enrollmentHistory,setEnrollmentHistory]=useState<Enrollment[]>([]);const [classChoice,setClassChoice]=useState("");const [loadingEnrollments,setLoadingEnrollments]=useState(false);const [enrollmentSaving,setEnrollmentSaving]=useState(false);
  const [selected,setSelected]=useState<Student|null>(null);
  const [editFirst,setEditFirst]=useState("");const [editLast,setEditLast]=useState("");const [editDob,setEditDob]=useState("");const [editCampus,setEditCampus]=useState("");
  const [search,setSearch]=useState("");const [campusId,setCampusId]=useState("");const [status,setStatus]=useState("ACTIVE");
@@ -149,7 +150,8 @@ export function StudentManager(){
   finally{setEnrollmentSaving(false);}
  }
  async function openStudent(student:Student){
-  setSelected(student);setEditFirst(student.firstName);setEditLast(student.lastName);setEditDob(student.dateOfBirth?student.dateOfBirth.slice(0,10):"");setEditCampus(student.campusId??"");setGuardians([]);setError("");\n  void loadEnrollmentData(student);
+  setSelected(student);setEditFirst(student.firstName);setEditLast(student.lastName);setEditDob(student.dateOfBirth?student.dateOfBirth.slice(0,10):"");setEditCampus(student.campusId??"");setGuardians([]);setError("");
+  void loadEnrollmentData(student);
   try{const response=await fetch(`/api/school/students/${student.id}/guardians`,{credentials:"same-origin",cache:"no-store"});const result=await response.json() as {guardians?:Guardian[]}&ApiError;if(!response.ok)throw new Error(result.error??"Accès aux responsables refusé.");setGuardians(result.guardians??[]);}
   catch(cause){setError(cause instanceof Error?cause.message:"Impossible de charger les responsables.");}
  }
@@ -169,7 +171,9 @@ export function StudentManager(){
   if(!selected||archiving)return;
   if(!navigator.onLine){setError("L’archivage nécessite une connexion Internet. Réessayez lorsque l’établissement sera en ligne.");return;}
   const label=selected.lastName+", "+selected.firstName;
-  if(!window.confirm("Archiver le dossier de "+label+" ?\n\nLe dossier sera retiré du registre actif, sans supprimer définitivement ses données scolaires."))return;
+  if(!window.confirm("Archiver le dossier de "+label+" ?
+
+Le dossier sera retiré du registre actif, sans supprimer définitivement ses données scolaires."))return;
   setArchiving(true);setError("");setNotice("");
   try{
    const response=await fetch(`/api/school/students/${selected.id}`,{method:"DELETE",credentials:"same-origin",headers:{Accept:"application/json"}});
