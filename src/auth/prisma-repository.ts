@@ -28,8 +28,13 @@ export class PrismaAuthRepository implements AuthRepository {
     tokenHash: string; userId: string; organizationId: string; membershipId: string;
     createdAt: Date; expiresAt: Date; lastSeenAt: Date;
   }): Promise<void> {
-    await this.prisma.$queryRawUnsafe(
-      "SELECT public.auth_create_session($1, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7)",
+    // The function returns PostgreSQL void. Select a supported scalar instead
+    // so Prisma never attempts to deserialize the void result.
+    await this.prisma.$queryRawUnsafe<number[]>(
+      `SELECT 1
+       FROM (
+         SELECT public.auth_create_session($1, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7)
+       ) AS session_creation`,
       input.tokenHash, input.userId, input.organizationId, input.membershipId,
       input.createdAt, input.expiresAt, input.lastSeenAt,
     );
@@ -43,14 +48,22 @@ export class PrismaAuthRepository implements AuthRepository {
   }
 
   async touchSession(sessionId: string, at: Date): Promise<void> {
-    await this.prisma.$queryRawUnsafe(
-      "SELECT public.auth_touch_session($1::uuid, $2)", sessionId, at,
+    await this.prisma.$queryRawUnsafe<number[]>(
+      `SELECT 1
+       FROM (
+         SELECT public.auth_touch_session($1::uuid, $2)
+       ) AS session_touch`,
+      sessionId, at,
     );
   }
 
   async revokeSessionByTokenHash(tokenHash: string, at: Date): Promise<void> {
-    await this.prisma.$queryRawUnsafe(
-      "SELECT public.auth_revoke_session($1, $2)", tokenHash, at,
+    await this.prisma.$queryRawUnsafe<number[]>(
+      `SELECT 1
+       FROM (
+         SELECT public.auth_revoke_session($1, $2)
+       ) AS session_revocation`,
+      tokenHash, at,
     );
   }
 }
