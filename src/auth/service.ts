@@ -5,6 +5,25 @@ import {
   verifyPasswordOrDummy,
 } from "./crypto.js";
 
+function logAuthDependencyFailure(stage: string, error: unknown): void {
+  const errorName = error instanceof Error ? error.name : "UnknownError";
+  const prismaCode =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    /^P\d{4}$/.test(error.code)
+      ? error.code
+      : undefined;
+
+  console.error("[KlarySmart auth]", {
+    event: "dependency_failure",
+    stage,
+    errorName,
+    ...(prismaCode ? { prismaCode } : {}),
+  });
+}
+
 export type MembershipStatus = "INVITED" | "ACTIVE" | "SUSPENDED" | "LEFT";
 export type OrganizationStatus = "ACTIVE" | "SUSPENDED" | "ARCHIVED";
 
@@ -108,7 +127,8 @@ export class AuthService {
     let allowed: boolean;
     try {
       allowed = await this.rateLimiter.consume(hashRateLimitKey(email, organizationSlug));
-    } catch {
+    } catch (error) {
+      logAuthDependencyFailure("rate_limit", error);
       throw new AuthenticationUnavailableError();
     }
     if (!allowed) throw new AuthenticationError();
@@ -116,14 +136,16 @@ export class AuthService {
     let identity: LoginIdentity | null;
     try {
       identity = await this.repository.findLoginIdentity(email, organizationSlug);
-    } catch {
+    } catch (error) {
+      logAuthDependencyFailure("identity_lookup", error);
       throw new AuthenticationUnavailableError();
     }
 
     let passwordMatches: boolean;
     try {
       passwordMatches = await verifyPasswordOrDummy(input.password, identity?.passwordHash ?? null);
-    } catch {
+    } catch (error) {
+      logAuthDependencyFailure("password_verification", error);
       throw new AuthenticationUnavailableError();
     }
 
@@ -148,7 +170,8 @@ export class AuthService {
         expiresAt,
         lastSeenAt: now,
       });
-    } catch {
+    } catch (error) {
+      logAuthDependencyFailure("session_creation", error);
       throw new AuthenticationUnavailableError();
     }
 
