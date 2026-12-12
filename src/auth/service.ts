@@ -5,6 +5,25 @@ import {
   verifyPasswordOrDummy,
 } from "./crypto.js";
 
+function logAuthDependencyFailure(stage: string, error: unknown): void {
+  const errorName = error instanceof Error ? error.name : "UnknownError";
+  const prismaCode =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    /^P\d{4}$/.test(error.code)
+      ? error.code
+      : undefined;
+
+  console.error("[KlarySmart auth]", {
+    event: "dependency_failure",
+    stage,
+    errorName,
+    ...(prismaCode ? { prismaCode } : {}),
+  });
+}
+
 export type MembershipStatus = "INVITED" | "ACTIVE" | "SUSPENDED" | "LEFT";
 export type OrganizationStatus = "ACTIVE" | "SUSPENDED" | "ARCHIVED";
 
@@ -108,7 +127,8 @@ export class AuthService {
     let allowed: boolean;
     try {
       allowed = await this.rateLimiter.consume(hashRateLimitKey(email, organizationSlug));
-    } catch {
+    } catch (error) {
+      logAuthDependencyFailure("rate_limit", error);
       throw new AuthenticationUnavailableError();
     }
     if (!allowed) throw new AuthenticationError();
@@ -116,14 +136,16 @@ export class AuthService {
     let identity: LoginIdentity | null;
     try {
       identity = await this.repository.findLoginIdentity(email, organizationSlug);
-    } catch {
+    } catch (error) {
+      logAuthDependencyFailure("identity_lookup", error);
       throw new AuthenticationUnavailableError();
     }
 
     let passwordMatches: boolean;
     try {
       passwordMatches = await verifyPasswordOrDummy(input.password, identity?.passwordHash ?? null);
-    } catch {
+    } catch (error) {
+      logAuthDependencyFailure("password_verification", error);
       throw new AuthenticationUnavailableError();
     }
 
@@ -148,7 +170,8 @@ export class AuthService {
         expiresAt,
         lastSeenAt: now,
       });
-    } catch {
+    } catch (error) {
+      logAuthDependencyFailure("session_creation", error);
       throw new AuthenticationUnavailableError();
     }
 
@@ -169,8 +192,12 @@ export class AuthService {
     let session: StoredSession | null;
     try {
       session = await this.repository.findSessionByTokenHash(hashSessionToken(token));
-    } catch {
+    } catch (error) {
+
+      logAuthDependencyFailure("session_lookup", error);
+
       throw new AuthenticationUnavailableError();
+
     }
     if (!session || session.revokedAt) return null;
 
@@ -183,16 +210,24 @@ export class AuthService {
     if (idleExpired || absolutelyExpired || membershipInactive || organizationInactive) {
       try {
         await this.repository.revokeSessionByTokenHash(hashSessionToken(token), now);
-      } catch {
+      } catch (error) {
+
+        logAuthDependencyFailure("session_revocation", error);
+
         throw new AuthenticationUnavailableError();
+
       }
       return null;
     }
 
     try {
       await this.repository.touchSession(session.id, now);
-    } catch {
+    } catch (error) {
+
+      logAuthDependencyFailure("session_touch", error);
+
       throw new AuthenticationUnavailableError();
+
     }
 
     return {
@@ -207,8 +242,12 @@ export class AuthService {
     if (!/^[A-Za-z0-9_-]{40,50}$/.test(token)) return;
     try {
       await this.repository.revokeSessionByTokenHash(hashSessionToken(token), this.clock());
-    } catch {
+    } catch (error) {
+
+      logAuthDependencyFailure("logout_session_revocation", error);
+
       throw new AuthenticationUnavailableError();
+
     }
   }
 }
