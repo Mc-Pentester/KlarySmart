@@ -9,6 +9,7 @@ import { createCampusRouteHandlers } from "../school/campuses.js";
 import { createStudentRouteHandlers } from "../school/students.js";
 import { createClassRouteHandlers } from "../school/classes.js";
 import { createAccessControlHandlers } from "../school/access-control.js";
+import { createInitialSchoolOnboardingHandler } from "../school/onboarding-http.js";
 import { createAttendanceRouteHandlers } from "../school/attendance.js";
 import { createGradeRouteHandlers } from "../school/grades.js";
 import { createReportCardHandlers } from "../school/report-cards.js";
@@ -245,3 +246,18 @@ export function handleSyncDeviceRevoke(request: Request): Promise<Response> { re
 export function handleSyncPush(request: Request): Promise<Response> { return getRuntime().syncPush(request); }
 export function handleSyncPull(request: Request): Promise<Response> { return getRuntime().syncPull(request); }
 export function handleSyncSnapshot(request: Request): Promise<Response> { return getRuntime().syncSnapshot(request); }
+
+
+let onboardingPrisma: PrismaClient | undefined;
+let onboardingHandler: ((request: Request) => Promise<Response>) | undefined;
+
+/** Dedicated first-run path; it never reuses the tenant runtime or auth pool. */
+export function handleInitialSchoolOnboarding(request: Request): Promise<Response> {
+  if (!onboardingHandler) {
+    const onboardingDatabaseUrl = requiredEnv("ONBOARDING_DATABASE_URL");
+    const setupToken = requiredEnv("ONBOARDING_SETUP_TOKEN");
+    onboardingPrisma = new PrismaClient({ datasources: { db: { url: onboardingDatabaseUrl } } });
+    onboardingHandler = createInitialSchoolOnboardingHandler(onboardingPrisma, setupToken);
+  }
+  return onboardingHandler(request);
+}

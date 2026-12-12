@@ -89,6 +89,7 @@ GRANT USAGE ON SCHEMA public TO klarysmart_provisioner, klarysmart_platform_admi
 GRANT SELECT, INSERT ON TABLE public."Organization", public."Membership"
   TO klarysmart_provisioner;
 GRANT INSERT ON TABLE public."User" TO klarysmart_provisioner;
+GRANT INSERT ON TABLE public."AuthCredential" TO klarysmart_provisioner;
 
 GRANT SELECT ON TABLE public."User" TO klarysmart_platform_admin;
 GRANT SELECT, INSERT, UPDATE, DELETE
