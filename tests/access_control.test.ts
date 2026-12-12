@@ -68,6 +68,9 @@ test("an active member cannot be suspended when they are the last effective admi
     async $queryRaw<T>(strings: TemplateStringsArray): Promise<T> {
       const sql = strings.join(" ");
       statements.push(sql);
+      if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql.trim()) && !/\bRETURNING\b/i.test(sql)) {
+        throw new Error("Prisma queryRaw cannot execute a write without RETURNING; use executeRaw.");
+      }
       if (sql.includes('FROM public."Membership" AS m')) return [{ id: principal.membershipId }] as T;
       if (sql.includes('COUNT(DISTINCT permission."key")')) return [{ grantedCount: 1 }] as T;
       if (sql.includes('SELECT "id","status" FROM public."Membership"')) return [{ id: principal.membershipId, status: "ACTIVE" }] as T;
@@ -97,6 +100,9 @@ test("user.update cannot be used to suspend a member without user.suspend", asyn
     async $queryRaw<T>(strings: TemplateStringsArray): Promise<T> {
       const sql = strings.join(" ");
       statements.push(sql);
+      if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql.trim()) && !/\bRETURNING\b/i.test(sql)) {
+        throw new Error("Prisma queryRaw cannot execute a write without RETURNING; use executeRaw.");
+      }
       if (sql.includes('FROM public."Membership" AS m')) return [{ id: principal.membershipId }] as T;
       if (sql.includes('COUNT(DISTINCT permission."key")')) return [{ grantedCount: 1 }] as T;
       return [] as T;
@@ -151,6 +157,9 @@ function accessHarness(query: (sql: string) => unknown[] = () => []) {
     async $queryRaw<T>(strings: TemplateStringsArray): Promise<T> {
       const sql = strings.join(" ");
       statements.push(sql);
+      if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql.trim()) && !/\bRETURNING\b/i.test(sql)) {
+        throw new Error("Prisma queryRaw cannot execute a write without RETURNING; use executeRaw.");
+      }
       if (sql.includes('FROM public."Membership" AS m')) return [{ id: principal.membershipId }] as T;
       if (sql.includes('AS "grantableCount"')) {
         const configured = query(sql);
