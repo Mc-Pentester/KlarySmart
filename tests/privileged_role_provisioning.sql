@@ -66,6 +66,10 @@ BEGIN
      OR has_table_privilege('klarysmart_provisioner', 'public."Membership"', 'UPDATE')
      OR has_table_privilege('klarysmart_provisioner', 'public."Membership"', 'DELETE')
      OR NOT has_table_privilege('klarysmart_provisioner', 'public."User"', 'INSERT')
+     OR NOT has_table_privilege('klarysmart_provisioner', 'public."AuthCredential"', 'INSERT')
+     OR has_table_privilege('klarysmart_provisioner', 'public."AuthCredential"', 'SELECT')
+     OR has_table_privilege('klarysmart_provisioner', 'public."AuthCredential"', 'UPDATE')
+     OR has_table_privilege('klarysmart_provisioner', 'public."AuthCredential"', 'DELETE')
      OR has_table_privilege('klarysmart_provisioner', 'public."User"', 'SELECT')
      OR has_table_privilege('klarysmart_provisioner', 'public."User"', 'UPDATE')
      OR has_table_privilege('klarysmart_provisioner', 'public."User"', 'DELETE')
@@ -91,6 +95,12 @@ $$;
 BEGIN;
 SET LOCAL ROLE klarysmart_onboarding_service;
 SET LOCAL ROLE klarysmart_provisioner;
+SELECT pg_advisory_xact_lock(73194721003811);
+DO $ BEGIN
+  IF NOT public.onboarding_claim_initial_setup() THEN
+    RAISE EXCEPTION 'Initial onboarding claim should be available in the empty CI database';
+  END IF;
+END $;
 SELECT set_config('app.current_organization_id', '81000000-0000-4000-8000-000000000001', true);
 
 INSERT INTO "Organization" ("id", "name", "slug", "updatedAt")
@@ -102,6 +112,13 @@ VALUES ('83000000-0000-4000-8000-000000000001',
         '81000000-0000-4000-8000-000000000001',
         '82000000-0000-4000-8000-000000000001',
         'ACTIVE');
+INSERT INTO public."AuthCredential" ("userId", "passwordHash")
+VALUES ('82000000-0000-4000-8000-000000000001', 'scrypt-ci-test-hash');
+DO $ BEGIN
+  IF public.onboarding_claim_initial_setup() THEN
+    RAISE EXCEPTION 'Initial onboarding claim remained available after organization creation';
+  END IF;
+END $;
 
 DO $$
 BEGIN
