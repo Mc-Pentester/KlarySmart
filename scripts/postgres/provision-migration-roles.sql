@@ -62,12 +62,13 @@ GRANT klarysmart_auth_definer TO klarysmart_migrator
 
 -- This grant is issued by the DBA/schema owner, not by the migrator itself.
 -- WITH GRANT OPTION is required only for the temporary owner transfer in 002.
+-- Both schema ACL entries are owned by pg_database_owner. This makes
+-- the post-migration REVOKE deterministic and independent of the migrator.
+SET ROLE pg_database_owner;
 GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_migrator
   WITH GRANT OPTION;
-
--- The DBA, not the migrator, owns the temporary auth_definer schema grant.
--- This lets the same DBA revoke it deterministically after all migrations.
 GRANT USAGE, CREATE ON SCHEMA public TO klarysmart_auth_definer;
+RESET ROLE;
 
 DO $migration_acl$
 BEGIN
