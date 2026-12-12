@@ -16,6 +16,25 @@ const SESSION_COOKIE = "__Host-klarysmart_session";
 const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
 const MAX_BODY_BYTES = 16 * 1024;
 
+function logUnexpectedAuthHandlerFailure(stage: string, error: unknown): void {
+  const errorName = error instanceof Error ? error.name : "UnknownError";
+  const prismaCode =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    /^P\d{4}$/.test(error.code)
+      ? error.code
+      : undefined;
+
+  console.error("[KlarySmart auth]", {
+    event: "handler_failure",
+    stage,
+    errorName,
+    ...(prismaCode ? { prismaCode } : {}),
+  });
+}
+
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
   const responseHeaders = new Headers(headers);
   responseHeaders.set("Content-Type", "application/json; charset=utf-8");
@@ -146,6 +165,7 @@ export function createAuthHttpHandler(
       } catch (error) {
         if (error instanceof AuthenticationError) return json({ error: "Identifiants invalides ou accès indisponible." }, 401);
         if (error instanceof AuthenticationUnavailableError) return json({ error: "Service temporairement indisponible." }, 503);
+        logUnexpectedAuthHandlerFailure("login", error);
         return json({ error: "Service temporairement indisponible." }, 503);
       }
     }
@@ -166,7 +186,10 @@ export function createAuthHttpHandler(
             membershipId: principal.membershipId,
           },
         });
-      } catch {
+      } catch (error) {
+        if (!(error instanceof AuthenticationUnavailableError)) {
+          logUnexpectedAuthHandlerFailure("session", error);
+        }
         return json({ error: "Service temporairement indisponible." }, 503);
       }
     }
@@ -178,7 +201,10 @@ export function createAuthHttpHandler(
       if (token) {
         try {
           await auth.logout(token);
-        } catch {
+        } catch (error) {
+          if (!(error instanceof AuthenticationUnavailableError)) {
+            logUnexpectedAuthHandlerFailure("logout", error);
+          }
           return json({ error: "Service temporairement indisponible." }, 503);
         }
       }
