@@ -26,7 +26,7 @@ function fixture(options:{allowed?:boolean;duplicate?:boolean;missingStudent?:bo
   if(sql.includes('FROM public."Student" s'))return [student] as T;
   if(sql.includes('FROM public."StudentGuardian"'))return [] as T;
   if(sql.includes('SELECT "id" FROM public."Student"'))return (options.missingStudent?[]:[{id:student.id}]) as T;
-  if(sql.includes('INSERT INTO public."Guardian"')||sql.includes('INSERT INTO public."StudentGuardian"'))return [] as T;
+  if(sql.includes('SELECT pg_advisory_xact_lock')||sql.includes('UPDATE public."StudentGuardian"')||sql.includes('INSERT INTO public."Guardian"')||sql.includes('INSERT INTO public."StudentGuardian"'))return [] as T;
   throw new Error("Unexpected SQL: "+sql);
  }};
  const database:TenantDatabase={$transaction:async<T>(cb:(tx:TenantTransaction)=>Promise<T>)=>cb(tx)};
@@ -84,4 +84,16 @@ test("guardian cannot be attached to a student outside the authenticated tenant"
  const f=fixture({missingStudent:true});const url="https://school.example.test/api/school/students/"+student.id+"/guardians";
  const response=await f.handlers.createGuardian(request("POST",url,{firstName:"Marie",lastName:"Pierre",relationship:"Mère"}));
  assert.equal(response.status,404);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')),false);
+});
+
+test("setting a new primary guardian demotes the previous primary under a per-student transaction lock",async()=>{
+ const f=fixture();const url="https://school.example.test/api/school/students/"+student.id+"/guardians";
+ const response=await f.handlers.createGuardian(request("POST",url,{firstName:"Marie",lastName:"Pierre",relationship:"Mère",isPrimary:true}));
+ assert.equal(response.status,201);
+ const lock=f.queries.findIndex(q=>q.includes("pg_advisory_xact_lock"));
+ const demote=f.queries.findIndex(q=>q.includes('UPDATE public."StudentGuardian"')&&q.includes('"isPrimary"=false'));
+ const insert=f.queries.findIndex(q=>q.includes('INSERT INTO public."StudentGuardian"'));
+ assert.ok(lock>=0&&demote>lock&&insert>demote,"lock, demotion and new primary link must run in this order");
+ assert.ok(f.values[demote].includes(principal.organizationId));
+ assert.ok(f.values[demote].includes(student.id));
 });
