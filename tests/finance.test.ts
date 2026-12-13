@@ -22,7 +22,7 @@ test("finance dashboard paginates histories independently and remains tenant-sco
  const response=await f.handlers.dashboard(new Request("https://school.example.test/api/school/finance?invoicePage=2&invoiceLimit=5&paymentPage=3&paymentLimit=7&expensePage=4&expenseLimit=9",{headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN"}}));
  assert.equal(response.status,200);
  const body=await response.json() as {pagination:{invoices:{page:number;limit:number};payments:{page:number;limit:number};expenses:{page:number;limit:number}};totals:{received:unknown[];spent:unknown[];receivables:unknown[]}};
- assert.deepEqual(body.pagination,{invoices:{page:2,limit:5,total:0},payments:{page:3,limit:7,total:0},expenses:{page:4,limit:9,total:0}});
+ assert.deepEqual(body.pagination,{invoices:{page:2,limit:5,total:0},payments:{page:3,limit:7,total:0},expenses:{page:4,limit:9,total:0},openInvoices:{page:1,limit:20,total:0}});
  assert.ok(Array.isArray(body.totals.received));
  assert.ok(Array.isArray(body.totals.spent));
  assert.ok(Array.isArray(body.totals.receivables));
