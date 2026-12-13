@@ -15,7 +15,7 @@ function profile(body:Body,partial:boolean):Record<string,string|null>|null{
  if(Object.keys(body).length===0||Object.keys(body).some(k=>!allowed.includes(k)))return null;
  const limits:Record<string,number>={firstName:100,lastName:100,phone:30,email:254,addressLine1:160,addressLine2:160,city:100,region:100,postalCode:24,countryCode:2,occupation:120,preferredLanguage:16};
  const result:Record<string,string|null>={};
- for(const [key,max] of Object.entries(limits)){if(partial&&!Object.hasOwn(body,key))continue;const value=textField(body[key],max,key==="firstName"||key==="lastName");if(value===undefined)return null;result[key]=value;}
+ for(const [key,max] of Object.entries(limits)){if(partial&&!Object.hasOwn(body,key))continue;if(!partial&&body[key]===undefined&&key!=="firstName"&&key!=="lastName"){result[key]=null;continue;}const value=textField(body[key],max,key==="firstName"||key==="lastName");if(value===undefined)return null;result[key]=value;}
  if(result.email&&(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(result.email)||result.email.length>254))return null;
  if(result.countryCode&& !/^[A-Za-z]{2}$/.test(result.countryCode))return null;
  if(result.countryCode)result.countryCode=result.countryCode.toUpperCase();
@@ -44,7 +44,7 @@ const listRoute:TenantRoute=async(request,context,tx)=>{
 const createRoute:TenantRoute=async(request,context,tx)=>{
  if(request.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
  const body=await readBody(request),values=body&&profile(body,false);if(!values)return json(400,{error:"Profil du responsable invalide."});
- const id=randomUUID(),columns=Object.keys(values),params=columns.map(k=>values[k]);
+ const id=randomUUID(),columns=Object.keys(values);
  await tx.$queryRaw`INSERT INTO public."Guardian" ("id","organizationId","firstName","lastName","phone","email","addressLine1","addressLine2","city","region","postalCode","countryCode","occupation","preferredLanguage")
  VALUES (${id}::uuid,${context.organizationId}::uuid,${values.firstName},${values.lastName},${values.phone??null},${values.email??null},${values.addressLine1??null},${values.addressLine2??null},${values.city??null},${values.region??null},${values.postalCode??null},${values.countryCode??null},${values.occupation??null},${values.preferredLanguage??null})`;
  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'guardian.created','Guardian',${id},jsonb_build_object('fields',${columns}::text[]))`;
