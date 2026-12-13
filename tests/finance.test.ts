@@ -27,7 +27,7 @@ test("finance dashboard paginates histories independently and remains tenant-sco
  assert.ok(Array.isArray(body.totals.spent));
  assert.ok(Array.isArray(body.totals.receivables));
  const invoiceQuery=f.queries.findIndex(q=>q.includes('FROM public."StudentInvoice"')&&q.includes('LIMIT ? OFFSET ?'));
- const paymentQuery=f.queries.findIndex(q=>q.includes('FROM public."SchoolPayment"')&&q.includes('LIMIT ? OFFSET ?'));
+ const paymentQuery=f.queries.findIndex(q=>q.includes('FROM public."SchoolPayment" p JOIN public."StudentInvoice"')&&q.includes('LIMIT ? OFFSET ?'));
  const expenseQuery=f.queries.findIndex(q=>q.includes('FROM public."SchoolExpense"')&&q.includes('LIMIT ? OFFSET ?'));
  assert.ok(invoiceQuery>=0&&paymentQuery>=0&&expenseQuery>=0);
  assert.ok(f.values[invoiceQuery].includes(principal.organizationId));
