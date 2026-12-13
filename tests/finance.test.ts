@@ -31,7 +31,7 @@ test("finance dashboard paginates histories independently and remains tenant-sco
  const receivableAggregate=f.queries.find(q=>q.includes('FROM public."StudentInvoice" i LEFT JOIN LATERAL')&&q.includes('GROUP BY i."currency"'));
  assert.ok(receivedAggregate?.includes('COUNT(*)::int AS count'));
  assert.ok(expenseAggregate?.includes('SUM("amount")'));
- assert.ok(receivableAggregate?.includes('i."status"<>'VOID''));
+ assert.ok(receivableAggregate?.includes(`i."status"<>'VOID'`));
  assert.ok(receivableAggregate?.includes('i."amount">COALESCE(p.paid,0)'));
 
  const invoiceQuery=f.queries.findIndex(q=>q.includes('FROM public."StudentInvoice"')&&q.includes('LIMIT ? OFFSET ?'));
