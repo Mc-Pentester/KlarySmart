@@ -35,3 +35,18 @@ test("finance dashboard paginates histories independently and remains tenant-sco
  assert.deepEqual(f.values[paymentQuery].slice(-2),[7,14]);
  assert.deepEqual(f.values[expenseQuery].slice(-2),[9,27]);
 });
+
+test("open invoice selector is searched and paginated within the tenant",async()=>{
+ const f=fixture();
+ const response=await f.handlers.dashboard(new Request("https://school.example.test/api/school/finance?openInvoicePage=2&openInvoiceLimit=5&openInvoiceSearch=Marie",{headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN"}}));
+ assert.equal(response.status,200);
+ const body=await response.json() as {pagination:{openInvoices:{page:number;limit:number;total:number}}};
+ assert.deepEqual(body.pagination.openInvoices,{page:2,limit:5,total:0});
+ const query=f.queries.findIndex(q=>q.includes('FROM public."StudentInvoice" i JOIN public."StudentEnrollment"')&&q.includes("ILIKE")&&q.includes("LIMIT ? OFFSET ?"));
+ const count=f.queries.findIndex(q=>q.includes('FROM public."StudentInvoice" i JOIN public."StudentEnrollment"')&&q.includes("ILIKE")&&!q.includes("LIMIT ? OFFSET ?"));
+ assert.ok(query>=0&&count>=0);
+ assert.ok(f.values[query].includes(principal.organizationId));
+ assert.ok(f.values[count].includes(principal.organizationId));
+ assert.deepEqual(f.values[query].slice(-2),[5,5]);
+ assert.ok(f.values[query].includes("Marie"));
+});
