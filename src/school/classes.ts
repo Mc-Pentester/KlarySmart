@@ -57,8 +57,9 @@ const listClasses:TenantRoute=async(r,c,tx)=>{
  const params=new URL(r.url).searchParams;const year=params.get("academicYearId");if(year&&!UUID.test(year))return json(400,{error:"Année scolaire invalide."});
  const pageRaw=Number(params.get("page")??"1"),limitRaw=Number(params.get("limit")??"20");
  const page=Number.isInteger(pageRaw)?Math.max(1,Math.min(100000,pageRaw)):1,limit=Number.isInteger(limitRaw)?Math.max(1,Math.min(1000,limitRaw)):20;
- const search=(params.get("search")??"").trim().slice(0,100),stage=params.get("educationStage");
+ const search=(params.get("search")??"").trim().slice(0,100),stage=params.get("educationStage"),grade=params.get("gradeLevel");
  if(stage&&!EDUCATION_STAGES.includes(stage as typeof EDUCATION_STAGES[number]))return json(400,{error:"Niveau scolaire invalide."});
+ if(grade&&grade.length>40)return json(400,{error:"Année d’étude invalide."});
  const rows=await tx.$queryRaw<unknown[]> `
  SELECT cl."id",cl."name",cl."code",cl."educationStage",cl."gradeLevel",cl."capacity",cl."campusId",cp."name" AS "campusName",cl."academicYearId",ay."name" AS "academicYearName",
  (SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE') AS "enrolledCount"
@@ -66,11 +67,13 @@ const listClasses:TenantRoute=async(r,c,tx)=>{
  LEFT JOIN public."Campus" cp ON cp."organizationId"=cl."organizationId" AND cp."id"=cl."campusId"
  WHERE cl."organizationId"=${c.organizationId}::uuid AND (${year}::uuid IS NULL OR cl."academicYearId"=${year}::uuid)
  AND (${stage}::text IS NULL OR cl."educationStage"=${stage})
+ AND (${grade}::text IS NULL OR cl."gradeLevel"=${grade})
  AND (${search}='' OR cl."name" ILIKE '%'||${search}||'%' OR cl."code" ILIKE '%'||${search}||'%' OR cl."gradeLevel" ILIKE '%'||${search}||'%')
  ORDER BY ay."startsOn" DESC,cl."educationStage",cl."gradeLevel",cl."name" LIMIT ${limit} OFFSET ${(page-1)*limit}`;
  const totals=await tx.$queryRaw<Array<{count:number}>>`SELECT count(*)::int AS "count" FROM public."SchoolClass" cl
  WHERE cl."organizationId"=${c.organizationId}::uuid AND (${year}::uuid IS NULL OR cl."academicYearId"=${year}::uuid)
  AND (${stage}::text IS NULL OR cl."educationStage"=${stage})
+ AND (${grade}::text IS NULL OR cl."gradeLevel"=${grade})
  AND (${search}='' OR cl."name" ILIKE '%'||${search}||'%' OR cl."code" ILIKE '%'||${search}||'%' OR cl."gradeLevel" ILIKE '%'||${search}||'%')`;
  return json(200,{classes:rows,total:totals[0]?.count??0,page,limit});};
 const createClass:TenantRoute=async(r,c,tx)=>{
