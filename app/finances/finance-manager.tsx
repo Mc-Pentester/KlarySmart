@@ -8,15 +8,16 @@ type Payment={id:string;receiptNumber:string;amount:string;currency:string;metho
 type Expense={id:string;category:string;description:string;amount:string;currency:string;spentAt:string;accountName:string};
 type Enrollment={id:string;admissionNumber:string;firstName:string;lastName:string;className:string;academicYearName:string;status:string};
 type Year={id:string;name:string;status:string};
+type OpenInvoice={id:string;invoiceNumber:string;amount:string;currency:string;status:string;studentName:string;paid:string};
 type PageInfo={page:number;limit:number;total:number};
-type Data={accounts:Account[];fees:Fee[];invoices:Invoice[];openInvoices:Invoice[];payments:Payment[];expenses:Expense[];pagination:{invoices:PageInfo;payments:PageInfo;expenses:PageInfo};totals:{received:{currency:string;count:number;total:string}[];spent:{currency:string;count:number;total:string}[]}};
+type Data={accounts:Account[];fees:Fee[];invoices:Invoice[];openInvoices:OpenInvoice[];payments:Payment[];expenses:Expense[];pagination:{invoices:PageInfo;payments:PageInfo;expenses:PageInfo};totals:{received:{currency:string;count:number;total:string}[];spent:{currency:string;count:number;total:string}[];receivables:{currency:string;count:number;total:string}[]}};
 type FinanceReport={period:{from:string|null;to:string|null};receipts:{currency:string;count:number;total:string}[];expenses:{currency:string;category:string;count:number;total:string}[];receivables:{currency:string;count:number;total:string}[]};
 type Err={error?:string;remaining?:string};
 async function call<T>(url:string,init?:RequestInit):Promise<T>{const r=await fetch(url,{credentials:"same-origin",cache:"no-store",...init});const d=await r.json() as T&Err;if(!r.ok)throw new Error(d.error||"Opération impossible.");return d;}
 const money=(v:string,c:string)=>{const amount=Number(v||0);try{return new Intl.NumberFormat("fr-FR",{style:"currency",currency:c}).format(amount);}catch{return `${amount.toFixed(2)} ${c}`;}};
 function summarize(items:{amount:string;currency:string}[]){const totals=new Map<string,number>();for(const item of items)totals.set(item.currency,(totals.get(item.currency)||0)+Number(item.amount));return [...totals.entries()].map(([c,v])=>money(String(v),c)).join(" · ")||"—";}
 export function FinanceManager(){
- const [data,setData]=useState<Data>({accounts:[],fees:[],invoices:[],openInvoices:[],payments:[],expenses:[],pagination:{invoices:{page:1,limit:20,total:0},payments:{page:1,limit:20,total:0},expenses:{page:1,limit:20,total:0}},totals:{received:[],spent:[]}});
+ const [data,setData]=useState<Data>({accounts:[],fees:[],invoices:[],openInvoices:[],payments:[],expenses:[],pagination:{invoices:{page:1,limit:20,total:0},payments:{page:1,limit:20,total:0},expenses:{page:1,limit:20,total:0}},totals:{received:[],spent:[],receivables:[]}});
  const [invoicePage,setInvoicePage]=useState(1),[paymentPage,setPaymentPage]=useState(1),[expensePage,setExpensePage]=useState(1);
  const pageCount=(p:PageInfo)=>Math.max(1,Math.ceil(p.total/p.limit));
  const [enrollments,setEnrollments]=useState<Enrollment[]>([]),[years,setYears]=useState<Year[]>([]);
@@ -39,7 +40,7 @@ export function FinanceManager(){
  const selectedInvoice=data.invoices.find(i=>i.id===paymentInvoice);
  const paymentAccounts=activeAccounts.filter(a=>!selectedInvoice||a.currency===selectedInvoice.currency);
  const openInvoices=data.openInvoices;
- const dueSummary=summarize(data.invoices.map(i=>({amount:String(Math.max(0,Number(i.amount)-Number(i.paid))),currency:i.currency}))); 
+ const dueSummary=data.totals.receivables.map(x=>money(x.total,x.currency)).join(" · ")||"—"; 
  const receivedSummary=data.totals.received.map(x=>money(x.total,x.currency)).join(" · ")||"—";
  const spentSummary=data.totals.spent.map(x=>money(x.total,x.currency)).join(" · ")||"—";
  return <div className="finance-workspace">
