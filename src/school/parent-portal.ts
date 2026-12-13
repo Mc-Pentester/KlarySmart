@@ -164,7 +164,7 @@ const summaryRoute: TenantRoute = async (request, context, tx) => {
 export function createParentPortalHandlers(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase) {
   return {
     summary: createTenantContextMiddleware(auth, database, summaryRoute),
-    portalUsers: createTenantContextMiddleware(auth, database, requirePermissions(["guardian.update"], portalUsersRoute)),
+    portalUsers: createTenantContextMiddleware(auth, database, requirePermissions(["guardian.update", "user.read"], portalUsersRoute)),
     link: createTenantContextMiddleware(auth, database, requirePermissions(["guardian.update"], linkRoute)),
     unlink: createTenantContextMiddleware(auth, database, requirePermissions(["guardian.update"], unlinkRoute)),
   };
