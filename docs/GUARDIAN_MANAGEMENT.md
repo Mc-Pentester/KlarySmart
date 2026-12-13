@@ -24,14 +24,24 @@
 - `canPickup`: autorisation de récupérer cet élève.
 - `isEmergencyContact` et `emergencyPriority`: ordre facultatif des contacts d'urgence.
 
-## Étapes de réalisation
-1. Modèle de données additif et migration non destructive (étape en cours).
-2. Registre central: recherche, création, consultation et modification des fiches, avec rattachement d'un responsable existant à un autre élève.
-3. Gestion des liens par élève: relation, responsable principal, garde, autorité légale, récupération et contacts d'urgence.
-4. Interface dans le dossier élève et écran de registre central.
-5. Audit des changements, contrôles de permissions et tests d'isolation inter-organisation.
-6. Compatibilité et vérification du portail familial; aucune extension implicite des droits d'accès.
-7. CI, revue de sécurité et validation avant fusion.
+## État d'implémentation
+1. Modèle de données additif et migration non destructive: implémentés; migration vérifiée par la CI sur une base isolée.
+2. Registre central: recherche, création, consultation, modification et rattachement d'un responsable existant à un autre élève: implémentés.
+3. Gestion des liens par élève: relation libre, responsable principal, garde, autorité légale, récupération et contacts d'urgence: implémentés.
+4. Interface dans le dossier élève et écran de registre central: implémentés.
+5. Audit des changements, contrôles de permissions et tests automatisés d'isolation inter-organisation: implémentés et couverts par la CI.
+6. Portail familial: les enfants accessibles sont déterminés par les liens explicites ParentPortalLink + StudentGuardian; un rattachement dans le registre ne crée pas de compte ni de lien portail.
+7. CI post-fusion: réussie sur le commit de fusion.
+
+## Validation d'acceptation restante
+- Vérifier dans l'interface les parcours de création, recherche, modification et rattachement de responsables.
+- Vérifier plusieurs responsables pour un même élève et un même responsable partagé entre frères/sœurs.
+- Vérifier séparément les indicateurs d'autorité légale, de garde, de récupération et d'urgence.
+- Vérifier la révocation du lien portail et l'absence d'accès aux élèves non explicitement liés.
+- Vérifier les rôles autorisés/interdits et l'isolation entre deux établissements.
+- Vérifier l'affichage responsive sur téléphone et ordinateur.
+
+La validation d'acceptation n'est pas réputée terminée sur la seule base de la CI.
 
 ## Garanties de migration
 - Les colonnes ajoutées à Guardian sont nullable.
