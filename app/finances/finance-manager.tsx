@@ -36,7 +36,7 @@ export function FinanceManager(){
  async function loadReport(){setReportBusy(true);setError("");try{const q=new URLSearchParams();if(reportFrom)q.set("from",reportFrom);if(reportTo)q.set("to",reportTo);const result=await call<FinanceReport>("/api/school/finance/reports?"+q.toString());setReport(result);}catch(e){setError(e instanceof Error?e.message:"Rapport indisponible.");}finally{setReportBusy(false);}}
  async function submit(action:string,payload:Record<string,unknown>,success:string,reset:()=>void){setBusy(true);setError("");setNotice("");try{await call("/api/school/finance",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...payload})});reset();await load();setNotice(success);}catch(e){setError(e instanceof Error?e.message:"Opération impossible.");}finally{setBusy(false);}}
  const activeAccounts=data.accounts.filter(a=>a.active);
- const selectedInvoice=data.invoices.find(i=>i.id===paymentInvoice);
+ const selectedInvoice=data.openInvoices.find(i=>i.id===paymentInvoice);
  const paymentAccounts=activeAccounts.filter(a=>!selectedInvoice||a.currency===selectedInvoice.currency);
  const openInvoices=data.openInvoices;
  const dueSummary=data.totals.receivables.map(x=>money(x.total,x.currency)).join(" · ")||"—"; 
