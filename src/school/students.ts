@@ -216,7 +216,8 @@ function createGuardianRoute():TenantRoute {
   const phone=body.phone===undefined||body.phone===""?null:typeof body.phone==="string"?body.phone.trim():undefined;
   const email=body.email===undefined||body.email===""?null:typeof body.email==="string"?body.email.trim().toLowerCase():undefined;
   const isPrimary=body.isPrimary===true;
-  const flags=["isLegalGuardian","hasCustody","canPickup","isEmergencyContact"];\n  if(flags.some(k=>body[k]!==undefined&&typeof body[k]!=="boolean")||(body.emergencyPriority!==undefined&&body.emergencyPriority!==null&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact===true&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact!==true&&body.emergencyPriority!=null))return json(400,{error:"Autorisations du responsable invalides."});
+  const flags=["isLegalGuardian","hasCustody","canPickup","isEmergencyContact"];
+  if(flags.some(k=>body[k]!==undefined&&typeof body[k]!=="boolean")||(body.emergencyPriority!==undefined&&body.emergencyPriority!==null&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact===true&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact!==true&&body.emergencyPriority!=null))return json(400,{error:"Autorisations du responsable invalides."});
   if(firstName.length<1||firstName.length>100||lastName.length<1||lastName.length>100||
     relationship.length<1||relationship.length>40||phone===undefined||(phone!==null&&(phone.length<3||phone.length>30))||
     email===undefined||(email!==null&&(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))))return json(400,{error:"Coordonnées du responsable invalides."});
