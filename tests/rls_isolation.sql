@@ -18,7 +18,8 @@ VALUES ('20000000-0000-4000-8000-000000000002',
 
 INSERT INTO "User" ("id", "email", "displayName")
 VALUES ('30000000-0000-4000-8000-000000000001', 'shared@example.invalid', 'Shared user'),
-       ('30000000-0000-4000-8000-000000000002', 'second@example.invalid', 'Second user');
+       ('30000000-0000-4000-8000-000000000002', 'second@example.invalid', 'Second user'),
+       ('30000000-0000-4000-8000-000000000003', 'tenant-b-only@example.invalid', 'Tenant B only');
 
 INSERT INTO "Membership" ("id", "organizationId", "userId")
 VALUES ('40000000-0000-4000-8000-000000000001',
@@ -29,7 +30,10 @@ VALUES ('40000000-0000-4000-8000-000000000001',
         '30000000-0000-4000-8000-000000000001'),
        ('40000000-0000-4000-8000-000000000003',
         '10000000-0000-4000-8000-000000000001',
-        '30000000-0000-4000-8000-000000000002');
+        '30000000-0000-4000-8000-000000000002'),
+       ('40000000-0000-4000-8000-000000000004',
+        '10000000-0000-4000-8000-000000000002',
+        '30000000-0000-4000-8000-000000000003');
 
 INSERT INTO "Device" ("id", "organizationId", "membershipId", "deviceKey", "platform")
 VALUES ('80000000-0000-4000-8000-000000000001',
@@ -129,6 +133,8 @@ BEGIN
      OR has_table_privilege(current_user, 'public."User"', 'DELETE')
      OR has_table_privilege(current_user, 'public."Permission"', 'INSERT')
      OR has_table_privilege(current_user, 'public."Organization"', 'DELETE')
+     OR has_table_privilege(current_user, 'public."AuditEvent"', 'UPDATE')
+     OR has_table_privilege(current_user, 'public."AuditEvent"', 'DELETE')
      OR has_table_privilege(current_user, 'public."SyncInboxOperation"', 'DELETE')
      OR NOT has_table_privilege(current_user, 'public."SyncInboxOperation"', 'SELECT')
      OR NOT has_table_privilege(current_user, 'public."SyncInboxOperation"', 'INSERT')
@@ -192,6 +198,34 @@ BEGIN
     RAISE EXCEPTION 'SyncInboxOperation RLS leaked or hid tenant A';
   END IF;
 END $tenant_validation$;
+
+-- Audit events accept a same-tenant actor or a system NULL actor, but never
+-- an identity that belongs only to another tenant. Membership existence is
+-- intentional: historical events remain attributable after membership status changes.
+INSERT INTO "AuditEvent"
+  ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
+VALUES
+  ('90000000-0000-4000-8000-000000000001',
+   '10000000-0000-4000-8000-000000000001',
+   '30000000-0000-4000-8000-000000000001',
+   'student.viewed', 'Student', 'student-a', '{}'::jsonb),
+  ('90000000-0000-4000-8000-000000000002',
+   '10000000-0000-4000-8000-000000000001',
+   NULL, 'system.export.completed', 'Export', 'export-a', '{}'::jsonb);
+DO $audit_actor_scope$
+BEGIN
+  BEGIN
+    INSERT INTO "AuditEvent"
+      ("id", "organizationId", "actorUserId", "action", "entityType", "metadata")
+    VALUES ('90000000-0000-4000-8000-000000000003',
+            '10000000-0000-4000-8000-000000000001',
+            '30000000-0000-4000-8000-000000000003',
+            'student.viewed', 'Student', '{}'::jsonb);
+    RAISE EXCEPTION 'Tenant A unexpectedly attributed an audit event to a tenant B-only user';
+  EXCEPTION WHEN foreign_key_violation THEN
+    NULL;
+  END;
+END $audit_actor_scope$;
 
 -- Staff attendance is isolated by organization and cannot write across tenants.
 INSERT INTO "StaffAttendanceRecord" ("id","organizationId","staffMemberId","attendanceDate","status","recordedByUserId")
