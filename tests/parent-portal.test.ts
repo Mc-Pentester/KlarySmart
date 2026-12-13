@@ -6,7 +6,7 @@ import type { TenantDatabase, TenantTransaction } from "../src/auth/tenant-conte
 const principal:AuthPrincipal={userId:"30000000-0000-4000-8000-000000000001",organizationId:"10000000-0000-4000-8000-000000000001",membershipId:"40000000-0000-4000-8000-000000000001",sessionId:"90000000-0000-4000-8000-000000000001"};
 const guardianId="50000000-0000-4000-8000-000000000001", parentId="30000000-0000-4000-8000-000000000002";
 const cookie="__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", origin="https://school.example.test";
-function fixture(granted=1, options:{guardianExists?:boolean;membershipExists?:boolean;activeLink?:boolean;studentGuardian?:boolean}={}){
+function fixture(granted=1, options:{guardianExists?:boolean;membershipExists?:boolean;activeLink?:boolean;studentGuardian?:boolean;studentDeleted?:boolean}={}){
  const queries:string[]=[]; const values:unknown[][]=[];
  let activeLink=options.activeLink!==false;
  const tx:TenantTransaction={$queryRaw:async<T>(strings:TemplateStringsArray,...params:unknown[]):Promise<T>=>{
@@ -16,9 +16,11 @@ function fixture(granted=1, options:{guardianExists?:boolean;membershipExists?:b
   if(q.includes('FROM public."MembershipRole"'))return [{grantedCount:granted}] as T;
   if(q.includes('FROM public."Guardian"'))return (options.guardianExists===false?[]:[{id:guardianId}]) as T;
   if(q.includes('FROM public."Membership"') && q.includes('"userId"'))return (options.membershipExists===false?[]:[{id:"40000000-0000-4000-8000-000000000002"}]) as T;
+  if(q.includes('FROM public."Membership" m') && q.includes('JOIN public."User" u'))return [{userId:parentId,email:"parent@example.test",displayName:"Parent Test"}] as T;
+  if(q.includes('FROM public."ParentPortalLink" l') && q.includes('JOIN public."User" u'))return [{userId:parentId,email:"parent@example.test",displayName:"Parent Test",status:"ACTIVE",createdAt:"2026-12-13",revokedAt:null}] as T;
   if(q.includes('INSERT INTO public."ParentPortalLink"'))return [] as T;
   if(q.includes('UPDATE public."ParentPortalLink"')){if(q.includes("'REVOKED'"))activeLink=false;return [{id:"80000000-0000-4000-8000-000000000001"}] as T;}
-  if(q.includes('FROM public."ParentPortalLink" l'))return (activeLink && options.studentGuardian!==false?[{studentId:"70000000-0000-4000-8000-000000000001",firstName:"Ana",lastName:"Jean",admissionNumber:"A-01",enrollmentId:"71000000-0000-4000-8000-000000000001",schoolClassId:"72000000-0000-4000-8000-000000000001",academicYearId:"73000000-0000-4000-8000-000000000001",className:"7e A",academicYear:"2026-2027"}]:[]) as T;
+  if(q.includes('FROM public."ParentPortalLink" l'))return (activeLink && options.studentGuardian!==false && options.studentDeleted!==true?[{studentId:"70000000-0000-4000-8000-000000000001",firstName:"Ana",lastName:"Jean",admissionNumber:"A-01",enrollmentId:"71000000-0000-4000-8000-000000000001",schoolClassId:"72000000-0000-4000-8000-000000000001",academicYearId:"73000000-0000-4000-8000-000000000001",className:"7e A",academicYear:"2026-2027"}]:[]) as T;
   return [] as T;
  }};
  const db:TenantDatabase={$transaction:async<T>(cb:(transaction:TenantTransaction)=>Promise<T>)=>cb(tx)};
@@ -87,4 +89,23 @@ test("portal summary joins and filters every family record within the authentica
  assert.ok(q.includes('sg."organizationId"=l."organizationId"'));
  assert.ok(q.includes('s."organizationId"=sg."organizationId"'));
  assert.ok(q.includes('sg."guardianId"=l."guardianId"'));
+});
+
+test("parent portal excludes logically deleted students in the main family query",async()=>{
+ const f=fixture(1,{studentDeleted:true});
+ const response=await f.handlers.summary(req("GET","/api/portal/parent"));
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{children:[]});
+ const q=f.queries.find(q=>q.includes('FROM public."ParentPortalLink" l'));
+ assert.ok(q);
+ assert.ok(q.includes('s."deletedAt" IS NULL'));
+});
+test("guardian administrators can list eligible accounts and portal links only for a guardian in their tenant",async()=>{
+ const f=fixture();
+ const response=await f.handlers.portalUsers(req("GET","/api/school/guardians/portal-link?guardianId="+guardianId));
+ assert.equal(response.status,200);
+ const data=await response.json() as {users:Array<{userId:string}>;links:Array<{status:string}>};
+ assert.equal(data.users[0].userId,parentId);
+ assert.equal(data.links[0].status,"ACTIVE");
+ assert.ok(f.queries.some(q=>q.includes('m."organizationId"=?::uuid')&&q.includes('m."status"=\'ACTIVE\'')));
 });
