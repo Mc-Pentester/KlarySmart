@@ -11,7 +11,7 @@ type StudentRow = {
 };
 type GuardianRow = {
   id: string; firstName: string; lastName: string; phone: string | null;
-  email: string | null; relationship: string; isPrimary: boolean;
+  email: string | null; relationship: string; isPrimary: boolean; isLegalGuardian:boolean; hasCustody:boolean; canPickup:boolean; isEmergencyContact:boolean; emergencyPriority:number|null;
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -191,7 +191,7 @@ function listGuardiansRoute():TenantRoute {
   if(request.method!=="GET")return json(405,{error:"Méthode non autorisée."},{Allow:"GET"});
   const id=pathId(request,"/guardians");if(!id)return json(400,{error:"Identifiant d’élève invalide."});
   const rows=await tx.$queryRaw<GuardianRow[]> `
-   SELECT g."id",g."firstName",g."lastName",g."phone",g."email",sg."relationship",sg."isPrimary"
+   SELECT g."id",g."firstName",g."lastName",g."phone",g."email",sg."relationship",sg."isPrimary",sg."isLegalGuardian",sg."hasCustody",sg."canPickup",sg."isEmergencyContact",sg."emergencyPriority"
    FROM public."StudentGuardian" sg JOIN public."Guardian" g
     ON g."organizationId"=sg."organizationId" AND g."id"=sg."guardianId"
    WHERE sg."organizationId"=${context.organizationId}::uuid AND sg."studentId"=${id}::uuid
@@ -258,48 +258,19 @@ function updateGuardianRoute():TenantRoute {
   if(request.method!=="PATCH")return json(405,{error:"Méthode non autorisée."},{Allow:"PATCH"});
   if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
   const ids=guardianPathIds(request);if(!ids)return json(400,{error:"Identifiants du responsable invalides."});
-  const body=await readJson(request);const allowed=["firstName","lastName","relationship","phone","email","isPrimary"];
-  if(!body||Object.keys(body).length===0||Object.keys(body).some(k=>!allowed.includes(k)))return json(400,{error:"Corps JSON invalide."});
-  const firstName=body.firstName===undefined?undefined:typeof body.firstName==="string"?body.firstName.trim():"";
-  const lastName=body.lastName===undefined?undefined:typeof body.lastName==="string"?body.lastName.trim():"";
+  const body=await readJson(request);const allowed=["relationship","isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority"];
+  if(!body||Object.keys(body).length===0||Object.keys(body).some(k=>!allowed.includes(k)))return json(400,{error:"Autorisations du responsable invalides."});
   const relationship=body.relationship===undefined?undefined:typeof body.relationship==="string"?body.relationship.trim():"";
-  const phone=body.phone===undefined?undefined:body.phone===""||body.phone===null?null:typeof body.phone==="string"?body.phone.trim():false;
-  const email=body.email===undefined?undefined:body.email===""||body.email===null?null:typeof body.email==="string"?body.email.trim().toLowerCase():false;
-  if(firstName===""||(firstName!==undefined&&firstName.length>100)||lastName===""||(lastName!==undefined&&lastName.length>100)||
-   relationship===""||(relationship!==undefined&&relationship.length>40)||phone===false||(typeof phone==="string"&&(phone.length<3||phone.length>30))||
-   email===false||(typeof email==="string"&&(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))||
-   (body.isPrimary!==undefined&&typeof body.isPrimary!=="boolean"))return json(400,{error:"Coordonnées du responsable invalides."});
-  const exists=await tx.$queryRaw<Array<{id:string}>>`
-   SELECT g."id" FROM public."Guardian" g JOIN public."StudentGuardian" sg
-    ON sg."organizationId"=g."organizationId" AND sg."guardianId"=g."id"
-   JOIN public."Student" s ON s."organizationId"=sg."organizationId" AND s."id"=sg."studentId"
-   WHERE g."organizationId"=${context.organizationId}::uuid AND sg."studentId"=${ids.studentId}::uuid
-    AND g."id"=${ids.guardianId}::uuid AND s."deletedAt" IS NULL
-  `;
+  const flags=["isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact"];
+  if((relationship!==undefined&&(relationship.length<1||relationship.length>80))||flags.some(k=>body[k]!==undefined&&typeof body[k]!=="boolean")||(body.emergencyPriority!==undefined&&body.emergencyPriority!==null&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact===true&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact===false&&body.emergencyPriority!=null))return json(400,{error:"Autorisations du responsable invalides."});
+  const exists=await tx.$queryRaw<Array<{id:string}>>\`SELECT sg."guardianId" AS "id" FROM public."StudentGuardian" sg JOIN public."Student" s ON s."organizationId"=sg."organizationId" AND s."id"=sg."studentId" WHERE sg."organizationId"=${context.organizationId}::uuid AND sg."studentId"=${ids.studentId}::uuid AND sg."guardianId"=${ids.guardianId}::uuid AND s."deletedAt" IS NULL\`;
   if(!exists.length)return json(404,{error:"Responsable introuvable dans ce dossier."});
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${ids.studentId}::text, 0))`;
-  if(body.isPrimary===true)await tx.$queryRaw`
-   UPDATE public."StudentGuardian" SET "isPrimary"=false
-   WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "isPrimary"=true
-  `;
-  await tx.$queryRaw`
-   UPDATE public."Guardian" SET
-    "firstName"=COALESCE(${firstName??null},"firstName"),
-    "lastName"=COALESCE(${lastName??null},"lastName"),
-    "phone"=CASE WHEN ${body.phone!==undefined} THEN ${phone??null} ELSE "phone" END,
-    "email"=CASE WHEN ${body.email!==undefined} THEN ${email??null} ELSE "email" END,
-    "updatedAt"=now()
-   WHERE "organizationId"=${context.organizationId}::uuid AND "id"=${ids.guardianId}::uuid
-  `;
-  const links=await tx.$queryRaw<Array<{relationship:string;isPrimary:boolean}>>`
-   UPDATE public."StudentGuardian" SET
-    "relationship"=COALESCE(${relationship??null},"relationship"),
-    "isPrimary"=CASE WHEN ${body.isPrimary!==undefined} THEN ${body.isPrimary===true} ELSE "isPrimary" END
-   WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "guardianId"=${ids.guardianId}::uuid
-   RETURNING "relationship","isPrimary"
-  `;
-  if(!links.length)return json(404,{error:"Lien avec l’élève introuvable."});
-  return json(200,{guardian:{id:ids.guardianId,relationship:links[0].relationship,isPrimary:links[0].isPrimary}});
+  await tx.$queryRaw\`SELECT pg_advisory_xact_lock(hashtextextended(${ids.studentId}::text,0))\`;
+  if(body.isPrimary===true)await tx.$queryRaw\`UPDATE public."StudentGuardian" SET "isPrimary"=false WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "isPrimary"=true\`;
+  const rows=await tx.$queryRaw<Array<{relationship:string;isPrimary:boolean;isLegalGuardian:boolean;hasCustody:boolean;canPickup:boolean;isEmergencyContact:boolean;emergencyPriority:number|null}>>\`UPDATE public."StudentGuardian" SET "relationship"=CASE WHEN ${body.relationship!==undefined} THEN ${relationship??null} ELSE "relationship" END,"isPrimary"=CASE WHEN ${body.isPrimary!==undefined} THEN ${body.isPrimary===true} ELSE "isPrimary" END,"isLegalGuardian"=CASE WHEN ${body.isLegalGuardian!==undefined} THEN ${body.isLegalGuardian===true} ELSE "isLegalGuardian" END,"hasCustody"=CASE WHEN ${body.hasCustody!==undefined} THEN ${body.hasCustody===true} ELSE "hasCustody" END,"canPickup"=CASE WHEN ${body.canPickup!==undefined} THEN ${body.canPickup===true} ELSE "canPickup" END,"isEmergencyContact"=CASE WHEN ${body.isEmergencyContact!==undefined} THEN ${body.isEmergencyContact===true} ELSE "isEmergencyContact" END,"emergencyPriority"=CASE WHEN ${body.isEmergencyContact===false} THEN NULL WHEN ${body.emergencyPriority!==undefined} THEN ${body.emergencyPriority} ELSE "emergencyPriority" END WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "guardianId"=${ids.guardianId}::uuid RETURNING "relationship","isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority"\`;
+  if(!rows.length)return json(404,{error:"Lien avec l’élève introuvable."});
+  await tx.$queryRaw\`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,${"student.guardian.authorizations.updated"},${"StudentGuardian"},${ids.guardianId},jsonb_build_object(${"studentId"},${ids.studentId}::uuid,${"fields"},${Object.keys(body)}::text[]))\`;
+  return json(200,{guardian:{id:ids.guardianId,...rows[0]}});
  };
 }
 function removeGuardianRoute():TenantRoute {
