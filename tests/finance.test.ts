@@ -26,6 +26,14 @@ test("finance dashboard paginates histories independently and remains tenant-sco
  assert.ok(Array.isArray(body.totals.received));
  assert.ok(Array.isArray(body.totals.spent));
  assert.ok(Array.isArray(body.totals.receivables));
+ const receivedAggregate=f.queries.find(q=>q.includes('FROM public."SchoolPayment" WHERE "organizationId"')&&q.includes('GROUP BY "currency"'));
+ const expenseAggregate=f.queries.find(q=>q.includes('FROM public."SchoolExpense" WHERE "organizationId"')&&q.includes('GROUP BY "currency"'));
+ const receivableAggregate=f.queries.find(q=>q.includes('FROM public."StudentInvoice" i LEFT JOIN LATERAL')&&q.includes('GROUP BY i."currency"'));
+ assert.ok(receivedAggregate?.includes('COUNT(*)::int AS count'));
+ assert.ok(expenseAggregate?.includes('SUM("amount")'));
+ assert.ok(receivableAggregate?.includes('i."status"<>'VOID''));
+ assert.ok(receivableAggregate?.includes('i."amount">COALESCE(p.paid,0)'));
+
  const invoiceQuery=f.queries.findIndex(q=>q.includes('FROM public."StudentInvoice"')&&q.includes('LIMIT ? OFFSET ?'));
  const paymentQuery=f.queries.findIndex(q=>q.includes('FROM public."SchoolPayment" p JOIN public."StudentInvoice"')&&q.includes('LIMIT ? OFFSET ?'));
  const expenseQuery=f.queries.findIndex(q=>q.includes('FROM public."SchoolExpense"')&&q.includes('LIMIT ? OFFSET ?'));
