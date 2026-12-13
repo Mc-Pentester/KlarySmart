@@ -216,7 +216,7 @@ export function StudentManager(){
   try{
    const response=await fetch(`/api/school/students/${selected.id}/guardians`,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({firstName:guardianFirst,lastName:guardianLast,relationship,phone,email,isPrimary:primary,isLegalGuardian:newLegal,hasCustody:newCustody,canPickup:newPickup,isEmergencyContact:newEmergency,emergencyPriority:newEmergency?Number(newEmergencyPriority):null})});
    const result=await response.json() as {guardian?:Guardian}&ApiError;if(!response.ok)throw new Error(result.error??"Ajout du responsable impossible.");
-   setGuardians(current=>[...current,result.guardian!]);setGuardianFirst("");setGuardianLast("");setPhone("");setEmail("");setNotice("Responsable ajouté."); 
+   setGuardians(current=>[...current,result.guardian!]);setGuardianFirst("");setGuardianLast("");setPhone("");setEmail("");setPrimary(true);setNewLegal(false);setNewCustody(false);setNewPickup(false);setNewEmergency(false);setNewEmergencyPriority("1");setNotice("Responsable ajouté avec ses autorisations individuelles."); 
   }catch(cause){setError(cause instanceof Error?cause.message:"Erreur d’ajout.");}
   finally{setSaving(false);}
  }
