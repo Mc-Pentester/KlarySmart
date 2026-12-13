@@ -15,8 +15,8 @@ function fixture(granted=1, options:{guardianExists?:boolean;membershipExists?:b
   if(q.includes('FROM public."Membership"') && q.includes('m."id"'))return [{id:principal.membershipId}] as T;
   if(q.includes('FROM public."MembershipRole"'))return [{grantedCount:granted}] as T;
   if(q.includes('FROM public."Guardian"'))return (options.guardianExists===false?[]:[{id:guardianId}]) as T;
-  if(q.includes('FROM public."Membership"') && q.includes('"userId"'))return (options.membershipExists===false?[]:[{id:"40000000-0000-4000-8000-000000000002"}]) as T;
   if(q.includes('FROM public."Membership" m') && q.includes('JOIN public."User" u'))return [{userId:parentId,email:"parent@example.test",displayName:"Parent Test"}] as T;
+  if(q.includes('FROM public."Membership"') && q.includes('"userId"'))return (options.membershipExists===false?[]:[{id:"40000000-0000-4000-8000-000000000002"}]) as T;
   if(q.includes('FROM public."ParentPortalLink" l') && q.includes('JOIN public."User" u'))return [{userId:parentId,email:"parent@example.test",displayName:"Parent Test",status:"ACTIVE",createdAt:"2026-12-13",revokedAt:null}] as T;
   if(q.includes('INSERT INTO public."ParentPortalLink"'))return [] as T;
   if(q.includes('UPDATE public."ParentPortalLink"')){if(q.includes("'REVOKED'"))activeLink=false;return [{id:"80000000-0000-4000-8000-000000000001"}] as T;}
