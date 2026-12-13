@@ -108,7 +108,7 @@ export function StudentManager(){
   try{
    const [yearsResponse,enrollmentsResponse]=await Promise.all([
     fetch("/api/school/academic-years",{credentials:"same-origin",cache:"no-store"}),
-    fetch("/api/school/enrollments?search="+encodeURIComponent(student.admissionNumber)+"&limit=100",{credentials:"same-origin",cache:"no-store"})
+    fetch("/api/school/enrollments?studentId="+encodeURIComponent(student.id)+"&limit=100",{credentials:"same-origin",cache:"no-store"})
    ]);
    const yearsResult=await yearsResponse.json() as {academicYears?:AcademicYear[]}&ApiError;
    const enrollmentsResult=await enrollmentsResponse.json() as {enrollments?:Enrollment[]}&ApiError;
