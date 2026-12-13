@@ -101,11 +101,18 @@ test("parent portal excludes logically deleted students in the main family query
  assert.ok(q.includes('s."deletedAt" IS NULL'));
 });
 test("guardian administrators can list eligible accounts and portal links only for a guardian in their tenant",async()=>{
- const f=fixture();
+ const f=fixture(2);
  const response=await f.handlers.portalUsers(req("GET","/api/school/guardians/portal-link?guardianId="+guardianId));
  assert.equal(response.status,200);
  const data=await response.json() as {users:Array<{userId:string}>;links:Array<{status:string}>};
  assert.equal(data.users[0].userId,parentId);
  assert.equal(data.links[0].status,"ACTIVE");
  assert.ok(f.queries.some(q=>q.includes('m."organizationId"=?::uuid')&&q.includes('m."status"=\'ACTIVE\'')));
+});
+
+test("portal account directory lookup requires both guardian management and user directory permissions",async()=>{
+ const f=fixture(1);
+ const response=await f.handlers.portalUsers(req("GET","/api/school/guardians/portal-link?guardianId="+guardianId));
+ assert.equal(response.status,403);
+ assert.equal(f.queries.some(q=>q.includes('FROM public."Membership" m')&&q.includes('JOIN public."User" u')),false);
 });
