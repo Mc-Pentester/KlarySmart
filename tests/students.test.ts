@@ -137,3 +137,19 @@ test("guardian mutations reject cross-origin requests",async()=>{
  assert.equal(response.status,403);
  assert.equal(f.queries.some(q=>q.includes('DELETE FROM public."StudentGuardian"')),false);
 });
+
+test("guardian legal authority, custody, pickup and emergency status are independent per student",async()=>{
+ const f=fixture();const guardianId="50000000-0000-4000-8000-000000000001";
+ const url="https://school.example.test/api/school/students/"+student.id+"/guardians/"+guardianId;
+ const response=await f.handlers.updateGuardian(request("PATCH",url,{isLegalGuardian:true,hasCustody:false,canPickup:true,isEmergencyContact:false}));
+ assert.equal(response.status,200);
+ const update=f.queries.findIndex(q=>q.includes('UPDATE public."StudentGuardian"')&&q.includes('RETURNING "relationship"'));
+ assert.ok(update>=0);
+ assert.match(f.queries[update],/"isLegalGuardian"=CASE/);
+ assert.match(f.queries[update],/"hasCustody"=CASE/);
+ assert.match(f.queries[update],/"canPickup"=CASE/);
+ assert.match(f.queries[update],/"isEmergencyContact"=CASE/);
+ assert.match(f.queries[update],/"emergencyPriority"=CASE WHEN \? THEN NULL/);
+ assert.deepEqual(f.values[update].slice(4,14),[true,true,true,false,true,true,true,false,true,false]);
+ assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));
+});
