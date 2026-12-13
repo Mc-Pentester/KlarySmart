@@ -66,3 +66,18 @@ test("central registry rejects an emergency contact without a valid priority",as
  assert.equal(response.status,400);
  assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."StudentGuardian"')),false);
 });
+
+test("registry pagination returns requested page, bounded limit and matching total",async()=>{
+ const f=fixture();
+ const response=await f.handlers.list(req("GET","/api/school/guardians?search=Marie&page=2&limit=10"));
+ assert.equal(response.status,200);
+ const body=await response.json() as {guardians:Array<{id:string}>;total:number;page:number;limit:number};
+ assert.equal(body.page,2);
+ assert.equal(body.limit,10);
+ assert.equal(body.total,1);
+ assert.equal(body.guardians.length,1);
+ const pageQuery=f.queries.findIndex(q=>q.includes('GROUP BY g."id"'));
+ assert.ok(pageQuery>=0);
+ assert.ok(f.values[pageQuery].includes(10));
+ assert.ok(f.values[pageQuery].includes(10));
+});
