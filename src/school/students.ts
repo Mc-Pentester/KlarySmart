@@ -243,7 +243,8 @@ function createGuardianRoute():TenantRoute {
    INSERT INTO public."StudentGuardian" ("organizationId","studentId","guardianId","relationship","isPrimary")
    VALUES (${context.organizationId}::uuid,${id}::uuid,${guardianId}::uuid,${relationship},${isPrimary})
   `;
-  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,${"student.guardian.attached"},${"StudentGuardian"},${guardianId},jsonb_build_object(${"studentId"},${id}::uuid))`;\n  return json(201,{guardian:{id:guardianId,firstName,lastName,phone,email,relationship,isPrimary,isLegalGuardian:body.isLegalGuardian===true,hasCustody:body.hasCustody===true,canPickup:body.canPickup===true,isEmergencyContact:body.isEmergencyContact===true,emergencyPriority:body.emergencyPriority??null}});
+  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,${"student.guardian.attached"},${"StudentGuardian"},${guardianId},jsonb_build_object(${"studentId"},${id}::uuid))`;
+  return json(201,{guardian:{id:guardianId,firstName,lastName,phone,email,relationship,isPrimary,isLegalGuardian:body.isLegalGuardian===true,hasCustody:body.hasCustody===true,canPickup:body.canPickup===true,isEmergencyContact:body.isEmergencyContact===true,emergencyPriority:body.emergencyPriority??null}});
  };
 }
 
@@ -287,7 +288,8 @@ function removeGuardianRoute():TenantRoute {
    RETURNING "guardianId"
   `;
   if(!removed.length)return json(404,{error:"Responsable introuvable dans ce dossier."});
-  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,${"student.guardian.detached"},${"StudentGuardian"},${ids.guardianId},jsonb_build_object(${"studentId"},${ids.studentId}::uuid))`;\n  return json(200,{removed:true,guardianId:ids.guardianId});
+  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,${"student.guardian.detached"},${"StudentGuardian"},${ids.guardianId},jsonb_build_object(${"studentId"},${ids.studentId}::uuid))`;
+  return json(200,{removed:true,guardianId:ids.guardianId});
  };
 }
 
