@@ -207,7 +207,7 @@ function createGuardianRoute():TenantRoute {
   if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
   const id=pathId(request,"/guardians");if(!id)return json(400,{error:"Identifiant d’élève invalide."});
   const body=await readJson(request);
-  const keys=["firstName","lastName","relationship","phone","email","isPrimary"];
+  const keys=["firstName","lastName","relationship","phone","email","isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority"];
   if(!body||Object.keys(body).some(k=>!keys.includes(k))||
     !["firstName","lastName","relationship"].every(k=>Object.hasOwn(body,k)))return json(400,{error:"Corps JSON invalide."});
   const firstName=typeof body.firstName==="string"?body.firstName.trim():"";
@@ -215,7 +215,7 @@ function createGuardianRoute():TenantRoute {
   const relationship=typeof body.relationship==="string"?body.relationship.trim():"";
   const phone=body.phone===undefined||body.phone===""?null:typeof body.phone==="string"?body.phone.trim():undefined;
   const email=body.email===undefined||body.email===""?null:typeof body.email==="string"?body.email.trim().toLowerCase():undefined;
-  const isPrimary=body.isPrimary===true;
+  const isPrimary=body.isPrimary===true;\n  const flags=["isLegalGuardian","hasCustody","canPickup","isEmergencyContact"];\n  if(flags.some(k=>body[k]!==undefined&&typeof body[k]!=="boolean")||(body.emergencyPriority!==undefined&&body.emergencyPriority!==null&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact===true&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact!==true&&body.emergencyPriority!=null))return json(400,{error:"Autorisations du responsable invalides."});
   if(firstName.length<1||firstName.length>100||lastName.length<1||lastName.length>100||
     relationship.length<1||relationship.length>40||phone===undefined||(phone!==null&&(phone.length<3||phone.length>30))||
     email===undefined||(email!==null&&(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))))return json(400,{error:"Coordonnées du responsable invalides."});
@@ -243,7 +243,7 @@ function createGuardianRoute():TenantRoute {
    INSERT INTO public."StudentGuardian" ("organizationId","studentId","guardianId","relationship","isPrimary")
    VALUES (${context.organizationId}::uuid,${id}::uuid,${guardianId}::uuid,${relationship},${isPrimary})
   `;
-  return json(201,{guardian:{id:guardianId,firstName,lastName,phone,email,relationship,isPrimary}});
+  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,${"student.guardian.attached"},${"StudentGuardian"},${guardianId},jsonb_build_object(${"studentId"},${id}::uuid))`;\n  return json(201,{guardian:{id:guardianId,firstName,lastName,phone,email,relationship,isPrimary,isLegalGuardian:body.isLegalGuardian===true,hasCustody:body.hasCustody===true,canPickup:body.canPickup===true,isEmergencyContact:body.isEmergencyContact===true,emergencyPriority:body.emergencyPriority??null}});
  };
 }
 
@@ -287,7 +287,7 @@ function removeGuardianRoute():TenantRoute {
    RETURNING "guardianId"
   `;
   if(!removed.length)return json(404,{error:"Responsable introuvable dans ce dossier."});
-  return json(200,{removed:true,guardianId:ids.guardianId});
+  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,${"student.guardian.detached"},${"StudentGuardian"},${ids.guardianId},jsonb_build_object(${"studentId"},${ids.studentId}::uuid))`;\n  return json(200,{removed:true,guardianId:ids.guardianId});
  };
 }
 
