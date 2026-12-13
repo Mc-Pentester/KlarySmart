@@ -303,6 +303,11 @@ export function StudentManager(){
        <div><label htmlFor="guardian-relationship">Lien avec l’élève</label><select id="guardian-relationship" value={relationship} onChange={e=>setRelationship(e.target.value)}><option>Parent</option><option>Mère</option><option>Père</option><option>Tuteur légal</option><option>Autre responsable</option></select></div>
        <div className="student-form-two"><div><label htmlFor="guardian-phone">Téléphone</label><input id="guardian-phone" type="tel" maxLength={30} value={phone} onChange={e=>setPhone(e.target.value)}/></div><div><label htmlFor="guardian-email">E-mail</label><input id="guardian-email" type="email" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></div></div>
        <label className="guardian-primary"><input type="checkbox" checked={primary} onChange={e=>setPrimary(e.target.checked)}/> Responsable principal</label>
+       <label className="guardian-primary"><input type="checkbox" checked={newLegal} onChange={e=>setNewLegal(e.target.checked)}/> Autorité légale</label>
+       <label className="guardian-primary"><input type="checkbox" checked={newCustody} onChange={e=>setNewCustody(e.target.checked)}/> Détient la garde de l’élève</label>
+       <label className="guardian-primary"><input type="checkbox" checked={newPickup} onChange={e=>setNewPickup(e.target.checked)}/> Autorisé à récupérer l’élève</label>
+       <label className="guardian-primary"><input type="checkbox" checked={newEmergency} onChange={e=>setNewEmergency(e.target.checked)}/> Contact d’urgence</label>
+       {newEmergency?<label htmlFor="new-emergency-priority">Priorité du contact d’urgence (1 à 20)<input id="new-emergency-priority" type="number" min="1" max="20" required value={newEmergencyPriority} onChange={e=>setNewEmergencyPriority(e.target.value)}/></label>:null}
        <button className="primary-button" type="submit" disabled={saving}>{saving?"Enregistrement…":"＋ Ajouter le responsable"}</button>
       </form>
      </>}
