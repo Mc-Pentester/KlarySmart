@@ -16,3 +16,45 @@ test("expense creation accepts an amount within the available balance",async()=>
 
 test("financial reports reject invalid date ranges",async()=>{const f=fixture();const r=await f.handlers.report(new Request("https://school.example.test/api/school/finance/reports?from=2026-13-40",{headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN"}}));assert.equal(r.status,400);});
 test("financial reports are tenant-scoped and return period summaries",async()=>{const f=fixture();const r=await f.handlers.report(new Request("https://school.example.test/api/school/finance/reports?from=2026-01-01&to=2026-01-31",{headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN"}}));assert.equal(r.status,200);assert.equal(f.queries.filter(q=>q.includes("GROUP BY")).length,3);});
+
+test("finance dashboard paginates histories independently and remains tenant-scoped",async()=>{
+ const f=fixture();
+ const response=await f.handlers.dashboard(new Request("https://school.example.test/api/school/finance?invoicePage=2&invoiceLimit=5&paymentPage=3&paymentLimit=7&expensePage=4&expenseLimit=9",{headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN"}}));
+ assert.equal(response.status,200);
+ const body=await response.json() as {pagination:{invoices:{page:number;limit:number};openInvoices:{page:number;limit:number;total:number};payments:{page:number;limit:number};expenses:{page:number;limit:number}};totals:{received:unknown[];spent:unknown[];receivables:unknown[]}};
+ assert.deepEqual(body.pagination,{invoices:{page:2,limit:5,total:0},payments:{page:3,limit:7,total:0},expenses:{page:4,limit:9,total:0},openInvoices:{page:1,limit:20,total:0}});
+ assert.ok(Array.isArray(body.totals.received));
+ assert.ok(Array.isArray(body.totals.spent));
+ assert.ok(Array.isArray(body.totals.receivables));
+ const receivedAggregate=f.queries.find(q=>q.includes('FROM public."SchoolPayment" WHERE "organizationId"')&&q.includes('GROUP BY "currency"'));
+ const expenseAggregate=f.queries.find(q=>q.includes('FROM public."SchoolExpense" WHERE "organizationId"')&&q.includes('GROUP BY "currency"'));
+ const receivableAggregate=f.queries.find(q=>q.includes('FROM public."StudentInvoice" i LEFT JOIN LATERAL')&&q.includes('GROUP BY i."currency"'));
+ assert.ok(receivedAggregate?.includes('COUNT(*)::int AS count'));
+ assert.ok(expenseAggregate?.includes('SUM("amount")'));
+ assert.ok(receivableAggregate?.includes(`i."status"<>'VOID'`));
+ assert.ok(receivableAggregate?.includes('i."amount">COALESCE(p.paid,0)'));
+
+ const invoiceQuery=f.queries.findIndex(q=>q.includes('FROM public."StudentInvoice"')&&q.includes('LIMIT ? OFFSET ?'));
+ const paymentQuery=f.queries.findIndex(q=>q.includes('FROM public."SchoolPayment" p JOIN public."StudentInvoice"')&&q.includes('LIMIT ? OFFSET ?'));
+ const expenseQuery=f.queries.findIndex(q=>q.includes('FROM public."SchoolExpense"')&&q.includes('LIMIT ? OFFSET ?'));
+ assert.ok(invoiceQuery>=0&&paymentQuery>=0&&expenseQuery>=0);
+ assert.ok(f.values[invoiceQuery].includes(principal.organizationId));
+ assert.deepEqual(f.values[invoiceQuery].slice(-2),[5,5]);
+ assert.deepEqual(f.values[paymentQuery].slice(-2),[7,14]);
+ assert.deepEqual(f.values[expenseQuery].slice(-2),[9,27]);
+});
+
+test("open invoice selector is searched and paginated within the tenant",async()=>{
+ const f=fixture();
+ const response=await f.handlers.dashboard(new Request("https://school.example.test/api/school/finance?openInvoicePage=2&openInvoiceLimit=5&openInvoiceSearch=Marie",{headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN"}}));
+ assert.equal(response.status,200);
+ const body=await response.json() as {pagination:{openInvoices:{page:number;limit:number;total:number}}};
+ assert.deepEqual(body.pagination.openInvoices,{page:2,limit:5,total:0});
+ const query=f.queries.findIndex(q=>q.includes('FROM public."StudentInvoice" i JOIN public."StudentEnrollment"')&&q.includes("ILIKE")&&q.includes("LIMIT ? OFFSET ?"));
+ const count=f.queries.findIndex(q=>q.includes('FROM public."StudentInvoice" i JOIN public."StudentEnrollment"')&&q.includes("ILIKE")&&!q.includes("LIMIT ? OFFSET ?"));
+ assert.ok(query>=0&&count>=0);
+ assert.ok(f.values[query].includes(principal.organizationId));
+ assert.ok(f.values[count].includes(principal.organizationId));
+ assert.deepEqual(f.values[query].slice(-2),[5,5]);
+ assert.ok(f.values[query].includes("Marie"));
+});
