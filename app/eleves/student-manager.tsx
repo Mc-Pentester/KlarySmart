@@ -8,12 +8,16 @@ type Campus={id:string;name:string;code:string};
 type Student=LocalStudent & {campusName?:string|null};
 type Guardian={id:string;firstName:string;lastName:string;phone:string|null;email:string|null;relationship:string;isPrimary:boolean};
 type ApiError={error?:string};
+type AcademicYear={id:string;name:string;status:string};
+type SchoolClass={id:string;name:string;code:string;gradeLevel:string;capacity:number|null;enrolledCount:number;academicYearId:string;academicYearName:string};
+type Enrollment={id:string;studentId:string;schoolClassId:string;academicYearId:string;status:"ACTIVE"|"WITHDRAWN";enrolledAt:string;withdrawnAt:string|null;className:string;academicYearName:string};
 
 export function StudentManager(){
  const [students,setStudents]=useState<Student[]>([]);
  const [syncClient,setSyncClient]=useState<PwaSyncClient|null>(null);
  const [campuses,setCampuses]=useState<Campus[]>([]);
  const [guardians,setGuardians]=useState<Guardian[]>([]);
+ const [academicYear,setAcademicYear]=useState<AcademicYear|null>(null);const [classOptions,setClassOptions]=useState<SchoolClass[]>([]);const [enrollmentHistory,setEnrollmentHistory]=useState<Enrollment[]>([]);const [classChoice,setClassChoice]=useState("");const [loadingEnrollments,setLoadingEnrollments]=useState(false);const [enrollmentSaving,setEnrollmentSaving]=useState(false);
  const [selected,setSelected]=useState<Student|null>(null);
  const [editFirst,setEditFirst]=useState("");const [editLast,setEditLast]=useState("");const [editDob,setEditDob]=useState("");const [editCampus,setEditCampus]=useState("");
  const [search,setSearch]=useState("");const [campusId,setCampusId]=useState("");const [status,setStatus]=useState("ACTIVE");
@@ -99,8 +103,55 @@ export function StudentManager(){
   }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de création.");}
   finally{setSaving(false);}
  }
+ async function loadEnrollmentData(student:Student){
+  setLoadingEnrollments(true);setEnrollmentHistory([]);setClassOptions([]);setAcademicYear(null);setClassChoice("");
+  try{
+   const [yearsResponse,enrollmentsResponse]=await Promise.all([
+    fetch("/api/school/academic-years",{credentials:"same-origin",cache:"no-store"}),
+    fetch("/api/school/enrollments?studentId="+encodeURIComponent(student.id)+"&limit=100",{credentials:"same-origin",cache:"no-store"})
+   ]);
+   const yearsResult=await yearsResponse.json() as {academicYears?:AcademicYear[]}&ApiError;
+   const enrollmentsResult=await enrollmentsResponse.json() as {enrollments?:Enrollment[]}&ApiError;
+   if(!yearsResponse.ok)throw new Error(yearsResult.error??"Impossible de charger les années scolaires.");
+   if(!enrollmentsResponse.ok)throw new Error(enrollmentsResult.error??"Impossible de charger l’historique des affectations.");
+   const years=yearsResult.academicYears??[];const activeYear=years.find(year=>year.status==="ACTIVE")??null;
+   const history=(enrollmentsResult.enrollments??[]).filter(item=>item.studentId===student.id);
+   setAcademicYear(activeYear);setEnrollmentHistory(history);
+   if(activeYear){
+    const response=await fetch("/api/school/classes?academicYearId="+encodeURIComponent(activeYear.id)+"&limit=1000",{credentials:"same-origin",cache:"no-store"});
+    const result=await response.json() as {classes?:SchoolClass[]}&ApiError;
+    if(!response.ok)throw new Error(result.error??"Impossible de charger les classes.");
+    setClassOptions(result.classes??[]);
+   }
+  }catch(cause){setError(cause instanceof Error?cause.message:"Impossible de charger les affectations.");}
+  finally{setLoadingEnrollments(false);}
+ }
+ async function saveEnrollment(){
+  if(!selected||!classChoice||enrollmentSaving)return;
+  if(!navigator.onLine){setError("L’affectation à une classe nécessite une connexion Internet.");return;}
+  setEnrollmentSaving(true);setError("");setNotice("");
+  try{
+   const current=enrollmentHistory.find(item=>item.status==="ACTIVE"&&item.academicYearId===academicYear?.id);
+   const response=await fetch("/api/school/enrollments",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({studentId:selected.id,schoolClassId:classChoice,...(current?{replaceEnrollmentId:current.id}:{})})});
+   const result=await response.json() as ApiError;if(!response.ok)throw new Error(result.error??"Affectation impossible.");
+   await loadEnrollmentData(selected);setNotice(current?"Changement de classe enregistré. L’ancienne affectation est conservée dans l’historique.":"Élève affecté à sa classe.");
+  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur d’affectation.");}
+  finally{setEnrollmentSaving(false);}
+ }
+ async function withdrawStudentEnrollment(enrollment:Enrollment){
+  if(!selected||enrollmentSaving)return;
+  if(!window.confirm("Retirer "+selected.firstName+" "+selected.lastName+" de la classe "+enrollment.className+" ? L’historique sera conservé."))return;
+  setEnrollmentSaving(true);setError("");setNotice("");
+  try{
+   const response=await fetch("/api/school/enrollments/"+enrollment.id,{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({status:"WITHDRAWN"})});
+   const result=await response.json() as ApiError;if(!response.ok)throw new Error(result.error??"Retrait de la classe impossible.");
+   await loadEnrollmentData(selected);setNotice("Affectation retirée. Le dossier de l’élève et l’historique sont conservés.");
+  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de retrait.");}
+  finally{setEnrollmentSaving(false);}
+ }
  async function openStudent(student:Student){
   setSelected(student);setEditFirst(student.firstName);setEditLast(student.lastName);setEditDob(student.dateOfBirth?student.dateOfBirth.slice(0,10):"");setEditCampus(student.campusId??"");setGuardians([]);setError("");
+  void loadEnrollmentData(student);
   try{const response=await fetch(`/api/school/students/${student.id}/guardians`,{credentials:"same-origin",cache:"no-store"});const result=await response.json() as {guardians?:Guardian[]}&ApiError;if(!response.ok)throw new Error(result.error??"Accès aux responsables refusé.");setGuardians(result.guardians??[]);}
   catch(cause){setError(cause instanceof Error?cause.message:"Impossible de charger les responsables.");}
  }
@@ -207,6 +258,28 @@ export function StudentManager(){
      </form>
      <button className="secondary-button" type="button" onClick={()=>void archiveStudent()} disabled={archiving||saving||!isOnline} aria-label={"Archiver "+selected.firstName+" "+selected.lastName}>{archiving?"Archivage…":"Archiver le dossier"}</button>
      {!isOnline?<p className="campus-empty">Connectez-vous pour archiver ce dossier.</p>:null}
+    </section>:null}
+    {selected?<section className="panel student-create-panel">
+     <div className="panel-head"><h3>Inscription et affectation</h3><span>{academicYear?.name??"Aucune année active"}</span></div>
+     {loadingEnrollments?<p className="campus-empty">Chargement des affectations…</p>:<>
+      {academicYear?<>
+       {enrollmentHistory.find(item=>item.status==="ACTIVE"&&item.academicYearId===academicYear.id)?<p className="campus-message success">Classe actuelle : <strong>{enrollmentHistory.find(item=>item.status==="ACTIVE"&&item.academicYearId===academicYear.id)?.className}</strong></p>:<p className="campus-empty">Aucune classe attribuée pour l’année active.</p>}
+       <div className="student-form">
+        <label htmlFor="student-class-choice">{enrollmentHistory.some(item=>item.status==="ACTIVE"&&item.academicYearId===academicYear.id)?"Changer de classe":"Affecter à une classe"}</label>
+        <select id="student-class-choice" value={classChoice} onChange={e=>setClassChoice(e.target.value)}>
+         <option value="">Sélectionner une classe</option>
+         {classOptions.filter(item=>item.id!==enrollmentHistory.find(enrollment=>enrollment.status==="ACTIVE"&&enrollment.academicYearId===academicYear.id)?.schoolClassId).map(item=><option key={item.id} value={item.id} disabled={item.capacity!==null&&item.enrolledCount>=item.capacity}>{item.name} · {item.gradeLevel} ({item.enrolledCount}{item.capacity!==null?"/"+item.capacity:""} élèves)</option>)}
+        </select>
+        <button className="primary-button" type="button" onClick={()=>void saveEnrollment()} disabled={!classChoice||enrollmentSaving}>{enrollmentSaving?"Enregistrement…":"＋ Enregistrer l’affectation"}</button>
+       </div>
+      </>:<p className="campus-empty">Activez une année scolaire avant d’affecter les élèves à une classe.</p>}
+      <div className="guardian-row"><strong>Historique des affectations</strong></div>
+      {enrollmentHistory.length===0?<p className="campus-empty">Aucune affectation antérieure.</p>:enrollmentHistory.map(item=><div className="guardian-row" key={item.id}>
+       <strong>{item.className}</strong><small>{item.academicYearName} · {item.status==="ACTIVE"?"Active":"Retirée"}</small>
+       <small>Inscription : {new Date(item.enrolledAt).toLocaleDateString("fr-FR")}{item.withdrawnAt?" · Retrait : "+new Date(item.withdrawnAt).toLocaleDateString("fr-FR"):""}</small>
+       {item.status==="ACTIVE"?<button className="secondary-button" type="button" onClick={()=>void withdrawStudentEnrollment(item)} disabled={enrollmentSaving}>Retirer de cette classe</button>:null}
+      </div>)}
+     </>}
     </section>:null}
     <section className="panel guardian-panel">
      <div className="panel-head"><h3>Responsables légaux</h3><span>{selected?selected.firstName+" "+selected.lastName:"Sélectionnez un élève"}</span></div>
