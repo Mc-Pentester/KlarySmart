@@ -173,7 +173,8 @@ export function StudentManager(){
   if(!selected||archiving)return;
   if(!navigator.onLine){setError("L’archivage nécessite une connexion Internet. Réessayez lorsque l’établissement sera en ligne.");return;}
   const label=selected.lastName+", "+selected.firstName;
-  if(!window.confirm("Archiver le dossier de "+label+" ?\n\nLe dossier sera retiré du registre actif, sans supprimer définitivement ses données scolaires."))return;
+  const archiveConfirmation="Archiver le dossier de "+label+" ? "+String.fromCharCode(10,10)+"Le dossier sera retiré du registre actif, sans supprimer définitivement ses données scolaires.";
+  if(!window.confirm(archiveConfirmation))return;
   setArchiving(true);setError("");setNotice("");
   try{
    const response=await fetch(`/api/school/students/${selected.id}`,{method:"DELETE",credentials:"same-origin",headers:{Accept:"application/json"}});
