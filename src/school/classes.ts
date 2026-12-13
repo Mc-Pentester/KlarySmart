@@ -5,9 +5,7 @@ import { requirePermissions } from "../auth/permissions.js";
 
 type Obj=Record<string,unknown>;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const EDUCATION_STAGES=["PRESCHOOL","FUNDAMENTAL_1","FUNDAMENTAL_2","FUNDAMENTAL_3","SECONDARY","OTHER"] as const;
-const GRADE_LEVELS:Record<string,readonly string[]>={PRESCHOOL:["Petite section","Moyenne section","Grande section"],FUNDAMENTAL_1:["1ère AF","2ème AF","3ème AF","4ème AF"],FUNDAMENTAL_2:["5ème AF","6ème AF"],FUNDAMENTAL_3:["7ème AF","8ème AF","9ème AF"],SECONDARY:["NS1","NS2","NS3","NS4"]};
-function validGradeForStage(stage:string,grade:string):boolean{return stage==="OTHER" ? grade.trim().length>0 : (GRADE_LEVELS[stage]??[]).includes(grade);}
+function validEducationClassification(stage:string,grade:string):boolean{return stage.trim().length>0&&stage.trim().length<=30&&grade.trim().length>0&&grade.trim().length<=40;}
 function json(status:number,body:unknown):Response{return new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});}
 async function body(request:Request):Promise<Obj|null>{
  if(!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("Content-Type")??"")||!request.body)return null;
@@ -57,8 +55,9 @@ const listClasses:TenantRoute=async(r,c,tx)=>{
  const params=new URL(r.url).searchParams;const year=params.get("academicYearId");if(year&&!UUID.test(year))return json(400,{error:"Année scolaire invalide."});
  const pageRaw=Number(params.get("page")??"1"),limitRaw=Number(params.get("limit")??"20");
  const page=Number.isInteger(pageRaw)?Math.max(1,Math.min(100000,pageRaw)):1,limit=Number.isInteger(limitRaw)?Math.max(1,Math.min(1000,limitRaw)):20;
- const search=(params.get("search")??"").trim().slice(0,100),stage=params.get("educationStage");
- if(stage&&!EDUCATION_STAGES.includes(stage as typeof EDUCATION_STAGES[number]))return json(400,{error:"Niveau scolaire invalide."});
+ const search=(params.get("search")??"").trim().slice(0,100),stage=params.get("educationStage"),grade=params.get("gradeLevel");
+ if(stage&&(stage.trim().length===0||stage.length>30))return json(400,{error:"Cycle ou niveau invalide."});
+ if(grade&&(grade.trim().length===0||grade.length>40))return json(400,{error:"Année d’étude invalide."});
  const rows=await tx.$queryRaw<unknown[]> `
  SELECT cl."id",cl."name",cl."code",cl."educationStage",cl."gradeLevel",cl."capacity",cl."campusId",cp."name" AS "campusName",cl."academicYearId",ay."name" AS "academicYearName",
  (SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE') AS "enrolledCount"
@@ -66,11 +65,13 @@ const listClasses:TenantRoute=async(r,c,tx)=>{
  LEFT JOIN public."Campus" cp ON cp."organizationId"=cl."organizationId" AND cp."id"=cl."campusId"
  WHERE cl."organizationId"=${c.organizationId}::uuid AND (${year}::uuid IS NULL OR cl."academicYearId"=${year}::uuid)
  AND (${stage}::text IS NULL OR cl."educationStage"=${stage})
+ AND (${grade}::text IS NULL OR cl."gradeLevel"=${grade})
  AND (${search}='' OR cl."name" ILIKE '%'||${search}||'%' OR cl."code" ILIKE '%'||${search}||'%' OR cl."gradeLevel" ILIKE '%'||${search}||'%')
  ORDER BY ay."startsOn" DESC,cl."educationStage",cl."gradeLevel",cl."name" LIMIT ${limit} OFFSET ${(page-1)*limit}`;
  const totals=await tx.$queryRaw<Array<{count:number}>>`SELECT count(*)::int AS "count" FROM public."SchoolClass" cl
  WHERE cl."organizationId"=${c.organizationId}::uuid AND (${year}::uuid IS NULL OR cl."academicYearId"=${year}::uuid)
  AND (${stage}::text IS NULL OR cl."educationStage"=${stage})
+ AND (${grade}::text IS NULL OR cl."gradeLevel"=${grade})
  AND (${search}='' OR cl."name" ILIKE '%'||${search}||'%' OR cl."code" ILIKE '%'||${search}||'%' OR cl."gradeLevel" ILIKE '%'||${search}||'%')`;
  return json(200,{classes:rows,total:totals[0]?.count??0,page,limit});};
 const createClass:TenantRoute=async(r,c,tx)=>{
@@ -79,7 +80,7 @@ const createClass:TenantRoute=async(r,c,tx)=>{
  const year=b.academicYearId;const campus=b.campusId===undefined||b.campusId===null||b.campusId===""?null:b.campusId;
  const stage=typeof b.educationStage==="string"?b.educationStage:"";
  const name=typeof b.name==="string"?b.name.trim():"";const code=typeof b.code==="string"?b.code.trim().toUpperCase():"";const grade=typeof b.gradeLevel==="string"?b.gradeLevel.trim():"";const cap=b.capacity===undefined||b.capacity===null||b.capacity===""?null:b.capacity;
- if(typeof year!=="string"||!UUID.test(year)||!EDUCATION_STAGES.includes(stage as typeof EDUCATION_STAGES[number])||!validGradeForStage(stage,grade)||(campus!==null&&(typeof campus!=="string"||!UUID.test(campus)))||name.length<1||name.length>100||!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code)||grade.length<1||grade.length>40||(cap!==null&&(!Number.isInteger(cap)||Number(cap)<1||Number(cap)>5000)))return json(400,{error:"Nom, code, niveau, capacité ou rattachement invalide."});
+ if(typeof year!=="string"||!UUID.test(year)||!validEducationClassification(stage,grade)||(campus!==null&&(typeof campus!=="string"||!UUID.test(campus)))||name.length<1||name.length>100||!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code)||grade.length<1||grade.length>40||(cap!==null&&(!Number.isInteger(cap)||Number(cap)<1||Number(cap)>5000)))return json(400,{error:"Nom, code, niveau, capacité ou rattachement invalide."});
  const years=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."AcademicYear" WHERE "id"=${year}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' FOR SHARE`;
  if(!years.length)return json(409,{error:"L'année scolaire est introuvable ou clôturée."});
  if(campus!==null){const campuses=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Campus" WHERE "id"=${campus}::uuid AND "organizationId"=${c.organizationId}::uuid`;if(!campuses.length)return json(400,{error:"Campus non valide pour cet établissement."});}
@@ -91,13 +92,13 @@ const updateClass:TenantRoute=async(r,c,tx)=>{
  const id=idFrom(r,"classes");if(!id)return json(400,{error:"Identifiant de classe invalide."});
  const b=await body(r);const allowed=["name","gradeLevel","educationStage","capacity","campusId"];if(!b||!Object.keys(b).length||Object.keys(b).some(k=>!allowed.includes(k)))return json(400,{error:"Données de modification invalides."});
  const name=b.name===undefined?null:typeof b.name==="string"?b.name.trim():"";const grade=b.gradeLevel===undefined?null:typeof b.gradeLevel==="string"?b.gradeLevel.trim():"";const stage=b.educationStage===undefined?undefined:typeof b.educationStage==="string"?b.educationStage:"";const cap=b.capacity===undefined?undefined:b.capacity===null||b.capacity===""?null:b.capacity;const campus=b.campusId===undefined?undefined:b.campusId===null||b.campusId===""?null:b.campusId;
- if(name===""||(name!==null&&name!==undefined&&name.length>100)||(stage!==undefined&&!EDUCATION_STAGES.includes(stage as typeof EDUCATION_STAGES[number]))||grade===""||(grade!==null&&grade!==undefined&&grade.length>40)||(cap!==undefined&&cap!==null&&(!Number.isInteger(cap)||Number(cap)<1||Number(cap)>5000))||(campus!==undefined&&campus!==null&&(typeof campus!=="string"||!UUID.test(campus))))return json(400,{error:"Valeurs de classe invalides."});
+ if(name===""||(name!==null&&name!==undefined&&name.length>100)||(stage!==undefined&&(stage.trim().length===0||stage.length>30))||grade===""||(grade!==null&&grade!==undefined&&grade.length>40)||(cap!==undefined&&cap!==null&&(!Number.isInteger(cap)||Number(cap)<1||Number(cap)>5000))||(campus!==undefined&&campus!==null&&(typeof campus!=="string"||!UUID.test(campus))))return json(400,{error:"Valeurs de classe invalides."});
  const locked=await tx.$queryRaw<Array<{id:string;enrolledCount:number;educationStage:string;gradeLevel:string}>> `
  SELECT cl."id",cl."educationStage",cl."gradeLevel",(SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE') AS "enrolledCount"
  FROM public."SchoolClass" cl WHERE cl."id"=${id}::uuid AND cl."organizationId"=${c.organizationId}::uuid FOR UPDATE OF cl`;
  if(!locked.length)return json(404,{error:"Classe introuvable."});
  const effectiveStage=stage??locked[0].educationStage,effectiveGrade=grade??locked[0].gradeLevel;
- if((stage!==undefined||b.gradeLevel!==undefined)&&!validGradeForStage(effectiveStage,effectiveGrade))return json(400,{error:"L'année d'étude ne correspond pas au cycle sélectionné."});
+ if((stage!==undefined||b.gradeLevel!==undefined)&&!validEducationClassification(effectiveStage,effectiveGrade))return json(400,{error:"L'année d'étude ne correspond pas au cycle sélectionné."});
  if(cap!==undefined&&cap!==null&&Number(cap)<locked[0].enrolledCount)return json(409,{error:"La capacité ne peut pas être inférieure à l'effectif actuel ("+locked[0].enrolledCount+")."});
  if(campus){const cp=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Campus" WHERE "id"=${campus}::uuid AND "organizationId"=${c.organizationId}::uuid`;if(!cp.length)return json(400,{error:"Campus non valide."});}
  const rows=await tx.$queryRaw<unknown[]> `UPDATE public."SchoolClass" SET "name"=COALESCE(${name},"name"),"gradeLevel"=COALESCE(${grade},"gradeLevel"),"educationStage"=COALESCE(${stage??null},"educationStage"),"capacity"=CASE WHEN ${cap!==undefined} THEN ${cap??null}::int ELSE "capacity" END,"campusId"=CASE WHEN ${campus!==undefined} THEN ${campus??null}::uuid ELSE "campusId" END,"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid RETURNING "id","name","code","educationStage","gradeLevel","capacity","campusId","academicYearId"`;
