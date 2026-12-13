@@ -24,10 +24,11 @@ function fixture(options:{allowed?:boolean;duplicate?:boolean;missingStudent?:bo
   if(sql.includes('UPDATE public."Student"'))return [{...student,syncVersion:2}] as T;
   if(sql.includes('FROM public."Student" s')&&sql.includes("count(*)"))return [{count:1}] as T;
   if(sql.includes('FROM public."Student" s'))return [student] as T;
+  if(sql.includes('FROM public."StudentGuardian" sg JOIN public."Student" s'))return [{id:"50000000-0000-4000-8000-000000000001"}] as T;
   if(sql.includes('FROM public."StudentGuardian"'))return [] as T;
   if(sql.includes('SELECT "id" FROM public."Student"'))return (options.missingStudent?[]:[{id:student.id}]) as T;
   if(sql.includes('SELECT g."id" FROM public."Guardian" g'))return [{id:"50000000-0000-4000-8000-000000000001"}] as T;
-  if(sql.includes('UPDATE public."StudentGuardian"')&&sql.includes('RETURNING "relationship"'))return [{relationship:"Mère",isPrimary:true}] as T;
+  if(sql.includes('UPDATE public."StudentGuardian"')&&sql.includes('RETURNING "relationship"'))return [{relationship:"Mère",isPrimary:true,isLegalGuardian:true,hasCustody:true,canPickup:true,isEmergencyContact:true,emergencyPriority:1}] as T;
   if(sql.includes('DELETE FROM public."StudentGuardian"'))return [{guardianId:"50000000-0000-4000-8000-000000000001"}] as T;
   if(sql.includes('SELECT pg_advisory_xact_lock')||sql.includes('UPDATE public."StudentGuardian"')||sql.includes('UPDATE public."Guardian" SET')||sql.includes('INSERT INTO public."Guardian"')||sql.includes('INSERT INTO public."StudentGuardian"'))return [] as T;
   throw new Error("Unexpected SQL: "+sql);
@@ -75,13 +76,21 @@ test("missing student permission prevents student data queries",async()=>{
  const f=fixture({allowed:false});const response=await f.handlers.list(request("GET"));
  assert.equal(response.status,403);assert.equal(f.queries.some(q=>q.includes('FROM public."Student" s')),false);
 });
-test("guardian creation requires a same-tenant student and writes tenant-bound links",async()=>{
+test("guardian creation persists per-student authorizations and audit metadata",async()=>{
  const f=fixture();const url="https://school.example.test/api/school/students/"+student.id+"/guardians";
- const response=await f.handlers.createGuardian(request("POST",url,{firstName:"Marie",lastName:"Pierre",relationship:"Mère",phone:"+50912345678",isPrimary:true}));
+ const response=await f.handlers.createGuardian(request("POST",url,{firstName:"Marie",lastName:"Pierre",relationship:"Mère",phone:"+50912345678",isPrimary:true,isLegalGuardian:true,hasCustody:true,canPickup:true,isEmergencyContact:true,emergencyPriority:1}));
  assert.equal(response.status,201);
  const guardian=f.queries.findIndex(q=>q.includes('INSERT INTO public."Guardian"'));
  const link=f.queries.findIndex(q=>q.includes('INSERT INTO public."StudentGuardian"'));
  assert.ok(f.values[guardian].includes(principal.organizationId));assert.ok(f.values[link].includes(principal.organizationId));
+ assert.match(f.queries[link],/"isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority"/);
+ assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));
+});
+
+test("emergency contact priority is required and bounded",async()=>{
+ const f=fixture();const url="https://school.example.test/api/school/students/"+student.id+"/guardians";
+ const response=await f.handlers.createGuardian(request("POST",url,{firstName:"Marie",lastName:"Pierre",relationship:"Mère",isEmergencyContact:true}));
+ assert.equal(response.status,400);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')),false);
 });
 test("guardian cannot be attached to a student outside the authenticated tenant",async()=>{
  const f=fixture({missingStudent:true});const url="https://school.example.test/api/school/students/"+student.id+"/guardians";
@@ -101,17 +110,17 @@ test("setting a new primary guardian demotes the previous primary under a per-st
  assert.ok(f.values[demote].includes(student.id));
 });
 
-test("guardian update is tenant-linked and demotes previous primary under lock",async()=>{
+test("guardian authorization update is limited to the student link and demotes the previous primary under lock",async()=>{
  const f=fixture();const guardianId="50000000-0000-4000-8000-000000000001";
  const url="https://school.example.test/api/school/students/"+student.id+"/guardians/"+guardianId;
- const response=await f.handlers.updateGuardian(request("PATCH",url,{firstName:"Marie",lastName:"Pierre",relationship:"Mère",phone:"+50912345678",email:"marie@example.test",isPrimary:true}));
+ const response=await f.handlers.updateGuardian(request("PATCH",url,{relationship:"Mère",isPrimary:true,isLegalGuardian:true,hasCustody:true,canPickup:true,isEmergencyContact:true,emergencyPriority:1}));
  assert.equal(response.status,200);
  const lock=f.queries.findIndex(q=>q.includes("pg_advisory_xact_lock"));
  const demote=f.queries.findIndex(q=>q.includes('UPDATE public."StudentGuardian"')&&q.includes('"isPrimary"=false'));
- const update=f.queries.findIndex(q=>q.includes('UPDATE public."Guardian" SET'));
- const link=f.queries.findIndex(q=>q.includes('RETURNING "relationship","isPrimary"'));
- assert.ok(lock>=0&&demote>lock&&update>demote&&link>update);
- assert.ok(f.values[update].includes(principal.organizationId));
+ const link=f.queries.findIndex(q=>q.includes('RETURNING "relationship","isPrimary","isLegalGuardian"'));
+ assert.ok(lock>=0&&demote>lock&&link>demote);
+ assert.equal(f.queries.some(q=>q.includes('UPDATE public."Guardian" SET')),false);
+ assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));
 });
 test("removing a guardian deletes only the student link, never the tenant guardian record",async()=>{
  const f=fixture();const guardianId="50000000-0000-4000-8000-000000000001";

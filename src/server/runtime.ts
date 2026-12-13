@@ -7,6 +7,7 @@ import { PrismaAuthRepository } from "../auth/prisma-repository.js";
 import { PostgresLoginRateLimiter } from "../auth/postgres-rate-limiter.js";
 import { createCampusRouteHandlers } from "../school/campuses.js";
 import { createStudentRouteHandlers } from "../school/students.js";
+import { createGuardianRegistryHandlers } from "../school/guardians.js";
 import { createClassRouteHandlers } from "../school/classes.js";
 import { createAccessControlHandlers } from "../school/access-control.js";
 import { createInitialSchoolOnboardingHandler } from "../school/onboarding-http.js";
@@ -46,6 +47,7 @@ function createRuntime() {
   const authPrisma = new PrismaClient({ datasources: { db: { url: authDatabaseUrl } } });
   const authService = new AuthService(new PrismaAuthRepository(authPrisma), new PostgresLoginRateLimiter(authPrisma));
   const students = createStudentRouteHandlers(authService, runtimePrisma);
+  const guardians = createGuardianRegistryHandlers(authService, runtimePrisma);
   const classes = createClassRouteHandlers(authService, runtimePrisma);
   const access = createAccessControlHandlers(authService, runtimePrisma);
   const attendance = createAttendanceRouteHandlers(authService, runtimePrisma);
@@ -72,6 +74,7 @@ function createRuntime() {
     authHttpHandler: createAuthHttpHandler(authService, { allowedOrigins }),
     campus: createCampusRouteHandlers(authService, runtimePrisma),
     students,
+    guardians,
     classes,
     access,
     attendance,
@@ -125,6 +128,10 @@ export function handleStudentGuardiansList(request: Request): Promise<Response> 
 export function handleStudentGuardianCreate(request: Request): Promise<Response> { return getRuntime().students.createGuardian(request); }
 export function handleStudentGuardianUpdate(request: Request): Promise<Response> { return getRuntime().students.updateGuardian(request); }
 export function handleStudentGuardianRemove(request: Request): Promise<Response> { return getRuntime().students.removeGuardian(request); }
+export function handleGuardianRegistryList(request: Request): Promise<Response> { return getRuntime().guardians.list(request); }
+export function handleGuardianRegistryCreate(request: Request): Promise<Response> { return getRuntime().guardians.create(request); }
+export function handleGuardianRegistryUpdate(request: Request): Promise<Response> { return getRuntime().guardians.update(request); }
+export function handleGuardianRegistryAttach(request: Request): Promise<Response> { return getRuntime().guardians.attach(request); }
 
 export async function requireServerSession(): Promise<void> {
   const requestHeaders = await headers();

@@ -6,7 +6,7 @@ import { createScopedPwaSyncClient, type PwaSyncClient, type LocalStudent } from
 
 type Campus={id:string;name:string;code:string};
 type Student=LocalStudent & {campusName?:string|null};
-type Guardian={id:string;firstName:string;lastName:string;phone:string|null;email:string|null;relationship:string;isPrimary:boolean};
+type Guardian={id:string;firstName:string;lastName:string;phone:string|null;email:string|null;relationship:string;isPrimary:boolean;isLegalGuardian:boolean;hasCustody:boolean;canPickup:boolean;isEmergencyContact:boolean;emergencyPriority:number|null};
 type ApiError={error?:string};
 type AcademicYear={id:string;name:string;status:string};
 type SchoolClass={id:string;name:string;code:string;gradeLevel:string;capacity:number|null;enrolledCount:number;academicYearId:string;academicYearName:string};
@@ -24,7 +24,9 @@ export function StudentManager(){
  const [page,setPage]=useState(1);const [total,setTotal]=useState(0);const limit=20;
  const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [archiving,setArchiving]=useState(false);const [isOnline,setIsOnline]=useState(true);const [error,setError]=useState("");const [notice,setNotice]=useState("");
  const [admissionNumber,setAdmissionNumber]=useState("");const [firstName,setFirstName]=useState("");const [lastName,setLastName]=useState("");const [dateOfBirth,setDateOfBirth]=useState("");const [newCampus,setNewCampus]=useState("");
- const [editingGuardian,setEditingGuardian]=useState<Guardian|null>(null);const [editGuardianFirst,setEditGuardianFirst]=useState("");const [editGuardianLast,setEditGuardianLast]=useState("");const [editGuardianRelationship,setEditGuardianRelationship]=useState("Parent");const [editGuardianPhone,setEditGuardianPhone]=useState("");const [editGuardianEmail,setEditGuardianEmail]=useState("");const [editGuardianPrimary,setEditGuardianPrimary]=useState(false);
+ const [editingGuardian,setEditingGuardian]=useState<Guardian|null>(null);
+ const [editLegal,setEditLegal]=useState(false);const [editCustody,setEditCustody]=useState(false);const [editPickup,setEditPickup]=useState(false);const [editEmergency,setEditEmergency]=useState(false);const [editEmergencyPriority,setEditEmergencyPriority]=useState("1");
+ const [newLegal,setNewLegal]=useState(false);const [newCustody,setNewCustody]=useState(false);const [newPickup,setNewPickup]=useState(false);const [newEmergency,setNewEmergency]=useState(false);const [newEmergencyPriority,setNewEmergencyPriority]=useState("1");const [editGuardianFirst,setEditGuardianFirst]=useState("");const [editGuardianLast,setEditGuardianLast]=useState("");const [editGuardianRelationship,setEditGuardianRelationship]=useState("Parent");const [editGuardianPhone,setEditGuardianPhone]=useState("");const [editGuardianEmail,setEditGuardianEmail]=useState("");const [editGuardianPrimary,setEditGuardianPrimary]=useState(false);
  const [guardianFirst,setGuardianFirst]=useState("");const [guardianLast,setGuardianLast]=useState("");const [relationship,setRelationship]=useState("Parent");const [phone,setPhone]=useState("");const [email,setEmail]=useState("");const [primary,setPrimary]=useState(true);
 
  useEffect(()=>{const update=()=>setIsOnline(navigator.onLine);update();window.addEventListener("online",update);window.addEventListener("offline",update);return()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};},[]);
@@ -171,7 +173,8 @@ export function StudentManager(){
   if(!selected||archiving)return;
   if(!navigator.onLine){setError("L’archivage nécessite une connexion Internet. Réessayez lorsque l’établissement sera en ligne.");return;}
   const label=selected.lastName+", "+selected.firstName;
-  if(!window.confirm("Archiver le dossier de "+label+" ?\n\nLe dossier sera retiré du registre actif, sans supprimer définitivement ses données scolaires."))return;
+  const archiveConfirmation="Archiver le dossier de "+label+" ? "+String.fromCharCode(10,10)+"Le dossier sera retiré du registre actif, sans supprimer définitivement ses données scolaires.";
+  if(!window.confirm(archiveConfirmation))return;
   setArchiving(true);setError("");setNotice("");
   try{
    const response=await fetch(`/api/school/students/${selected.id}`,{method:"DELETE",credentials:"same-origin",headers:{Accept:"application/json"}});
@@ -185,17 +188,17 @@ export function StudentManager(){
   finally{setArchiving(false);}
  }
  async function beginEditGuardian(guardian:Guardian){
-  setEditingGuardian(guardian);setEditGuardianFirst(guardian.firstName);setEditGuardianLast(guardian.lastName);
-  setEditGuardianRelationship(guardian.relationship);setEditGuardianPhone(guardian.phone??"");setEditGuardianEmail(guardian.email??"");setEditGuardianPrimary(guardian.isPrimary);
+  setEditingGuardian(guardian);setEditGuardianRelationship(guardian.relationship);setEditGuardianPrimary(guardian.isPrimary);
+  setEditLegal(guardian.isLegalGuardian);setEditCustody(guardian.hasCustody);setEditPickup(guardian.canPickup);setEditEmergency(guardian.isEmergencyContact);setEditEmergencyPriority(String(guardian.emergencyPriority??1));
  }
  async function saveGuardian(event:FormEvent<HTMLFormElement>){
   event.preventDefault();if(!selected||!editingGuardian)return;setSaving(true);setError("");setNotice("");
   try{
-   const response=await fetch(`/api/school/students/${selected.id}/guardians/${editingGuardian.id}`,{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({firstName:editGuardianFirst,lastName:editGuardianLast,relationship:editGuardianRelationship,phone:editGuardianPhone,email:editGuardianEmail,isPrimary:editGuardianPrimary})});
-   const result=await response.json() as ApiError;if(!response.ok)throw new Error(result.error??"Modification du responsable impossible.");
+   const response=await fetch(`/api/school/students/${selected.id}/guardians/${editingGuardian.id}`,{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({relationship:editGuardianRelationship,isPrimary:editGuardianPrimary,isLegalGuardian:editLegal,hasCustody:editCustody,canPickup:editPickup,isEmergencyContact:editEmergency,emergencyPriority:editEmergency?Number(editEmergencyPriority):null})});
+   const result=await response.json() as ApiError;if(!response.ok)throw new Error(result.error??"Modification des autorisations impossible.");
    const refreshed=await fetch(`/api/school/students/${selected.id}/guardians`,{credentials:"same-origin",cache:"no-store"});
    const list=await refreshed.json() as {guardians?:Guardian[]}&ApiError;if(!refreshed.ok)throw new Error(list.error??"Actualisation des responsables impossible.");
-   setGuardians(list.guardians??[]);setEditingGuardian(null);setNotice("Responsable mis à jour.");
+   setGuardians(list.guardians??[]);setEditingGuardian(null);setNotice("Autorisations individuelles mises à jour.");
   }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de modification.");}
   finally{setSaving(false);}
  }
@@ -214,9 +217,9 @@ export function StudentManager(){
  async function addGuardian(event:FormEvent<HTMLFormElement>){
   event.preventDefault();if(!selected)return;setSaving(true);setError("");setNotice("");
   try{
-   const response=await fetch(`/api/school/students/${selected.id}/guardians`,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({firstName:guardianFirst,lastName:guardianLast,relationship,phone,email,isPrimary:primary})});
+   const response=await fetch(`/api/school/students/${selected.id}/guardians`,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({firstName:guardianFirst,lastName:guardianLast,relationship,phone,email,isPrimary:primary,isLegalGuardian:newLegal,hasCustody:newCustody,canPickup:newPickup,isEmergencyContact:newEmergency,emergencyPriority:newEmergency?Number(newEmergencyPriority):null})});
    const result=await response.json() as {guardian?:Guardian}&ApiError;if(!response.ok)throw new Error(result.error??"Ajout du responsable impossible.");
-   setGuardians(current=>[...current,result.guardian!]);setGuardianFirst("");setGuardianLast("");setPhone("");setEmail("");setNotice("Responsable ajouté."); 
+   setGuardians(current=>[...current,result.guardian!]);setGuardianFirst("");setGuardianLast("");setPhone("");setEmail("");setPrimary(true);setNewLegal(false);setNewCustody(false);setNewPickup(false);setNewEmergency(false);setNewEmergencyPriority("1");setNotice("Responsable ajouté avec ses autorisations individuelles."); 
   }catch(cause){setError(cause instanceof Error?cause.message:"Erreur d’ajout.");}
   finally{setSaving(false);}
  }
@@ -284,14 +287,18 @@ export function StudentManager(){
     <section className="panel guardian-panel">
      <div className="panel-head"><h3>Responsables légaux</h3><span>{selected?selected.firstName+" "+selected.lastName:"Sélectionnez un élève"}</span></div>
      {!selected?<p className="campus-empty">Sélectionnez un élève dans le registre pour consulter ou ajouter ses responsables.</p>:<>
-      {guardians.length===0?<p className="campus-empty">Aucun responsable enregistré.</p>:guardians.map(g=><div className="guardian-row" key={g.id}><strong>{g.lastName}, {g.firstName}</strong><small>{g.relationship}{g.isPrimary?" · Principal":""}</small><small>{g.phone??g.email??"Aucun contact"}</small><div className="guardian-actions"><button type="button" className="secondary-button" onClick={()=>beginEditGuardian(g)} disabled={saving}>Modifier</button><button type="button" className="secondary-button" onClick={()=>void removeGuardian(g)} disabled={saving}>Retirer du dossier</button></div></div>)}
+      {guardians.length===0?<p className="campus-empty">Aucun responsable enregistré.</p>:guardians.map(g=><div className="guardian-row" key={g.id}><strong>{g.lastName}, {g.firstName}</strong><small>{g.relationship}{g.isPrimary?" · Principal":""}</small><small>{g.phone??g.email??"Aucun contact"}</small><small>{[g.isLegalGuardian?"Autorité légale":"",g.hasCustody?"Garde":"",g.canPickup?"Récupération autorisée":"",g.isEmergencyContact?"Urgence · priorité "+(g.emergencyPriority??"—"):""].filter(Boolean).join(" · ")||"Aucune autorisation particulière"}</small><div className="guardian-actions"><button type="button" className="secondary-button" onClick={()=>beginEditGuardian(g)} disabled={saving}>Modifier</button><button type="button" className="secondary-button" onClick={()=>void removeGuardian(g)} disabled={saving}>Retirer du dossier</button></div></div>)}
       {editingGuardian?<form className="student-form guardian-form" onSubmit={saveGuardian}>
-       <p className="guardian-form-title">Modifier le responsable</p>
-       <div className="student-form-two"><div><label htmlFor="edit-guardian-first">Prénom</label><input id="edit-guardian-first" required maxLength={100} value={editGuardianFirst} onChange={e=>setEditGuardianFirst(e.target.value)}/></div><div><label htmlFor="edit-guardian-last">Nom</label><input id="edit-guardian-last" required maxLength={100} value={editGuardianLast} onChange={e=>setEditGuardianLast(e.target.value)}/></div></div>
-       <label htmlFor="edit-guardian-relationship">Lien avec l’élève</label><select id="edit-guardian-relationship" value={editGuardianRelationship} onChange={e=>setEditGuardianRelationship(e.target.value)}><option>Parent</option><option>Mère</option><option>Père</option><option>Tuteur légal</option><option>Autre responsable</option></select>
-       <div className="student-form-two"><div><label htmlFor="edit-guardian-phone">Téléphone</label><input id="edit-guardian-phone" type="tel" maxLength={30} value={editGuardianPhone} onChange={e=>setEditGuardianPhone(e.target.value)}/></div><div><label htmlFor="edit-guardian-email">E-mail</label><input id="edit-guardian-email" type="email" maxLength={254} value={editGuardianEmail} onChange={e=>setEditGuardianEmail(e.target.value)}/></div></div>
+       <p className="guardian-form-title">Autorisations de {editingGuardian.firstName} {editingGuardian.lastName} pour cet élève</p>
+       <label htmlFor="edit-guardian-relationship">Relation avec l’élève</label><input id="edit-guardian-relationship" required maxLength={80} value={editGuardianRelationship} onChange={e=>setEditGuardianRelationship(e.target.value)}/>
        <label className="guardian-primary"><input type="checkbox" checked={editGuardianPrimary} onChange={e=>setEditGuardianPrimary(e.target.checked)}/> Responsable principal</label>
-       <div className="student-form-two"><button className="primary-button" type="submit" disabled={saving}>{saving?"Enregistrement…":"Enregistrer"}</button><button className="secondary-button" type="button" onClick={()=>setEditingGuardian(null)} disabled={saving}>Annuler</button></div>
+       <label className="guardian-primary"><input type="checkbox" checked={editLegal} onChange={e=>setEditLegal(e.target.checked)}/> Autorité légale</label>
+       <label className="guardian-primary"><input type="checkbox" checked={editCustody} onChange={e=>setEditCustody(e.target.checked)}/> Détient la garde de l’élève</label>
+       <label className="guardian-primary"><input type="checkbox" checked={editPickup} onChange={e=>setEditPickup(e.target.checked)}/> Autorisé à récupérer l’élève</label>
+       <label className="guardian-primary"><input type="checkbox" checked={editEmergency} onChange={e=>setEditEmergency(e.target.checked)}/> Contact d’urgence</label>
+       {editEmergency?<label htmlFor="edit-emergency-priority">Priorité du contact d’urgence (1 à 20)<input id="edit-emergency-priority" type="number" min="1" max="20" required value={editEmergencyPriority} onChange={e=>setEditEmergencyPriority(e.target.value)}/></label>:null}
+       <p className="campus-empty">Ces autorisations concernent uniquement ce dossier élève. Les coordonnées de la fiche centrale ne sont pas modifiées.</p>
+       <div className="student-form-two"><button className="primary-button" type="submit" disabled={saving}>{saving?"Enregistrement…":"Enregistrer les autorisations"}</button><button className="secondary-button" type="button" onClick={()=>setEditingGuardian(null)} disabled={saving}>Annuler</button></div>
       </form>:null}
       <form className="student-form guardian-form" onSubmit={addGuardian}>
        <p className="guardian-form-title">Ajouter un responsable</p>
@@ -299,6 +306,11 @@ export function StudentManager(){
        <div><label htmlFor="guardian-relationship">Lien avec l’élève</label><select id="guardian-relationship" value={relationship} onChange={e=>setRelationship(e.target.value)}><option>Parent</option><option>Mère</option><option>Père</option><option>Tuteur légal</option><option>Autre responsable</option></select></div>
        <div className="student-form-two"><div><label htmlFor="guardian-phone">Téléphone</label><input id="guardian-phone" type="tel" maxLength={30} value={phone} onChange={e=>setPhone(e.target.value)}/></div><div><label htmlFor="guardian-email">E-mail</label><input id="guardian-email" type="email" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></div></div>
        <label className="guardian-primary"><input type="checkbox" checked={primary} onChange={e=>setPrimary(e.target.checked)}/> Responsable principal</label>
+       <label className="guardian-primary"><input type="checkbox" checked={newLegal} onChange={e=>setNewLegal(e.target.checked)}/> Autorité légale</label>
+       <label className="guardian-primary"><input type="checkbox" checked={newCustody} onChange={e=>setNewCustody(e.target.checked)}/> Détient la garde de l’élève</label>
+       <label className="guardian-primary"><input type="checkbox" checked={newPickup} onChange={e=>setNewPickup(e.target.checked)}/> Autorisé à récupérer l’élève</label>
+       <label className="guardian-primary"><input type="checkbox" checked={newEmergency} onChange={e=>setNewEmergency(e.target.checked)}/> Contact d’urgence</label>
+       {newEmergency?<label htmlFor="new-emergency-priority">Priorité du contact d’urgence (1 à 20)<input id="new-emergency-priority" type="number" min="1" max="20" required value={newEmergencyPriority} onChange={e=>setNewEmergencyPriority(e.target.value)}/></label>:null}
        <button className="primary-button" type="submit" disabled={saving}>{saving?"Enregistrement…":"＋ Ajouter le responsable"}</button>
       </form>
      </>}

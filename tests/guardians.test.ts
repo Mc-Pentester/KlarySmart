@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {createGuardianRegistryHandlers} from "../src/school/guardians.js";
+import type {AuthPrincipal} from "../src/auth/service.js";
+import type {TenantDatabase,TenantTransaction} from "../src/auth/tenant-context.js";
+const principal:AuthPrincipal={userId:"30000000-0000-4000-8000-000000000001",organizationId:"10000000-0000-4000-8000-000000000001",membershipId:"40000000-0000-4000-8000-000000000001",sessionId:"90000000-0000-4000-8000-000000000001"};
+const guardianId="50000000-0000-4000-8000-000000000001",studentId="20000000-0000-4000-8000-000000000001";
+const cookie="__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",origin="https://school.example.test";
+function fixture(granted=1,studentExists=true,duplicate=false){
+ const queries:string[]=[];const values:unknown[][]=[];
+ const tx:TenantTransaction={$queryRaw:async<T>(strings:TemplateStringsArray,...params:unknown[]):Promise<T>=>{
+  const q=strings.join("?");queries.push(q);values.push(params);
+  if(q.includes("set_config"))return [] as T;
+  if(q.includes('FROM public."Membership"')&&q.includes('m."id"'))return [{id:principal.membershipId}] as T;
+  if(q.includes('FROM public."MembershipRole"'))return [{grantedCount:granted}] as T;
+  if(q.includes('FROM public."Guardian"')&&q.includes('count(*)'))return [{count:1}] as T;
+  if(q.includes('FROM public."Guardian"')&&q.includes('GROUP BY g."id"'))return [{id:guardianId,firstName:"Marie",lastName:"Pierre",phone:null,email:null,addressLine1:null,addressLine2:null,city:null,region:null,postalCode:null,countryCode:null,occupation:null,preferredLanguage:null,studentCount:0,students:[]}] as T;
+  if(q.includes('SELECT "id" FROM public."Guardian"'))return [{id:guardianId}] as T;
+  if(q.includes('SELECT "id" FROM public."Student"'))return (studentExists?[{id:studentId}]:[]) as T;
+  if(q.includes('SELECT "guardianId" FROM public."StudentGuardian"'))return (duplicate?[{guardianId}]:[]) as T;
+  if(q.includes('INSERT INTO public."StudentGuardian"'))return (duplicate?[]:[{guardianId}]) as T;
+  if(q.includes('UPDATE public."Guardian"'))return [{id:guardianId}] as T;
+  if(q.includes('INSERT INTO public."Guardian"')||q.includes('INSERT INTO public."AuditEvent"')||q.includes('SELECT pg_advisory_xact_lock')||q.includes('UPDATE public."StudentGuardian"'))return [] as T;
+  throw new Error("Unexpected SQL: "+q);
+ }};
+ const db:TenantDatabase={$transaction:async<T>(cb:(tx:TenantTransaction)=>Promise<T>)=>cb(tx)};
+ return {handlers:createGuardianRegistryHandlers({authenticate:async()=>principal},db),queries,values};
+}
+function req(method:string,path:string,payload?:unknown,requestOrigin=origin){return new Request(origin+path,{method,headers:{Cookie:cookie,...(payload===undefined?{}:{"Content-Type":"application/json",Origin:requestOrigin})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});}
+test("registry listing is tenant-scoped and searches profile fields",async()=>{const f=fixture();const r=await f.handlers.list(req("GET","/api/school/guardians?search=Marie"));assert.equal(r.status,200);assert.equal((await r.json() as {guardians:Array<{id:string}>}).guardians[0].id,guardianId);assert.ok(f.queries.some(q=>q.includes('g."organizationId"=?::uuid')&&q.includes('ILIKE')));});
+test("registry creation accepts optional fields and writes an audit event",async()=>{const f=fixture();const r=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre"}));assert.equal(r.status,201);assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));});
+test("invalid profile and cross-origin mutations are rejected before writes",async()=>{const f=fixture();const bad=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"",lastName:"Pierre"}));assert.equal(bad.status,400);const csrf=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre"},"https://evil.example"));assert.equal(csrf.status,403);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')),false);});
+test("registry mutations require guardian permissions",async()=>{const f=fixture(0);const r=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre"}));assert.equal(r.status,403);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')),false);});
+test("attaching a guardian requires a real student in the same tenant and is audited",async()=>{const f=fixture();const r=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Mother",isLegalGuardian:true,canPickup:true}));assert.equal(r.status,201);assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."StudentGuardian"')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));});
+test("attaching a guardian never creates a parent portal link",async()=>{const f=fixture();const r=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent"}));assert.equal(r.status,201);assert.equal(f.queries.some(q=>q.includes("ParentPortalLink")),false);});
+test("duplicate guardian-student link returns conflict without changing the primary link",async()=>{const f=fixture(1,true,true);const r=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent",isPrimary:true}));assert.equal(r.status,409);assert.equal(f.queries.some(q=>q.includes('UPDATE public."StudentGuardian" SET "isPrimary"=false')),false);});
+test("student outside tenant cannot be attached",async()=>{const f=fixture(1,false);const r=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent"}));assert.equal(r.status,404);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."StudentGuardian"')),false);});
