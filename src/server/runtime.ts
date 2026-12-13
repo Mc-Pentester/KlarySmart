@@ -203,6 +203,7 @@ export function handleFinancePaymentCreate(request: Request): Promise<Response> 
 export function handleFinanceExpenseCreate(request: Request): Promise<Response> { return getRuntime().finance.expenseCreate(request); }
 
 export function handleParentPortalSummary(request: Request): Promise<Response> { return getRuntime().parentPortal.summary(request); }
+export function handleParentPortalUsers(request: Request): Promise<Response> { return getRuntime().parentPortal.portalUsers(request); }
 export function handleParentPortalLink(request: Request): Promise<Response> { return getRuntime().parentPortal.link(request); }
 export function handleParentPortalUnlink(request: Request): Promise<Response> { return getRuntime().parentPortal.unlink(request); }
 

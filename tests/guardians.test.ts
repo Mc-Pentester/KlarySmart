@@ -51,3 +51,18 @@ test("one central guardian can be attached to two siblings without duplicating t
  assert.ok(f.values[inserts[1].i].includes(guardianId));
  assert.equal(f.queries.filter(q=>q.includes('INSERT INTO public."Guardian"')).length,0);
 });
+
+test("central registry attachment preserves a chosen emergency contact priority",async()=>{
+ const f=fixture();
+ const response=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Guardian",isEmergencyContact:true,emergencyPriority:4}));
+ assert.equal(response.status,201);
+ const insert=f.queries.findIndex(q=>q.includes('INSERT INTO public."StudentGuardian"'));
+ assert.ok(insert>=0);
+ assert.ok(f.values[insert].includes(4));
+});
+test("central registry rejects an emergency contact without a valid priority",async()=>{
+ const f=fixture();
+ const response=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Guardian",isEmergencyContact:true,emergencyPriority:21}));
+ assert.equal(response.status,400);
+ assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."StudentGuardian"')),false);
+});

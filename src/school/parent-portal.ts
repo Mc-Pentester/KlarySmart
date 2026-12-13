@@ -56,6 +56,29 @@ const unlinkRoute: TenantRoute = async (request, context, tx) => {
   return json(200, { revoked: true });
 };
 
+const portalUsersRoute: TenantRoute = async (request, context, tx) => {
+  if (request.method !== "GET") return json(405, { error: "Méthode non autorisée." });
+  const guardianId = new URL(request.url).searchParams.get("guardianId");
+  if (!uuid(guardianId)) return json(400, { error: "Identifiant du responsable invalide." });
+  const guardian = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Guardian" WHERE "id"=${guardianId}::uuid AND "organizationId"=${context.organizationId}::uuid`;
+  if (!guardian.length) return json(404, { error: "Responsable introuvable dans cet établissement." });
+  const [eligibleUsers, links] = await Promise.all([
+    tx.$queryRaw<Array<{ userId: string; email: string; displayName: string }>>`
+      SELECT u."id" AS "userId",u."email",u."displayName"
+      FROM public."Membership" m JOIN public."User" u ON u."id"=m."userId"
+      WHERE m."organizationId"=${context.organizationId}::uuid AND m."status"='ACTIVE'
+      ORDER BY u."displayName",u."email"
+    `,
+    tx.$queryRaw<Array<{ userId: string; email: string; displayName: string; status: string; createdAt: Date | string; revokedAt: Date | string | null }>>`
+      SELECT l."userId",u."email",u."displayName",l."status",l."createdAt",l."revokedAt"
+      FROM public."ParentPortalLink" l JOIN public."User" u ON u."id"=l."userId"
+      WHERE l."organizationId"=${context.organizationId}::uuid AND l."guardianId"=${guardianId}::uuid
+      ORDER BY l."createdAt" DESC
+    `,
+  ]);
+  return json(200, { users: eligibleUsers, links });
+};
+
 const summaryRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "GET") return json(405, { error: "Méthode non autorisée." });
   const children = await tx.$queryRaw<Array<{ studentId: string; firstName: string; lastName: string; admissionNumber: string; enrollmentId: string | null; schoolClassId: string | null; academicYearId: string | null; className: string | null; academicYear: string | null }>>`
@@ -63,7 +86,7 @@ const summaryRoute: TenantRoute = async (request, context, tx) => {
       e."id" AS "enrollmentId",e."schoolClassId",e."academicYearId",cl."name" AS "className",ay."name" AS "academicYear"
     FROM public."ParentPortalLink" l
     JOIN public."StudentGuardian" sg ON sg."organizationId"=l."organizationId" AND sg."guardianId"=l."guardianId"
-    JOIN public."Student" s ON s."organizationId"=sg."organizationId" AND s."id"=sg."studentId"
+    JOIN public."Student" s ON s."organizationId"=sg."organizationId" AND s."id"=sg."studentId" AND s."deletedAt" IS NULL
     LEFT JOIN public."StudentEnrollment" e ON e."organizationId"=s."organizationId" AND e."studentId"=s."id" AND e."status"='ACTIVE'
     LEFT JOIN public."AcademicYear" ay ON ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId" AND ay."status"='ACTIVE'
     LEFT JOIN public."SchoolClass" cl ON cl."organizationId"=e."organizationId" AND cl."id"=e."schoolClassId"
@@ -141,6 +164,7 @@ const summaryRoute: TenantRoute = async (request, context, tx) => {
 export function createParentPortalHandlers(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase) {
   return {
     summary: createTenantContextMiddleware(auth, database, summaryRoute),
+    portalUsers: createTenantContextMiddleware(auth, database, requirePermissions(["guardian.update", "user.read"], portalUsersRoute)),
     link: createTenantContextMiddleware(auth, database, requirePermissions(["guardian.update"], linkRoute)),
     unlink: createTenantContextMiddleware(auth, database, requirePermissions(["guardian.update"], unlinkRoute)),
   };
