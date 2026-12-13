@@ -75,13 +75,21 @@ test("missing student permission prevents student data queries",async()=>{
  const f=fixture({allowed:false});const response=await f.handlers.list(request("GET"));
  assert.equal(response.status,403);assert.equal(f.queries.some(q=>q.includes('FROM public."Student" s')),false);
 });
-test("guardian creation requires a same-tenant student and writes tenant-bound links",async()=>{
+test("guardian creation persists per-student authorizations and audit metadata",async()=>{
  const f=fixture();const url="https://school.example.test/api/school/students/"+student.id+"/guardians";
- const response=await f.handlers.createGuardian(request("POST",url,{firstName:"Marie",lastName:"Pierre",relationship:"Mère",phone:"+50912345678",isPrimary:true}));
+ const response=await f.handlers.createGuardian(request("POST",url,{firstName:"Marie",lastName:"Pierre",relationship:"Mère",phone:"+50912345678",isPrimary:true,isLegalGuardian:true,hasCustody:true,canPickup:true,isEmergencyContact:true,emergencyPriority:1}));
  assert.equal(response.status,201);
  const guardian=f.queries.findIndex(q=>q.includes('INSERT INTO public."Guardian"'));
  const link=f.queries.findIndex(q=>q.includes('INSERT INTO public."StudentGuardian"'));
  assert.ok(f.values[guardian].includes(principal.organizationId));assert.ok(f.values[link].includes(principal.organizationId));
+ assert.match(f.queries[link],/"isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority"/);
+ assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));
+});
+
+test("emergency contact priority is required and bounded",async()=>{
+ const f=fixture();const url="https://school.example.test/api/school/students/"+student.id+"/guardians";
+ const response=await f.handlers.createGuardian(request("POST",url,{firstName:"Marie",lastName:"Pierre",relationship:"Mère",isEmergencyContact:true}));
+ assert.equal(response.status,400);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')),false);
 });
 test("guardian cannot be attached to a student outside the authenticated tenant",async()=>{
  const f=fixture({missingStudent:true});const url="https://school.example.test/api/school/students/"+student.id+"/guardians";
