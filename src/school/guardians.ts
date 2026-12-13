@@ -8,7 +8,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 type Guardian = { id:string; firstName:string; lastName:string; phone:string|null; email:string|null; addressLine1:string|null; addressLine2:string|null; city:string|null; region:string|null; postalCode:string|null; countryCode:string|null; occupation:string|null; preferredLanguage:string|null; createdAt:Date|string; updatedAt:Date|string };
 function json(status:number,body:unknown):Response{return new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});}
 function sameOrigin(request:Request):boolean{const origin=request.headers.get("Origin");try{return !!origin&&origin===new URL(origin).origin&&origin===new URL(request.url).origin;}catch{return false;}}
-async function readBody(request:Request):Promise<Body|null>{if(!/^application\\/json(?:\\s*;|\\s*$)/i.test(request.headers.get("content-type")??"")||!request.body)return null;try{const raw=await request.text();if(raw.length>8192)return null;const value:unknown=JSON.parse(raw);return value!==null&&typeof value==="object"&&!Array.isArray(value)?value as Body:null;}catch{return null;}}
+async function readBody(request:Request):Promise<Body|null>{if(!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("content-type")??"")||!request.body)return null;try{const raw=await request.text();if(raw.length>8192)return null;const value:unknown=JSON.parse(raw);return value!==null&&typeof value==="object"&&!Array.isArray(value)?value as Body:null;}catch{return null;}}
 function textField(value:unknown,max:number,required=false):string|null|undefined{if(value===undefined)return undefined;if(value===null||value==="")return required?undefined:null;if(typeof value!=="string")return undefined;const v=value.trim();if((required&&v.length===0)||v.length>max)return undefined;return v||null;}
 function profile(body:Body,partial:boolean):Record<string,string|null>|null{
  const allowed=["firstName","lastName","phone","email","addressLine1","addressLine2","city","region","postalCode","countryCode","occupation","preferredLanguage"];
@@ -16,13 +16,13 @@ function profile(body:Body,partial:boolean):Record<string,string|null>|null{
  const limits:Record<string,number>={firstName:100,lastName:100,phone:30,email:254,addressLine1:160,addressLine2:160,city:100,region:100,postalCode:24,countryCode:2,occupation:120,preferredLanguage:16};
  const result:Record<string,string|null>={};
  for(const [key,max] of Object.entries(limits)){if(partial&&!Object.hasOwn(body,key))continue;if(!partial&&body[key]===undefined&&key!=="firstName"&&key!=="lastName"){result[key]=null;continue;}const value=textField(body[key],max,key==="firstName"||key==="lastName");if(value===undefined)return null;result[key]=value;}
- if(result.email&&(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(result.email)||result.email.length>254))return null;
+ if(result.email&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result.email)||result.email.length>254))return null;
  if(result.countryCode&& !/^[A-Za-z]{2}$/.test(result.countryCode))return null;
  if(result.countryCode)result.countryCode=result.countryCode.toUpperCase();
  if(result.preferredLanguage&&!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(result.preferredLanguage))return null;
  return result;
 }
-function guardianId(request:Request):string|null{const m=new URL(request.url).pathname.match(/\\/guardians\\/([0-9a-f-]{36})(?:\\/students)?$/i);return m&&UUID.test(m[1])?m[1]:null;}
+function guardianId(request:Request):string|null{const m=new URL(request.url).pathname.match(/\/guardians\/([0-9a-f-]{36})(?:\/students)?$/i);return m&&UUID.test(m[1])?m[1]:null;}
 const listRoute:TenantRoute=async(request,context,tx)=>{
  if(request.method!=="GET")return json(405,{error:"Méthode non autorisée."});
  const url=new URL(request.url),search=(url.searchParams.get("search")??"").trim().slice(0,100);
