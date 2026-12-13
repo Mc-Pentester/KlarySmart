@@ -24,7 +24,9 @@ export function StudentManager(){
  const [page,setPage]=useState(1);const [total,setTotal]=useState(0);const limit=20;
  const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [archiving,setArchiving]=useState(false);const [isOnline,setIsOnline]=useState(true);const [error,setError]=useState("");const [notice,setNotice]=useState("");
  const [admissionNumber,setAdmissionNumber]=useState("");const [firstName,setFirstName]=useState("");const [lastName,setLastName]=useState("");const [dateOfBirth,setDateOfBirth]=useState("");const [newCampus,setNewCampus]=useState("");
- const [editingGuardian,setEditingGuardian]=useState<Guardian|null>(null);\n const [editLegal,setEditLegal]=useState(false);const [editCustody,setEditCustody]=useState(false);const [editPickup,setEditPickup]=useState(false);const [editEmergency,setEditEmergency]=useState(false);const [editEmergencyPriority,setEditEmergencyPriority]=useState("1");\n const [newLegal,setNewLegal]=useState(false);const [newCustody,setNewCustody]=useState(false);const [newPickup,setNewPickup]=useState(false);const [newEmergency,setNewEmergency]=useState(false);const [newEmergencyPriority,setNewEmergencyPriority]=useState("1");const [editGuardianFirst,setEditGuardianFirst]=useState("");const [editGuardianLast,setEditGuardianLast]=useState("");const [editGuardianRelationship,setEditGuardianRelationship]=useState("Parent");const [editGuardianPhone,setEditGuardianPhone]=useState("");const [editGuardianEmail,setEditGuardianEmail]=useState("");const [editGuardianPrimary,setEditGuardianPrimary]=useState(false);
+ const [editingGuardian,setEditingGuardian]=useState<Guardian|null>(null);
+ const [editLegal,setEditLegal]=useState(false);const [editCustody,setEditCustody]=useState(false);const [editPickup,setEditPickup]=useState(false);const [editEmergency,setEditEmergency]=useState(false);const [editEmergencyPriority,setEditEmergencyPriority]=useState("1");
+ const [newLegal,setNewLegal]=useState(false);const [newCustody,setNewCustody]=useState(false);const [newPickup,setNewPickup]=useState(false);const [newEmergency,setNewEmergency]=useState(false);const [newEmergencyPriority,setNewEmergencyPriority]=useState("1");const [editGuardianFirst,setEditGuardianFirst]=useState("");const [editGuardianLast,setEditGuardianLast]=useState("");const [editGuardianRelationship,setEditGuardianRelationship]=useState("Parent");const [editGuardianPhone,setEditGuardianPhone]=useState("");const [editGuardianEmail,setEditGuardianEmail]=useState("");const [editGuardianPrimary,setEditGuardianPrimary]=useState(false);
  const [guardianFirst,setGuardianFirst]=useState("");const [guardianLast,setGuardianLast]=useState("");const [relationship,setRelationship]=useState("Parent");const [phone,setPhone]=useState("");const [email,setEmail]=useState("");const [primary,setPrimary]=useState(true);
 
  useEffect(()=>{const update=()=>setIsOnline(navigator.onLine);update();window.addEventListener("online",update);window.addEventListener("offline",update);return()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};},[]);
@@ -171,7 +173,9 @@ export function StudentManager(){
   if(!selected||archiving)return;
   if(!navigator.onLine){setError("L’archivage nécessite une connexion Internet. Réessayez lorsque l’établissement sera en ligne.");return;}
   const label=selected.lastName+", "+selected.firstName;
-  if(!window.confirm("Archiver le dossier de "+label+" ?\n\nLe dossier sera retiré du registre actif, sans supprimer définitivement ses données scolaires."))return;
+  if(!window.confirm("Archiver le dossier de "+label+" ?
+
+Le dossier sera retiré du registre actif, sans supprimer définitivement ses données scolaires."))return;
   setArchiving(true);setError("");setNotice("");
   try{
    const response=await fetch(`/api/school/students/${selected.id}`,{method:"DELETE",credentials:"same-origin",headers:{Accept:"application/json"}});
