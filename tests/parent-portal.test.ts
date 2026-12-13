@@ -6,22 +6,23 @@ import type { TenantDatabase, TenantTransaction } from "../src/auth/tenant-conte
 const principal:AuthPrincipal={userId:"30000000-0000-4000-8000-000000000001",organizationId:"10000000-0000-4000-8000-000000000001",membershipId:"40000000-0000-4000-8000-000000000001",sessionId:"90000000-0000-4000-8000-000000000001"};
 const guardianId="50000000-0000-4000-8000-000000000001", parentId="30000000-0000-4000-8000-000000000002";
 const cookie="__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", origin="https://school.example.test";
-function fixture(granted=1){
+function fixture(granted=1, options:{guardianExists?:boolean;membershipExists?:boolean;activeLink?:boolean;studentGuardian?:boolean}={}){
  const queries:string[]=[]; const values:unknown[][]=[];
+ let activeLink=options.activeLink!==false;
  const tx:TenantTransaction={$queryRaw:async<T>(strings:TemplateStringsArray,...params:unknown[]):Promise<T>=>{
   const q=strings.join("?");queries.push(q);values.push(params);
   if(q.includes("set_config"))return [] as T;
   if(q.includes('FROM public."Membership"') && q.includes('m."id"'))return [{id:principal.membershipId}] as T;
   if(q.includes('FROM public."MembershipRole"'))return [{grantedCount:granted}] as T;
-  if(q.includes('FROM public."Guardian"'))return [{id:guardianId}] as T;
-  if(q.includes('FROM public."Membership"') && q.includes('"userId"'))return [{id:"40000000-0000-4000-8000-000000000002"}] as T;
+  if(q.includes('FROM public."Guardian"'))return (options.guardianExists===false?[]:[{id:guardianId}]) as T;
+  if(q.includes('FROM public."Membership"') && q.includes('"userId"'))return (options.membershipExists===false?[]:[{id:"40000000-0000-4000-8000-000000000002"}]) as T;
   if(q.includes('INSERT INTO public."ParentPortalLink"'))return [] as T;
-  if(q.includes('UPDATE public."ParentPortalLink"'))return [{id:"80000000-0000-4000-8000-000000000001"}] as T;
-  if(q.includes('FROM public."ParentPortalLink" l'))return [{studentId:"70000000-0000-4000-8000-000000000001",firstName:"Ana",lastName:"Jean",admissionNumber:"A-01",enrollmentId:"71000000-0000-4000-8000-000000000001",schoolClassId:"72000000-0000-4000-8000-000000000001",academicYearId:"73000000-0000-4000-8000-000000000001",className:"7e A",academicYear:"2026-2027"}] as T;
+  if(q.includes('UPDATE public."ParentPortalLink"')){if(q.includes("'REVOKED'"))activeLink=false;return [{id:"80000000-0000-4000-8000-000000000001"}] as T;}
+  if(q.includes('FROM public."ParentPortalLink" l'))return (activeLink && options.studentGuardian!==false?[{studentId:"70000000-0000-4000-8000-000000000001",firstName:"Ana",lastName:"Jean",admissionNumber:"A-01",enrollmentId:"71000000-0000-4000-8000-000000000001",schoolClassId:"720000000-0000-4000-8000-000000000001",academicYearId:"73000000-0000-4000-8000-000000000001",className:"7e A",academicYear:"2026-2027"}]:[]) as T;
   return [] as T;
  }};
  const db:TenantDatabase={$transaction:async<T>(cb:(transaction:TenantTransaction)=>Promise<T>)=>cb(tx)};
- return {handlers:createParentPortalHandlers({authenticate:async()=>principal},db),queries,values};
+ return {handlers:createParentPortalHandlers({authenticate:async()=>principal},db),queries,values,get activeLink(){return activeLink;}};
 }
 function req(method:string,path:string,payload?:unknown,requestOrigin=origin){return new Request(origin+path,{method,headers:{Cookie:cookie,Origin:requestOrigin,...(payload===undefined?{}:{"Content-Type":"application/json"})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});}
 test("parent portal returns only children reached through the authenticated user's active link",async()=>{const f=fixture();const r=await f.handlers.summary(req("GET","/api/portal/parent"));assert.equal(r.status,200);const data=await r.json() as {children:Array<{firstName:string}>};assert.equal(data.children[0].firstName,"Ana");assert.ok(f.queries.some(q=>q.includes('l."userId"=?::uuid')&&q.includes('l."status"=\'ACTIVE\'')));});
@@ -36,3 +37,54 @@ test("parent finance totals group by currency and never combine different curren
 test("parent report-card query returns only issued metadata and never selects private snapshots",async()=>{const f=fixture();await f.handlers.summary(req("GET","/api/portal/parent"));const q=f.queries.find(q=>q.includes('FROM public."ReportCard"'));assert.ok(q);assert.ok(q.includes('"status"=\'ISSUED\''));assert.equal(q.includes('"snapshot"'),false);});
 
 test("parent portal exposes only published grades for the linked child's enrollment",async()=>{const f=fixture();const r=await f.handlers.summary(req("GET","/api/portal/parent"));assert.equal(r.status,200);const q=f.queries.find(q=>q.includes('FROM public."Grade" g'));assert.ok(q);assert.ok(q.includes('g."enrollmentId"=?::uuid'));assert.ok(q.includes("PUBLISHED"));});
+
+test("revoking a portal link removes the child's data on the very next summary request",async()=>{
+ const f=fixture();
+ const revoked=await f.handlers.unlink(req("DELETE","/api/school/guardians/portal-link",{guardianId,userId:parentId}));
+ assert.equal(revoked.status,200);
+ assert.equal(f.activeLink,false);
+ const summary=await f.handlers.summary(req("GET","/api/portal/parent"));
+ assert.equal(summary.status,200);
+ assert.deepEqual(await summary.json(),{children:[]});
+});
+test("an account without an active portal link receives no children",async()=>{
+ const f=fixture(1,{activeLink:false});
+ const response=await f.handlers.summary(req("GET","/api/portal/parent"));
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{children:[]});
+ assert.ok(f.queries.some(q=>q.includes('l."userId"=?::uuid')&&q.includes('l."organizationId"=?::uuid')&&q.includes('l."status"=\'ACTIVE\'')));
+});
+test("a portal link without an explicit student-guardian relationship exposes no children",async()=>{
+ const f=fixture(1,{studentGuardian:false});
+ const response=await f.handlers.summary(req("GET","/api/portal/parent"));
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{children:[]});
+});
+test("portal summary is non-cacheable because it contains private family data",async()=>{
+ const f=fixture();
+ const response=await f.handlers.summary(req("GET","/api/portal/parent"));
+ assert.equal(response.headers.get("Cache-Control"),"no-store");
+});
+test("portal link creation rejects a guardian from another organization",async()=>{
+ const f=fixture(1,{guardianExists:false});
+ const response=await f.handlers.link(req("POST","/api/school/guardians/portal-link",{guardianId,userId:parentId}));
+ assert.equal(response.status,404);
+ assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."ParentPortalLink"')),false);
+});
+test("portal link creation rejects a user without an active membership in this organization",async()=>{
+ const f=fixture(1,{membershipExists:false});
+ const response=await f.handlers.link(req("POST","/api/school/guardians/portal-link",{guardianId,userId:parentId}));
+ assert.equal(response.status,404);
+ assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."ParentPortalLink"')),false);
+});
+test("portal summary joins and filters every family record within the authenticated organization",async()=>{
+ const f=fixture();
+ await f.handlers.summary(req("GET","/api/portal/parent"));
+ const q=f.queries.find(q=>q.includes('FROM public."ParentPortalLink" l'));
+ assert.ok(q);
+ assert.ok(q.includes('l."organizationId"=?::uuid'));
+ assert.ok(q.includes('l."userId"=?::uuid'));
+ assert.ok(q.includes('sg."organizationId"=l."organizationId"'));
+ assert.ok(q.includes('s."organizationId"=sg."organizationId"'));
+ assert.ok(q.includes('sg."guardianId"=l."guardianId"'));
+});
