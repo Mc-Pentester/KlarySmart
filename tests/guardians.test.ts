@@ -78,6 +78,5 @@ test("registry pagination returns requested page, bounded limit and matching tot
  assert.equal(body.guardians.length,1);
  const pageQuery=f.queries.findIndex(q=>q.includes('GROUP BY g."id"'));
  assert.ok(pageQuery>=0);
- assert.ok(f.values[pageQuery].includes(10));
- assert.ok(f.values[pageQuery].includes(10));
+ assert.deepEqual(f.values[pageQuery].slice(-2),[10,10]);
 });
