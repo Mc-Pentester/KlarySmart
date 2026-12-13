@@ -6,6 +6,7 @@ import {LogoutButton} from "./logout-button";
 const navigation=[
  {title:"Vue d'ensemble",href:"/",icon:"⌂"},
  {title:"Élèves",href:"/eleves",icon:"♙"},
+ {title:"Responsables légaux",href:"/responsables",icon:"♧"},
  {title:"Présences",href:"/presences",icon:"◷"},
  {title:"Notes & évaluations",href:"/notes",icon:"▤"},
  {title:"Bulletins scolaires",href:"/bulletins",icon:"▧"},
