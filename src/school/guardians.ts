@@ -80,13 +80,15 @@ const attachRoute:TenantRoute=async(request,context,tx)=>{
  !UUID.test(String(body.studentId??""))||typeof body.relationship!=="string"||body.relationship.trim().length<1||body.relationship.trim().length>80||
  ["isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact"].some(k=>body[k]!==undefined&&typeof body[k]!=="boolean")||
  (body.emergencyPriority!==undefined&&body.emergencyPriority!==null&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||
- (body.isEmergencyContact===true&&body.emergencyPriority===undefined))return json(400,{error:"Informations de rattachement invalides."});
+ (body.isEmergencyContact===true&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact!==true&&body.emergencyPriority!=null))return json(400,{error:"Informations de rattachement invalides."});
  const studentId=String(body.studentId);
  const exists=await tx.$queryRaw<Array<{id:string}>>`SELECT "id" FROM public."Student" WHERE "id"=${studentId}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL`;
  if(!exists.length)return json(404,{error:"Élève introuvable dans cet établissement."});
  const guardian=await tx.$queryRaw<Array<{id:string}>>`SELECT "id" FROM public."Guardian" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
  if(!guardian.length)return json(404,{error:"Responsable introuvable."});
  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${studentId}::text,0))`;
+ const existing=await tx.$queryRaw<Array<{guardianId:string}>>`SELECT "guardianId" FROM public."StudentGuardian" WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${studentId}::uuid AND "guardianId"=${id}::uuid`;
+ if(existing.length)return json(409,{error:"Ce responsable est déjà rattaché à cet élève."});
  if(body.isPrimary===true)await tx.$queryRaw`UPDATE public."StudentGuardian" SET "isPrimary"=false WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${studentId}::uuid AND "isPrimary"=true`;
  const inserted=await tx.$queryRaw<Array<{guardianId:string}>>`INSERT INTO public."StudentGuardian" ("organizationId","studentId","guardianId","relationship","isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority")
  VALUES (${context.organizationId}::uuid,${studentId}::uuid,${id}::uuid,${body.relationship.trim()},${body.isPrimary===true},${body.isLegalGuardian===true},${body.hasCustody===true},${body.canPickup===true},${body.isEmergencyContact===true},${body.emergencyPriority??null})
