@@ -6,7 +6,7 @@ import type {TenantDatabase,TenantTransaction} from "../src/auth/tenant-context.
 const principal:AuthPrincipal={userId:"30000000-0000-4000-8000-000000000001",organizationId:"10000000-0000-4000-8000-000000000001",membershipId:"40000000-0000-4000-8000-000000000001",sessionId:"90000000-0000-4000-8000-000000000001"};
 const guardianId="50000000-0000-4000-8000-000000000001",studentId="20000000-0000-4000-8000-000000000001";
 const cookie="__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",origin="https://school.example.test";
-function fixture(granted=1,studentExists=true,duplicate=false){
+function fixture(granted=1,studentExists=true,duplicate=false,availableStudents=[studentId]){
  const queries:string[]=[];const values:unknown[][]=[];
  const tx:TenantTransaction={$queryRaw:async<T>(strings:TemplateStringsArray,...params:unknown[]):Promise<T>=>{
   const q=strings.join("?");queries.push(q);values.push(params);
@@ -16,7 +16,7 @@ function fixture(granted=1,studentExists=true,duplicate=false){
   if(q.includes('FROM public."Guardian"')&&q.includes('count(*)'))return [{count:1}] as T;
   if(q.includes('FROM public."Guardian"')&&q.includes('GROUP BY g."id"'))return [{id:guardianId,firstName:"Marie",lastName:"Pierre",phone:null,email:null,addressLine1:null,addressLine2:null,city:null,region:null,postalCode:null,countryCode:null,occupation:null,preferredLanguage:null,studentCount:0,students:[]}] as T;
   if(q.includes('SELECT "id" FROM public."Guardian"'))return [{id:guardianId}] as T;
-  if(q.includes('SELECT "id" FROM public."Student"'))return (studentExists?[{id:studentId}]:[]) as T;
+  if(q.includes('SELECT "id" FROM public."Student"'))return (studentExists?availableStudents.map(id=>({id})):[]) as T;
   if(q.includes('SELECT "guardianId" FROM public."StudentGuardian"'))return (duplicate?[{guardianId}]:[]) as T;
   if(q.includes('INSERT INTO public."StudentGuardian"'))return (duplicate?[]:[{guardianId}]) as T;
   if(q.includes('UPDATE public."Guardian"'))return [{id:guardianId}] as T;
@@ -35,3 +35,19 @@ test("attaching a guardian requires a real student in the same tenant and is aud
 test("attaching a guardian never creates a parent portal link",async()=>{const f=fixture();const r=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent"}));assert.equal(r.status,201);assert.equal(f.queries.some(q=>q.includes("ParentPortalLink")),false);});
 test("duplicate guardian-student link returns conflict without changing the primary link",async()=>{const f=fixture(1,true,true);const r=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent",isPrimary:true}));assert.equal(r.status,409);assert.equal(f.queries.some(q=>q.includes('UPDATE public."StudentGuardian" SET "isPrimary"=false')),false);});
 test("student outside tenant cannot be attached",async()=>{const f=fixture(1,false);const r=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent"}));assert.equal(r.status,404);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."StudentGuardian"')),false);});
+
+const siblingStudentId="20000000-0000-4000-8000-000000000002";
+test("one central guardian can be attached to two siblings without duplicating the guardian profile",async()=>{
+ const f=fixture(1,true,false,[studentId,siblingStudentId]);
+ const first=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent"}));
+ const second=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId:siblingStudentId,relationship:"Parent"}));
+ assert.equal(first.status,201);
+ assert.equal(second.status,201);
+ const inserts=f.queries.map((q,i)=>({q,i})).filter(x=>x.q.includes('INSERT INTO public."StudentGuardian"'));
+ assert.equal(inserts.length,2);
+ assert.ok(f.values[inserts[0].i].includes(studentId));
+ assert.ok(f.values[inserts[1].i].includes(siblingStudentId));
+ assert.ok(f.values[inserts[0].i].includes(guardianId));
+ assert.ok(f.values[inserts[1].i].includes(guardianId));
+ assert.equal(f.queries.filter(q=>q.includes('INSERT INTO public."Guardian"')).length,0);
+});
