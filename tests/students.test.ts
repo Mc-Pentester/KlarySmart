@@ -24,6 +24,7 @@ function fixture(options:{allowed?:boolean;duplicate?:boolean;missingStudent?:bo
   if(sql.includes('UPDATE public."Student"'))return [{...student,syncVersion:2}] as T;
   if(sql.includes('FROM public."Student" s')&&sql.includes("count(*)"))return [{count:1}] as T;
   if(sql.includes('FROM public."Student" s'))return [student] as T;
+  if(sql.includes('FROM public."StudentGuardian" sg JOIN public."Student" s'))return [{id:"50000000-0000-4000-8000-000000000001"}] as T;
   if(sql.includes('FROM public."StudentGuardian"'))return [] as T;
   if(sql.includes('SELECT "id" FROM public."Student"'))return (options.missingStudent?[]:[{id:student.id}]) as T;
   if(sql.includes('SELECT g."id" FROM public."Guardian" g'))return [{id:"50000000-0000-4000-8000-000000000001"}] as T;
