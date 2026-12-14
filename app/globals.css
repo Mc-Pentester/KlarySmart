@@ -686,3 +686,40 @@ body {
     font-size: 15px;
   }
 }
+
+
+/* Sidebar account area — keep identity and sign-out controls within the sidebar */
+.profile {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+.profile > span:nth-child(2) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.profile-menu {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.profile .logout-control {
+  flex: 1 0 100%;
+  width: 100%;
+  min-width: 0;
+  margin-left: 0;
+  align-items: stretch;
+}
+.profile .logout-button {
+  width: 100%;
+  min-height: 40px;
+  white-space: normal;
+}
+.profile .logout-error {
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .profile .logout-control {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
