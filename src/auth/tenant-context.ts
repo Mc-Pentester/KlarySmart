@@ -32,6 +32,26 @@ export interface TenantContextOptions {
   transactionMaxWaitMs?: number;
 }
 
+function logTenantDependencyFailure(stage: string, error: unknown): void {
+  const errorName = error instanceof Error ? error.name : "UnknownError";
+  const prismaCode =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    /^P\\d{4}$/.test(error.code)
+      ? error.code
+      : undefined;
+
+  // Never log tokens, request bodies, SQL parameters, or raw error messages.
+  console.error("[KlarySmart tenant]", {
+    event: "dependency_failure",
+    stage,
+    errorName,
+    ...(prismaCode ? { prismaCode } : {}),
+  });
+}
+
 function errorResponse(status: 401 | 503, message: string): Response {
   return new Response(JSON.stringify({ error: message }), {
     status,
@@ -89,7 +109,8 @@ export function createTenantContextMiddleware(
     let principal: AuthPrincipal | null;
     try {
       principal = await auth.authenticate(token);
-    } catch {
+    } catch (error) {
+      logTenantDependencyFailure("session_authentication", error);
       return errorResponse(503, "Service temporairement indisponible.");
     }
     if (!principal) return errorResponse(401, "Session invalide ou expirée.");
@@ -141,8 +162,10 @@ export function createTenantContextMiddleware(
         timeout: transactionTimeoutMs,
       });
       return response;
-    } catch {
+    } catch (error) {
+      // Keep the response generic, but record a safe diagnostic for operators.
       // Any route/database exception rejects the transaction and rolls it back.
+      logTenantDependencyFailure("tenant_transaction", error);
       return errorResponse(503, "Service temporairement indisponible.");
     }
   };
