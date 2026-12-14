@@ -118,3 +118,25 @@ test("malformed duplicate cookie is rejected", async () => {
   assert.equal(response.status, 401);
   assert.equal(f.events.length, 0);
 });
+
+
+test("tenant failures log a safe stage without exposing the raw error message", async () => {
+  const f = fixture({ failRoute: true });
+  const originalError = console.error;
+  const logs: unknown[][] = [];
+  console.error = (...args: unknown[]) => { logs.push(args); };
+  try {
+    const response = await f.handler(f.request(`__Host-klarysmart_session=${token}`));
+    assert.equal(response.status, 503);
+  } finally {
+    console.error = originalError;
+  }
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][0], "[KlarySmart tenant]");
+  assert.deepEqual(logs[0][1], {
+    event: "dependency_failure",
+    stage: "tenant_transaction",
+    errorName: "Error",
+  });
+  assert.equal(JSON.stringify(logs).includes("route failure"), false);
+});
