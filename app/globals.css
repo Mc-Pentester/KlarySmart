@@ -441,3 +441,103 @@ input, select, textarea {
     transform: none;
   }
 }
+
+
+/* KlarySmart dashboard — presentation refinement, no data or behavior changes */
+.dashboard-data-grid {
+  align-items: stretch;
+  gap: 16px;
+  margin-top: 4px;
+}
+.dashboard-data-grid > .panel {
+  min-width: 0;
+  min-height: 214px;
+  padding: 20px;
+}
+.dashboard-classes {
+  box-shadow: var(--ks-shadow-soft);
+}
+.dashboard-class-row {
+  min-height: 58px;
+  gap: 13px;
+}
+.dashboard-class-icon {
+  flex: 0 0 34px;
+}
+.dashboard-class-name strong {
+  line-height: 1.35;
+}
+.dashboard-class-count {
+  max-width: 42%;
+  line-height: 1.4;
+}
+.dashboard-breakdown-row {
+  min-height: 48px;
+  line-height: 1.4;
+}
+.dashboard-breakdown-row:last-child,
+.dashboard-class-row:last-child {
+  border-bottom: 0;
+}
+.dashboard-panel-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  margin-top: 10px;
+}
+.dashboard-alert {
+  box-shadow: 0 3px 12px rgb(138 75 22 / 4%);
+}
+.dashboard-retry {
+  flex: 0 0 auto;
+  min-height: 38px;
+  border: 1px solid #e7c39f;
+  border-radius: 8px;
+  padding: 0 13px;
+  background: #fff;
+  color: #80501f;
+  font: 600 14px/1.4 inherit;
+  cursor: pointer;
+}
+.dashboard-retry:hover {
+  background: #fff4e8;
+}
+.dashboard-empty {
+  min-height: 88px;
+  display: flex;
+  align-items: center;
+}
+.metric-value {
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.metric-value-money {
+  min-height: 27px;
+}
+@media (max-width: 760px) {
+  .dashboard-data-grid {
+    gap: 12px;
+  }
+  .dashboard-data-grid > .panel {
+    min-height: 0;
+    padding: 16px;
+  }
+  .dashboard-class-row {
+    align-items: flex-start;
+  }
+  .dashboard-class-count {
+    max-width: 44%;
+    padding-top: 3px;
+  }
+  .dashboard-alert {
+    padding: 14px;
+  }
+  .dashboard-retry {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-retry {
+    transition: none;
+  }
+}
