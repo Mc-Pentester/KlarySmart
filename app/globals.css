@@ -187,8 +187,7 @@ h1{font:800 27px Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:-.8px;c
 .communications-item:last-child{border-bottom:0}
 .communications-item-content{min-width:0;flex:1}
 .communications-item-heading{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
-.communications-item-content>small{display:block;margin-top:.35rem;color:var(--muted,#718096);font-size:13px}
-.communications-item-content p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.7rem 0;color:var(--ink,#334155)}
+.communications-item-content>small{display:block;margin-top:.35rem;color:var(--muted,#718096);font-size:13px}.communications-item-content p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.7rem 0;color:var(--ink,#334155)}
 .communications-status{display:inline-flex;border-radius:999px;padding:.2rem .55rem;font-size:13px;font-weight:700;background:#edf1f5;color:#526174}
 .communications-status.status-published{background:#e6f5ed;color:#176348}
 .communications-status.status-archived{background:#f0eef2;color:#6b6170}
@@ -377,8 +376,7 @@ input, select, textarea {
 .panel-head h3 {
   font-size: 16px;
   line-height: 1.35;
-}
-.quick-link {
+}.quick-link {
   min-height: 58px;
   font-size: var(--ks-font-secondary);
   line-height: 1.4;
@@ -542,5 +540,149 @@ input, select, textarea {
 @media (prefers-reduced-motion: reduce) {
   .dashboard-retry {
     transition: none;
+  }
+}
+
+/* KlarySmart — readability pass: increase practical reading sizes */
+:root {
+  --ks-font-caption: 14px;
+  --ks-font-secondary: 15px;
+  --ks-font-body: 16px;
+  --ks-font-control: 16px;
+}
+body {
+  font-size: 16px;
+  line-height: 1.55;
+}
+.sidebar .nav-link {
+  font-size: 16px;
+  line-height: 1.45;
+  min-height: 46px;
+}
+.nav-caption,
+.school-switcher small,
+.profile small,
+.connection small {
+  font-size: 14px;
+}
+.school-switcher strong,
+.profile strong,
+.connection strong {
+  font-size: 15px;
+}
+.breadcrumb,
+.date-label {
+  font-size: 15px;
+}
+.content .eyebrow {
+  font-size: 14px;
+}
+.content .subtitle {
+  font-size: 16px;
+  line-height: 1.55;
+}
+.content .primary-button,
+.content button,
+.dashboard-retry {
+  font-size: 15px;
+  min-height: 42px;
+}
+.content .section-heading h2 {
+  font-size: 21px;
+}
+.content .section-heading span,
+.panel-head span,
+.dashboard-panel-link {
+  font-size: 14px;
+}
+.metric-top {
+  font-size: 16px;
+  line-height: 1.45;
+}
+.metric-value {
+  font-size: 25px;
+}
+.metric-foot {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.panel-head h3 {
+  font-size: 17px;
+}
+.dashboard-alert strong {
+  font-size: 16px;
+}
+.dashboard-alert p,
+.dashboard-empty,
+.dashboard-breakdown-row,
+.dashboard-breakdown-row strong {
+  font-size: 15px;
+  line-height: 1.55;
+}
+.dashboard-alert small,
+.dashboard-class-name small,
+.dashboard-class-count {
+  font-size: 14px;
+}
+.dashboard-class-name strong {
+  font-size: 16px;
+}
+.dashboard-panel-link {
+  min-height: 42px;
+}
+:where(.content) :where(input, select, textarea) {
+  font-size: 16px;
+  min-height: 42px;
+}
+:where(.content) :where(label, .form-hint, .empty-state, .form-error, .form-notice) {
+  font-size: 15px;
+  line-height: 1.5;
+}
+:where(.content) :where(table) {
+  font-size: 15px;
+}
+:where(.content) :where(th) {
+  font-size: 14px;
+}
+.login-intro {
+  font-size: 15px;
+}
+.login-feature {
+  font-size: 15px;
+}
+.login-card label {
+  font-size: 14px;
+}
+.login-card input {
+  font-size: 16px;
+  min-height: 46px;
+}
+.login-subtitle,
+.login-error,
+.login-footnote {
+  font-size: 14px;
+}
+@media (max-width: 760px) {
+  .sidebar .nav-link {
+    font-size: 15px;
+    min-height: 42px;
+  }
+  .content .subtitle {
+    font-size: 15px;
+  }
+  .metric-top {
+    font-size: 15px;
+  }
+  .metric-foot,
+  .dashboard-alert small,
+  .dashboard-class-name small,
+  .dashboard-class-count {
+    font-size: 14px;
+  }
+  .metric-value {
+    font-size: 22px;
+  }
+  .login-intro {
+    font-size: 15px;
   }
 }
