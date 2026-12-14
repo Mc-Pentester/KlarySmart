@@ -496,7 +496,10 @@ input, select, textarea {
   padding: 0 13px;
   background: #fff;
   color: #80501f;
-  font: 600 14px/1.4 inherit;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
   cursor: pointer;
 }
 .dashboard-retry:hover {
