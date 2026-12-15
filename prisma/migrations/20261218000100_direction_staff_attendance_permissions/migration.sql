@@ -18,6 +18,8 @@ SELECT role."id", permission."id"
 FROM public."Role" AS role
 JOIN public."Permission" AS permission
   ON permission."key" = ANY(ARRAY[
+    'student.create',
+    'report.statistics.read',
     'staff.attendance.read',
     'staff.attendance.create',
     'staff.attendance.update'
