@@ -157,7 +157,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     : state;
   const nextCursor = signCursor(nextState, secret);
 
-  await tx.$queryRaw`
+  await tx.$executeRaw`
     UPDATE public."Device" SET "lastSeenAt" = now()
     WHERE "organizationId" = ${context.organizationId}::uuid
       AND "membershipId" = ${context.membershipId}::uuid
@@ -221,7 +221,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     LIMIT 5001
   `;
   if (students.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
-  await tx.$queryRaw`
+  await tx.$executeRaw`
     UPDATE public."Device" SET "lastSeenAt" = now()
     WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
       AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
