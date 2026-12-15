@@ -142,7 +142,7 @@ const updateRoleRoute: TenantRoute = async (request, context, tx) => {
   if (!id || !body || Object.keys(body).sort().join(",") !== "name,permissions" || typeof body.name !== "string" || !Array.isArray(body.permissions)) return json(400, { error: "Données invalides." });
   const name = body.name.trim(); const permissions = [...new Set(body.permissions)];
   if (name.length < 2 || name.length > 80 || permissions.length < 1 || permissions.length > 100 || permissions.some((p) => typeof p !== "string" || p.length > 100 || !/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(p))) return json(400, { error: "Nom ou permissions invalides." });
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
+  await tx.$queryRaw`SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))) AS advisory_lock`;
   const existing = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Role" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   if (!existing.length) return json(404, { error: "Rôle local introuvable. Les rôles globaux sont en lecture seule." });
   const valid = await tx.$queryRaw<Array<{ key: string }>>`SELECT "key" FROM public."Permission" WHERE "key" = ANY(${permissions}::text[])`;
@@ -177,7 +177,7 @@ const assignRoleRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
   const id = memberId(request); const body = await readBody(request);
   if (!id || !body || Object.keys(body).sort().join(",") !== "roleId" || !uuid(body.roleId)) return json(400, { error: "Affectation invalide." });
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
+  await tx.$queryRaw`SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))) AS advisory_lock`;
   const member = await tx.$queryRaw<Array<{ status: string }>>`SELECT "status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   const role = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Role" WHERE "id"=${body.roleId}::uuid AND ("organizationId"=${context.organizationId}::uuid OR "organizationId" IS NULL)`;
   if (!member.length || !role.length) return json(404, { error: "Membre ou rôle introuvable dans cet établissement." });
@@ -195,7 +195,7 @@ const unassignRoleRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "DELETE" || !sameOrigin(request)) return json(request.method !== "DELETE" ? 405 : 403, { error: "Requête non autorisée." });
   const id = memberId(request); const body = await readBody(request);
   if (!id || !body || Object.keys(body).sort().join(",") !== "roleId" || !uuid(body.roleId)) return json(400, { error: "Retrait de rôle invalide." });
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
+  await tx.$queryRaw`SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))) AS advisory_lock`;
   const member = await tx.$queryRaw<Array<{ status: string }>>`SELECT "status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   if (!member.length) return json(404, { error: "Membre introuvable." });
   const assigned = await tx.$queryRaw<Array<{ id: string }>>`SELECT "roleId" AS id FROM public."MembershipRole" WHERE "organizationId"=${context.organizationId}::uuid AND "membershipId"=${id}::uuid AND "roleId"=${body.roleId}::uuid`;
@@ -240,7 +240,7 @@ function memberStatusRoute(allowedStatus: "ACTIVE" | "SUSPENDED"): TenantRoute {
   if (request.method !== "PATCH" || !sameOrigin(request)) return json(request.method !== "PATCH" ? 405 : 403, { error: "Requête non autorisée." });
   const id = memberId(request); const body = await readBody(request);
   if (!id || !body || Object.keys(body).sort().join(",") !== "status" || body.status !== allowedStatus) return json(400, { error: "Statut invalide." });
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
+  await tx.$queryRaw`SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))) AS advisory_lock`;
   const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>`SELECT "id","status" FROM public."Membership" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid FOR UPDATE`;
   if (!rows.length) return json(404, { error: "Membre introuvable." });
   if (id === context.membershipId && body.status === "SUSPENDED") return json(409, { error: "Vous ne pouvez pas suspendre votre propre accès." });
@@ -285,7 +285,7 @@ const bootstrapRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
   const body = await readBody(request);
   if (!body || Object.keys(body).length !== 0) return json(400, { error: "Corps invalide." });
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))`;
+  await tx.$queryRaw`SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId}, 0))) AS advisory_lock`;
   const active = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM public."Membership" WHERE "organizationId"=${context.organizationId}::uuid AND "status"='ACTIVE' ORDER BY "id" FOR UPDATE`;
   const assigned = await tx.$queryRaw<Array<{ count: number }>>`SELECT COUNT(*)::int AS count FROM public."MembershipRole" WHERE "organizationId"=${context.organizationId}::uuid`;
   if (active.length !== 1 || active[0].id !== context.membershipId || (assigned[0]?.count ?? 0) !== 0) return json(409, { error: "L’initialisation Direction n’est possible que pour l’unique membre actif d’un établissement sans rôle déjà attribué." });
