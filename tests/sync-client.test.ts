@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { PwaSyncClient, startPwaSync, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { PwaSyncClient, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01",
@@ -226,4 +226,45 @@ nodeTest("PWA sync retries after another tab releases the shared Web Lock", asyn
   stop();
   assert.ok(lockRequests >= 2, "a missed lock must schedule another attempt");
   assert.equal(syncCalls, 1, "sync runs after the lock becomes available");
+});
+
+
+nodeTest("PWA sync starts immediately and reports a successful first cycle", async () => {
+  let syncCalls = 0;
+  let results = 0;
+  const target = {
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const client = {
+    async syncOnce() {
+      syncCalls++;
+      return { registered: true, snapshotApplied: true, pushed: 0, blocked: 0, retried: 0,
+        pulled: 0, pages: 0, hasMore: false, serverPending: 0 };
+    },
+  } as unknown as PwaSyncClient;
+  const stop = startPwaSync(client, target, () => { results++; });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  stop();
+  assert.equal(syncCalls, 1, "the first sync cycle must start without waiting for a browser event");
+  assert.equal(results, 1, "the first sync result must be reported");
+});
+
+nodeTest("PWA sync forwards an initial network failure to its error callback", async () => {
+  let reported: unknown;
+  const target = {
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const client = {
+    async syncOnce() {
+      throw new SyncHttpError(0, "NETWORK_UNAVAILABLE");
+    },
+  } as unknown as PwaSyncClient;
+  const stop = startPwaSync(client, target, undefined, error => { reported = error; });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  stop();
+  assert.ok(reported instanceof SyncHttpError);
+  assert.equal((reported as SyncHttpError).status, 0);
+  assert.equal((reported as SyncHttpError).code, "NETWORK_UNAVAILABLE");
 });
