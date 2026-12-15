@@ -19,7 +19,10 @@ export function PwaRegister() {
     const update = () => {
       const connected = navigator.onLine;
       setOnline(connected);
-      if (!connected) setSyncState("offline");
+      setSyncState((current) => {
+        if (!connected) return "offline";
+        return current === "offline" ? "pending" : current;
+      });
     };
     update();
     const recheckSession = () => setSessionCheck((value) => value + 1);
@@ -92,9 +95,14 @@ export function PwaRegister() {
           }
         }, (error) => {
           if (disposed) return;
+          console.error("[KlarySmart sync] Échec d'un cycle de synchronisation.", {
+            error,
+            browserOnline: navigator.onLine,
+          });
           if (error instanceof SyncHttpError && error.status === 401) setSyncState("auth-required");
-          else if (error instanceof SyncHttpError && error.status === 0) setSyncState("offline");
-          else if (error instanceof Error && error.message === "SYNC_LOCK_BUSY") setSyncState("pending");
+          else if (error instanceof SyncHttpError && error.status === 0) {
+            setSyncState(navigator.onLine ? "error" : "offline");
+          } else if (error instanceof Error && error.message === "SYNC_LOCK_BUSY") setSyncState("pending");
           else setSyncState("error");
         }, lockName);
       } catch (error) {
