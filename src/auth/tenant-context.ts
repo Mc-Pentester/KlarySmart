@@ -39,7 +39,7 @@ function logTenantDependencyFailure(stage: string, error: unknown): void {
     error !== null &&
     "code" in error &&
     typeof error.code === "string" &&
-    /^P\\d{4}$/.test(error.code)
+    /^P\d{4}$/.test(error.code)
       ? error.code
       : undefined;
 
