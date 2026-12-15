@@ -179,7 +179,7 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
     lockKeys.add(context.organizationId + ":sync:sequence:" + op.aggregateType + ":" + op.aggregateId + ":" + op.sequence);
   }
   for (const key of [...lockKeys].sort()) {
-    await tx.$queryRaw`SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))) AS advisory_lock`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
   }
 
   const decisions: Array<{ operation: PushOperation; existing?: InboxRow }> = [];
