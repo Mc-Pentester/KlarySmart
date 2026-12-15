@@ -42,12 +42,12 @@ const registerRoute: TenantRoute = async (request, context, tx) => {
     return json(400, { error: "Identifiant ou plateforme de l’appareil invalide." });
   }
   // Serialize the per-membership active-device cap and the organization-wide device-key uniqueness check.
-  await tx.$queryRaw`
+  await tx.$queryRaw`SELECT 1 AS "locked" FROM (
     SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId} || ':membership:' || ${context.membershipId}, 0))
-  `;
-  await tx.$queryRaw`
+  ) AS advisory_lock`;
+  await tx.$queryRaw`SELECT 1 AS "locked" FROM (
     SELECT pg_advisory_xact_lock(hashtextextended(${context.organizationId} || ':device:' || ${String(body.deviceKey)}, 0))
-  `;
+  ) AS advisory_lock`;
   const existing = await tx.$queryRaw<Array<DeviceRow & { membershipId: string }>>`
     SELECT "id", "membershipId", "platform", "createdAt", "lastSeenAt", "revokedAt"
     FROM public."Device"

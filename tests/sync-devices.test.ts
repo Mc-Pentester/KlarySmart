@@ -36,6 +36,7 @@ test("new device registration is tenant-bound and audited",async()=>{
  const i=f.queries.findIndex(x=>x.includes('INSERT INTO public."Device"'));assert.ok(f.values[i].includes(principal.organizationId));assert.ok(f.values[i].includes(principal.membershipId));
  assert.ok(f.queries.some(x=>x.includes('INSERT INTO public."AuditEvent"')));assert.ok(f.queries.some(x=>x.includes("FOR UPDATE")));
  const locks=f.queries.filter(x=>x.includes("pg_advisory_xact_lock"));assert.equal(locks.length,2);
+ for(const lock of locks){assert.match(lock,/SELECT 1 AS "locked" FROM \(/);assert.doesNotMatch(lock,/^\s*SELECT pg_advisory_xact_lock/);}
  assert.ok(f.values[f.queries.indexOf(locks[0])].includes(principal.membershipId));
  assert.ok(f.values[f.queries.indexOf(locks[1])].includes(body.deviceKey));
 });
