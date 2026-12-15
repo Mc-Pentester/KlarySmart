@@ -100,7 +100,7 @@ test("authenticated push stores pending operations under the session tenant and 
   const lockQueries = f.queries.filter((sql) => sql.includes("pg_advisory_xact_lock"));
   assert.equal(lockQueries.length, 3);
   for (const query of lockQueries) {
-    assert.match(query, /SELECT 1 AS "locked" FROM \\(SELECT pg_advisory_xact_lock/);
+    assert.match(query, /SELECT 1 AS "locked" FROM \(SELECT pg_advisory_xact_lock/);
   }
   const idemIndex = f.queries.findIndex((sql) => sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"idempotencyKey" = ?'));
   assert.ok(idemIndex >= 0);
