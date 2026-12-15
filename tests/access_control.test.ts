@@ -137,6 +137,11 @@ test("Direction bootstrap includes the complete synchronization permission set",
   assert.ok(payload.role.permissions.includes("announcement.publish"));
   assert.ok(payload.role.permissions.includes("notification.read"));
   assert.ok(payload.role.permissions.includes("notification.update"));
+  assert.ok(payload.role.permissions.includes("report.statistics.read"));
+  assert.ok(payload.role.permissions.includes("student.create"));
+  assert.ok(payload.role.permissions.includes("staff.attendance.read"));
+  assert.ok(payload.role.permissions.includes("staff.attendance.create"));
+  assert.ok(payload.role.permissions.includes("staff.attendance.update"));
 });
 
 function accessRequest(path: string, method: string, body: unknown) {
