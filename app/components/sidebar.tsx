@@ -32,7 +32,18 @@ export function Sidebar(){
   <div className="sidebar-bottom">
    <div className="connection" role="status"><span className="connection-dot" style={{background:online?"var(--teal)":"#c17b35"}}/><span><strong>Réseau {online?"disponible":"hors ligne"}</strong><small>Cloud facultatif · état réseau du navigateur</small></span></div>
    <a className="nav-link settings-link" aria-current={pathname==="/parametres"?"page":undefined} href="/parametres"><span className="nav-icon">⚙</span><span>Paramètres</span></a>
-   <div className="profile"><span className="profile-avatar">AD</span><span><strong>Compte connecté</strong><small>Session active</small></span><span className="profile-menu">•••</span><LogoutButton/></div>
+   <div className="profile">
+    <span className="profile-avatar" aria-hidden="true">KS</span>
+    <span className="profile-identity"><strong>Compte connecté</strong><small>Session active</small></span>
+    <details className="profile-actions">
+     <summary className="profile-menu" aria-label="Ouvrir les options du compte" title="Options du compte">•••</summary>
+     <div className="profile-popover" aria-label="Options du compte">
+      <a href="/parametres">Paramètres</a>
+      <a href="/utilisateurs">Utilisateurs & accès</a>
+     </div>
+    </details>
+    <LogoutButton/>
+   </div>
   </div>
  </aside>;
 }
