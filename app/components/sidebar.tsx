@@ -22,16 +22,16 @@ const navigation=[
  {title:"Utilisateurs & accès",href:"/utilisateurs",icon:"♧"},
 ];
 export function Sidebar(){
- const pathname=usePathname();const [online,setOnline]=useState(true);
- useEffect(()=>{const update=()=>setOnline(navigator.onLine);update();window.addEventListener("online",update);window.addEventListener("offline",update);return()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};},[]);
+ const pathname=usePathname();const [online,setOnline]=useState(true);const [mounted,setMounted]=useState(false);
+ useEffect(()=>{setMounted(true);const update=()=>setOnline(navigator.onLine);update();window.addEventListener("online",update);window.addEventListener("offline",update);return()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};},[]);
  return <aside className="sidebar">
   <a className="brand" href="/" aria-label="KlarySmart accueil"><img className="brand-logo" src="/brand/klarysmart-logo.svg" alt="KlarySmart — La gestion scolaire, intelligemment simplifiée."/></a>
   <div className="school-switcher"><span className="school-avatar">É</span><span><strong>Mon établissement</strong><small>Espace établissement</small></span><span className="switch-chevron">⌄</span></div>
   <p className="nav-caption">ESPACE DE TRAVAIL</p>
-  <nav aria-label="Navigation principale">{navigation.map(item=>{const active=item.href==="/" ? pathname==="/" : pathname===item.href||pathname.startsWith(item.href+"/");return <a aria-current={active?"page":undefined} className={active?"nav-link active":"nav-link"} href={item.href} key={item.href}><span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.title}</span>{active?<span className="active-dot"/>:null}</a>;})}</nav>
+  <nav aria-label="Navigation principale">{navigation.map(item=>{const active=mounted&&(item.href==="/" ? pathname==="/" : pathname===item.href||pathname.startsWith(item.href+"/"));return <a aria-current={active?"page":undefined} className={active?"nav-link active":"nav-link"} href={item.href} key={item.href}><span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.title}</span>{active?<span className="active-dot"/>:null}</a>;})}</nav>
   <div className="sidebar-bottom">
    <div className="connection" role="status"><span className="connection-dot" style={{background:online?"var(--teal)":"#c17b35"}}/><span><strong>Réseau {online?"disponible":"hors ligne"}</strong><small>Cloud facultatif · état réseau du navigateur</small></span></div>
-   <a className="nav-link settings-link" aria-current={pathname==="/parametres"?"page":undefined} href="/parametres"><span className="nav-icon">⚙</span><span>Paramètres</span></a>
+   <a className="nav-link settings-link" aria-current={mounted&&pathname==="/parametres"?"page":undefined} href="/parametres"><span className="nav-icon">⚙</span><span>Paramètres</span></a>
    <div className="profile">
     <span className="profile-avatar" aria-hidden="true">KS</span>
     <span className="profile-identity"><strong>Compte connecté</strong><small>Session active</small></span>
