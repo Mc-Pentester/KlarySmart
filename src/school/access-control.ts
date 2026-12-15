@@ -13,6 +13,7 @@ const DIRECTION_PERMISSIONS = [
   "student.read", "student.create", "student.update", "student.archive",
   "guardian.read", "guardian.create", "guardian.update",
   "staff.read", "staff.create", "staff.update",
+  "staff.attendance.read", "staff.attendance.create", "staff.attendance.update",
   "staff.payroll.read", "staff.payroll.profile.manage", "staff.payroll.rules.manage", "staff.payroll.run", "staff.payroll.approve", "staff.payroll.settle",
   "class.read", "class.create", "class.update",
   "subject.read", "subject.create", "subject.update",
