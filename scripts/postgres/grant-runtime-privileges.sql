@@ -107,3 +107,13 @@ GRANT SELECT, INSERT ON TABLE public."PayrollHistory" TO klarysmart_runtime;
 -- Version rollover may only close the previous effective range; salary and rule values remain immutable.
 GRANT UPDATE ("effectiveTo") ON TABLE public."StaffPayProfile" TO klarysmart_runtime;
 GRANT UPDATE ("effectiveTo") ON TABLE public."PayrollRuleSet" TO klarysmart_runtime;
+
+-- Finance dashboards and school statistics are read-only for the tenant runtime.
+-- Mutations remain behind separately authorized finance routes and are not
+-- granted here; tenant isolation continues to be enforced by FORCE RLS.
+GRANT SELECT ON TABLE public."FinanceAccount" TO klarysmart_runtime;
+GRANT SELECT ON TABLE public."SchoolFee" TO klarysmart_runtime;
+GRANT SELECT ON TABLE public."StudentInvoice" TO klarysmart_runtime;
+GRANT SELECT ON TABLE public."SchoolPayment" TO klarysmart_runtime;
+GRANT SELECT ON TABLE public."SchoolExpense" TO klarysmart_runtime;
+GRANT SELECT ON TABLE public."FinanceLedgerEntry" TO klarysmart_runtime;
