@@ -33,6 +33,7 @@ export function StudentManager(){
  useEffect(()=>{
   let disposed=false;
   let scopeGeneration=0;
+  let syncSettledHandler:(()=>void)|undefined;
   const initialize=async()=>{
    const generation=++scopeGeneration;
    if(!navigator.onLine)return;
@@ -50,14 +51,26 @@ export function StudentManager(){
      .then(r=>r.ok?r.json():{campuses:[]})
      .then(v=>{if(!disposed&&generation===scopeGeneration)setCampuses(v.campuses??[]);})
      .catch(()=>{if(!disposed&&generation===scopeGeneration)setCampuses([]);});
-    setSyncClient(client);
+    const activateIfInitialized = async () => {
+     try {
+      if (!disposed && generation === scopeGeneration && await client.isInitialized()) setSyncClient(client);
+     } catch (error) {
+      console.error("[KlarySmart sync] Vérification de l'initialisation locale impossible.", error);
+     }
+    };
+    const onSyncSettled = () => { void activateIfInitialized(); };
+    if (syncSettledHandler) window.removeEventListener("klarysmart:sync-settled", syncSettledHandler);
+    syncSettledHandler = onSyncSettled;
+    window.addEventListener("klarysmart:sync-settled", onSyncSettled);
     try{
      const lockName="klarysmart-sync:"+organizationId.toLowerCase()+":"+membershipId.toLowerCase();
      if(!navigator.locks)throw new Error("SYNC_LOCK_UNAVAILABLE");
      await navigator.locks.request(lockName,{mode:"exclusive"},()=>client.syncOnce());
      if(!disposed)window.dispatchEvent(new Event("klarysmart:sync"));
+     await activateIfInitialized();
     }catch(error){
      console.error("[KlarySmart sync] Échec de la synchronisation initiale depuis le registre élèves.", error);
+     // Le client n'est exposé aux formulaires qu'après application du snapshot.
      // PwaRegister reste responsable des nouvelles tentatives via le verrou partagé.
     }
    }catch(error){
@@ -68,7 +81,7 @@ export function StudentManager(){
   void initialize();
   window.addEventListener("online",initialize);
   window.addEventListener("klarysmart:auth-changed",initialize);
-  return()=>{disposed=true;window.removeEventListener("online",initialize);window.removeEventListener("klarysmart:auth-changed",initialize);};
+  return()=>{disposed=true;if(syncSettledHandler)window.removeEventListener("klarysmart:sync-settled",syncSettledHandler);window.removeEventListener("online",initialize);window.removeEventListener("klarysmart:auth-changed",initialize);};
  },[]);
  const load=useCallback(async()=>{
   setLoading(true);setError("");
