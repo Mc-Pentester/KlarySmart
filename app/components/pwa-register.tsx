@@ -50,7 +50,15 @@ export function PwaRegister() {
     let stopSync: (() => void) | undefined;
 
     const initialize = async () => {
-      if (!("indexedDB" in window) || !window.isSecureContext || !window.crypto?.subtle) return;
+      if (!("indexedDB" in window) || !window.isSecureContext || !window.crypto?.subtle) {
+        console.error("[KlarySmart sync] Capacités navigateur insuffisantes pour initialiser la synchronisation.", {
+          indexedDB: "indexedDB" in window,
+          secureContext: window.isSecureContext,
+          cryptoSubtle: Boolean(window.crypto?.subtle),
+        });
+        if (!disposed) setSyncState("error");
+        return;
+      }
       try {
         const response = await fetch("/api/auth/session", {
           method: "GET",
@@ -89,7 +97,8 @@ export function PwaRegister() {
           else if (error instanceof Error && error.message === "SYNC_LOCK_BUSY") setSyncState("pending");
           else setSyncState("error");
         }, lockName);
-      } catch {
+      } catch (error) {
+        console.error("[KlarySmart sync] Échec de l'initialisation du client PWA.", error);
         if (!disposed) setSyncState(navigator.onLine ? "error" : "offline");
       }
     };
