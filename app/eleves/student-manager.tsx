@@ -56,8 +56,14 @@ export function StudentManager(){
      if(!navigator.locks)throw new Error("SYNC_LOCK_UNAVAILABLE");
      await navigator.locks.request(lockName,{mode:"exclusive"},()=>client.syncOnce());
      if(!disposed)window.dispatchEvent(new Event("klarysmart:sync"));
-    }catch{/* PwaRegister retries through the shared Web Lock; queued data remains durable. */}
-   }catch{/* Offline mode can continue with an already initialized client. */}
+    }catch(error){
+     console.error("[KlarySmart sync] Échec de la synchronisation initiale depuis le registre élèves.", error);
+     // PwaRegister reste responsable des nouvelles tentatives via le verrou partagé.
+    }
+   }catch(error){
+    console.error("[KlarySmart sync] Échec de l'initialisation du client depuis le registre élèves.", error);
+    // Le mode hors connexion reste disponible si une copie locale est déjà initialisée.
+   }
   };
   void initialize();
   window.addEventListener("online",initialize);
