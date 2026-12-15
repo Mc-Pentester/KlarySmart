@@ -16,6 +16,7 @@ const changeId = "80000000-0000-4000-8000-000000000001";
 
 function fixture(rows: unknown[] = [], options: { allowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
   const queries: string[] = [];
+  const executions: string[] = [];
   const values: unknown[][] = [];
   const tx: TenantTransaction = {
     $queryRaw: async <T>(parts: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
@@ -27,13 +28,16 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; deviceActiv
       if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
       if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
       if (sql.includes('FROM public."SyncChange"')) return rows as T;
-      if (sql.includes('UPDATE public."Device" SET "lastSeenAt"')) return [] as T;
       throw new Error("Unexpected SQL: " + sql);
+    },
+    $executeRaw: async (parts: TemplateStringsArray, ...params: unknown[]): Promise<number> => {
+      const sql = parts.join("?"); executions.push(sql); values.push(params);
+      return 1;
     },
   };
   const database: TenantDatabase = { $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>) => callback(tx) };
   const auth = { async authenticate() { return principal; } };
-  return { handler: createSyncPullHandler(auth, database, options.secret ?? secret), snapshotHandler: createSyncSnapshotHandler(auth, database, options.secret ?? secret), queries, values };
+  return { handler: createSyncPullHandler(auth, database, options.secret ?? secret), snapshotHandler: createSyncSnapshotHandler(auth, database, options.secret ?? secret), queries, executions, values };
 }
 
 function request(body: unknown, origin = "https://school.example.test") {
@@ -60,7 +64,7 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.ok(query?.includes('change."sequence" > ?::bigint'));
   assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
-  assert.ok(f.queries.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
+  assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
 });
 
 test("pull rejects invalid cursors and unregistered devices", async () => {
@@ -137,4 +141,5 @@ test("initial snapshot locks the tenant journal and returns a resumable high-wat
   const studentIndex = f.queries.findIndex(sql => sql.includes('FROM public."Student"'));
   assert.ok(lockIndex >= 0 && studentIndex > lockIndex);
   assert.ok(f.queries[studentIndex].includes('"deletedAt" IS NULL'));
+  assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
 });
