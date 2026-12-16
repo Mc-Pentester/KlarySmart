@@ -136,7 +136,7 @@ test("tenant failures log a safe stage without exposing the raw error message", 
   assert.deepEqual(logs[0][1], {
     event: "dependency_failure",
     stage: "tenant_transaction",
-    errorName: "Error",
+    errorName: "UnknownError",
   });
   assert.equal(JSON.stringify(logs).includes("route failure"), false);
 });
