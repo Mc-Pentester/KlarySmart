@@ -38,7 +38,7 @@ function logTenantDependencyFailure(stage: string, error: unknown): void {
       ? error as { name?: unknown; code?: unknown; meta?: { code?: unknown } }
       : {};
   const errorName =
-    typeof details.name === "string" && /^[A-Za-z][A-Za-z0-9]*Error$/.test(details.name)
+    typeof details.name === "string" && (details.name === "Error" || /^[A-Za-z][A-Za-z0-9]*Error$/.test(details.name))
       ? details.name.slice(0, 80)
       : "UnknownError";
   const prismaCode =
