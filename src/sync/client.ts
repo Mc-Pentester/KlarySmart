@@ -348,13 +348,10 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   onError: (error: unknown) => void = () => undefined,
   lockName?: string,
   lockManagerOverride?: Pick<LockManager, "request">,
-  lockRetryBaseMs = 1_000,
-  networkRetryBaseMs = 1_000): () => void {
+  lockRetryBaseMs = 1_000): () => void {
   let running = false, stopped = false, pending = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let followUpTimer: ReturnType<typeof setTimeout> | undefined;
-  let networkRetryTimer: ReturnType<typeof setTimeout> | undefined;
-  let networkRetryCount = 0;
   let followUpDelay = 2_000;
   let lockRetries = 0;
   const scheduleFollowUp = () => {
@@ -371,12 +368,6 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
     lockRetries++;
     retryTimer = setTimeout(() => { retryTimer = undefined; void run(); }, delay);
   };
-  const scheduleNetworkRetry = () => {
-    if (stopped || networkRetryTimer) return;
-    const delay = Math.min(30_000, networkRetryBaseMs * 2 ** Math.min(networkRetryCount, 5));
-    networkRetryCount++;
-    networkRetryTimer = setTimeout(() => { networkRetryTimer = undefined; void run(); }, delay);
-  };
   const run = async () => {
     if (stopped) return;
     if (running) { pending = true; return; }
@@ -391,7 +382,6 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
           acquired = true;
           lockRetries = 0;
           const summary = await client.syncOnce();
-          networkRetryCount = 0;
           onResult(summary);
           if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
           else followUpDelay = 2_000;
@@ -402,15 +392,11 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
         }
       } else {
         const summary = await client.syncOnce();
-        networkRetryCount = 0;
         onResult(summary);
         if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
         else followUpDelay = 2_000;
       }
-    } catch (error) {
-      onError(error);
-      if (error instanceof SyncHttpError && error.status === 0) scheduleNetworkRetry();
-    }
+    } catch (error) { onError(error); }
     finally { running = false; if (pending && !stopped) { pending = false; void run(); } }
   };
   const online = () => { void run(); };
@@ -422,10 +408,8 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
     stopped = true;
     if (retryTimer) clearTimeout(retryTimer);
     if (followUpTimer) clearTimeout(followUpTimer);
-    if (networkRetryTimer) clearTimeout(networkRetryTimer);
     retryTimer = undefined;
     followUpTimer = undefined;
-    networkRetryTimer = undefined;
     target.removeEventListener("online", online);
     target.removeEventListener("focus", online);
     target.removeEventListener("klarysmart:sync", online as EventListener);
