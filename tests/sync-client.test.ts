@@ -268,3 +268,28 @@ nodeTest("PWA sync forwards an initial network failure to its error callback", a
   assert.equal((reported as SyncHttpError).status, 0);
   assert.equal((reported as SyncHttpError).code, "NETWORK_UNAVAILABLE");
 });
+
+nodeTest("PWA sync retries a transient network failure and resets after success", async () => {
+  let syncCalls = 0;
+  let reportedErrors = 0;
+  let successfulResults = 0;
+  const target = {
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const client = {
+    async syncOnce() {
+      syncCalls++;
+      if (syncCalls === 1) throw new SyncHttpError(0, "NETWORK_UNAVAILABLE");
+      return { registered: true, snapshotApplied: false, pushed: 0, blocked: 0, retried: 0,
+        pulled: 0, pages: 0, hasMore: false, serverPending: 0 };
+    },
+  } as unknown as PwaSyncClient;
+  const stop = startPwaSync(client, target, () => { successfulResults++; },
+    () => { reportedErrors++; }, undefined, undefined, 5, 5);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  stop();
+  assert.equal(syncCalls, 2, "a transient network failure must trigger an automatic retry");
+  assert.equal(reportedErrors, 1, "the initial failure must remain visible to the UI");
+  assert.equal(successfulResults, 1, "the retry must report its successful sync result");
+});
