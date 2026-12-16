@@ -62,17 +62,10 @@ export function StudentManager(){
     if (syncSettledHandler) window.removeEventListener("klarysmart:sync-settled", syncSettledHandler);
     syncSettledHandler = onSyncSettled;
     window.addEventListener("klarysmart:sync-settled", onSyncSettled);
-    try{
-     const lockName="klarysmart-sync:"+organizationId.toLowerCase()+":"+membershipId.toLowerCase();
-     if(!navigator.locks)throw new Error("SYNC_LOCK_UNAVAILABLE");
-     await navigator.locks.request(lockName,{mode:"exclusive"},()=>client.syncOnce());
-     if(!disposed)window.dispatchEvent(new Event("klarysmart:sync"));
-     await activateIfInitialized();
-    }catch(error){
-     console.error("[KlarySmart sync] Échec de la synchronisation initiale depuis le registre élèves.", error);
-     // Le client n'est exposé aux formulaires qu'après application du snapshot.
-     // PwaRegister reste responsable des nouvelles tentatives via le verrou partagé.
-    }
+    // PwaRegister est l'unique orchestrateur des cycles réseau.
+    // Le registre élèves ne déclenche jamais syncOnce() directement : il attend
+    // que l'orchestrateur ait terminé l'application du snapshot initial.
+    await activateIfInitialized();
    }catch(error){
     console.error("[KlarySmart sync] Échec de l'initialisation du client depuis le registre élèves.", error);
     // Le mode hors connexion reste disponible si une copie locale est déjà initialisée.
