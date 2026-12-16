@@ -348,7 +348,8 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   onError: (error: unknown) => void = () => undefined,
   lockName?: string,
   lockManagerOverride?: Pick<LockManager, "request">,
-  lockRetryBaseMs = 1_000): () => void {
+  lockRetryBaseMs = 1_000,
+  networkRetryBaseMs = 1_000): () => void {
   let running = false, stopped = false, pending = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let followUpTimer: ReturnType<typeof setTimeout> | undefined;
@@ -372,7 +373,7 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   };
   const scheduleNetworkRetry = () => {
     if (stopped || networkRetryTimer) return;
-    const delay = Math.min(30_000, 1_000 * 2 ** Math.min(networkRetryCount, 5));
+    const delay = Math.min(30_000, networkRetryBaseMs * 2 ** Math.min(networkRetryCount, 5));
     networkRetryCount++;
     networkRetryTimer = setTimeout(() => { networkRetryTimer = undefined; void run(); }, delay);
   };
