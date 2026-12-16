@@ -95,8 +95,19 @@ export function PwaRegister() {
           }
         }, (error) => {
           if (disposed) return;
+          const originalError = error instanceof SyncHttpError ? error.originalError : undefined;
           console.error("[KlarySmart sync] Échec d'un cycle de synchronisation.", {
             error,
+            errorName: error instanceof Error ? error.name : typeof error,
+            errorMessage: error instanceof Error ? error.message : String(error),
+            requestPath: error instanceof SyncHttpError ? error.requestPath : undefined,
+            originalError: originalError instanceof Error
+              ? {
+                  name: originalError.name,
+                  message: originalError.message,
+                  stack: originalError.stack,
+                }
+              : originalError,
             browserOnline: navigator.onLine,
           });
           if (error instanceof SyncHttpError && error.status === 401) setSyncState("auth-required");
