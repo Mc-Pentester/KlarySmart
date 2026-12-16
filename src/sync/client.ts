@@ -33,7 +33,15 @@ export interface SyncSummary {
   retried: number; pulled: number; pages: number; hasMore: boolean; serverPending: number;
 }
 export class SyncHttpError extends Error {
-  constructor(readonly status: number, readonly code: string) { super(code); }
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly originalError?: unknown,
+    readonly requestPath?: string,
+  ) {
+    super(code);
+    this.name = "SyncHttpError";
+  }
 }
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -223,7 +231,9 @@ export class PwaSyncClient {
     try {
       response = await this.fetcher(path, { method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
-    } catch { throw new SyncHttpError(0, "NETWORK_UNAVAILABLE"); }
+    } catch (error) {
+      throw new SyncHttpError(0, "NETWORK_UNAVAILABLE", error, path);
+    }
     if (!response.ok) {
       let code = "SYNC_REQUEST_FAILED";
       try { const data = await response.json() as { code?: string }; code = data.code ?? code; } catch { /* non-JSON error */ }
