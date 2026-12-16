@@ -33,22 +33,30 @@ export interface TenantContextOptions {
 }
 
 function logTenantDependencyFailure(stage: string, error: unknown): void {
-  const errorName = error instanceof Error ? error.name : "UnknownError";
+  const details =
+    typeof error === "object" && error !== null
+      ? error as { name?: unknown; code?: unknown; meta?: { code?: unknown } }
+      : {};
+  const errorName =
+    typeof details.name === "string" && /^[A-Za-z][A-Za-z0-9]*Error$/.test(details.name)
+      ? details.name.slice(0, 80)
+      : "UnknownError";
   const prismaCode =
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    /^P\d{4}$/.test(error.code)
-      ? error.code
+    typeof details.code === "string" && /^P\d{4}$/.test(details.code)
+      ? details.code
+      : undefined;
+  const databaseCode =
+    typeof details.meta?.code === "string" && /^[A-Z0-9]{5}$/.test(details.meta.code)
+      ? details.meta.code
       : undefined;
 
-  // Never log tokens, request bodies, SQL parameters, or raw error messages.
+  // Never log tokens, request bodies, SQL parameters, or raw database messages.
   console.error("[KlarySmart tenant]", {
     event: "dependency_failure",
     stage,
     errorName,
     ...(prismaCode ? { prismaCode } : {}),
+    ...(databaseCode ? { databaseCode } : {}),
   });
 }
 
