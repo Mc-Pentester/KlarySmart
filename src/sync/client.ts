@@ -203,7 +203,7 @@ export function syncDatabaseNameFor(organizationId: string, membershipId: string
 export function createScopedPwaSyncClient(
   organizationId: string,
   membershipId: string,
-  fetcher: FetchLike = fetch,
+  fetcher: FetchLike = (input, init) => globalThis.fetch(input, init),
 ): PwaSyncClient {
   const databaseName = syncDatabaseNameFor(organizationId, membershipId);
   const store = new IndexedDbSyncClientStore(indexedDB, globalThis.crypto, databaseName);
@@ -217,7 +217,8 @@ export function createScopedPwaSyncClient(
 
 export class PwaSyncClient {
   private readonly outbox: SyncOutbox;
-  constructor(private readonly store: SyncClientStore, private readonly fetcher: FetchLike = fetch,
+  constructor(private readonly store: SyncClientStore,
+    private readonly fetcher: FetchLike = (input, init) => globalThis.fetch(input, init),
     outbox?: SyncOutbox, private readonly makeId: () => string = () => crypto.randomUUID()) {
     if (outbox) {
       this.outbox = outbox;
