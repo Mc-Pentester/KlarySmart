@@ -8,6 +8,33 @@ function requiredEnv(name: string): string {
   return value;
 }
 
+function safeErrorMetadata(error: unknown): {
+  errorName: string;
+  errorCode?: string;
+  safeMessage?: string;
+} {
+  const candidate = error && typeof error === "object"
+    ? error as { name?: unknown; code?: unknown; message?: unknown }
+    : {};
+  const errorName = typeof candidate.name === "string" && /^[A-Za-z][A-Za-z0-9]*$/.test(candidate.name)
+    ? candidate.name
+    : "UnknownError";
+  const errorCode = typeof candidate.code === "string" && /^[A-Z0-9_]{1,40}$/.test(candidate.code)
+    ? candidate.code
+    : undefined;
+
+  // Only emit known configuration messages. Database/driver messages may
+  // contain connection details, SQL text, or values from school records.
+  const message = typeof candidate.message === "string" ? candidate.message : "";
+  const safeMessage = /^Missing required environment variable: [A-Z0-9_]+$/.test(message) ||
+    message === "Use separate least-privilege runtime and tenant-enumeration database credentials." ||
+    message === "SYNC_WORKER_BATCH_SIZE must be an integer from 1 to 25."
+    ? message
+    : undefined;
+
+  return { errorName, ...(errorCode ? { errorCode } : {}), ...(safeMessage ? { safeMessage } : {}) };
+}
+
 async function main(): Promise<void> {
   const runtimeUrl = requiredEnv("DATABASE_URL");
   const enumerationUrl = requiredEnv("SYNC_WORKER_ENUM_DATABASE_URL");
@@ -31,11 +58,16 @@ async function main(): Promise<void> {
         processed += result.processed;
         applied += result.applied;
         rejected += result.failed;
-      } catch {
+      } catch (error) {
         tenantErrors += 1;
+        console.error(JSON.stringify({
+          event: "sync_worker_tenant_error",
+          organizationId: organization.id,
+          ...safeErrorMetadata(error),
+        }));
       }
     }
-    console.info(JSON.stringify({ tenants: organizations.length, processed, applied, rejected, tenantErrors }));
+    console.info(JSON.stringify({ event: "sync_worker_batch_completed", tenants: organizations.length, processed, applied, rejected, tenantErrors }));
     if (tenantErrors > 0) process.exitCode = 1;
   } finally {
     await Promise.all([enumerator.$disconnect(), runtime.$disconnect()]);
@@ -43,7 +75,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : "Unknown sync worker failure";
-  console.error(message);
+  console.error(JSON.stringify({ event: "sync_worker_fatal", ...safeErrorMetadata(error) }));
   process.exitCode = 1;
 });
