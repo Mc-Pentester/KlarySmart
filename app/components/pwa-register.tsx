@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { createScopedPwaSyncClient, startPwaSync, SyncHttpError } from "@/src/sync/client";
+import { createScopedPwaSyncClient, readRememberedSyncScope, startPwaSync, SyncHttpError } from "@/src/sync/client";
 
 type SyncState = "idle" | "synced" | "queued" | "pending" | "blocked" | "auth-required" | "offline" | "error";
 type SessionResponse = {
@@ -122,7 +122,10 @@ export function PwaRegister() {
         // A stopped/unreachable school server is a normal offline condition,
         // even when Wi-Fi keeps navigator.onLine === true.
         if (error instanceof TypeError) {
-          if (!disposed) setSyncState("offline");
+          // A server outage is distinct from a browser network outage. Reuse
+          // the last authenticated scope only when this device has one saved.
+          const rememberedScope = readRememberedSyncScope(window.localStorage);
+          if (!disposed) setSyncState(rememberedScope ? "offline" : "error");
         } else {
           console.error("[KlarySmart sync] Échec de l'initialisation du client PWA.", error);
           if (!disposed) setSyncState("error");
