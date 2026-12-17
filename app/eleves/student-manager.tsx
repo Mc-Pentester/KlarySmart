@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { createScopedPwaSyncClient, type PwaSyncClient, type LocalStudent } from "@/src/sync/client";
+import { clearRememberedSyncScope, createScopedPwaSyncClient, readRememberedSyncScope, rememberSyncScope, type PwaSyncClient, type LocalStudent } from "@/src/sync/client";
 
 type Campus={id:string;name:string;code:string};
 type Student=LocalStudent & {campusName?:string|null};
@@ -34,47 +34,57 @@ export function StudentManager(){
   let disposed=false;
   let scopeGeneration=0;
   let syncSettledHandler:(()=>void)|undefined;
-  const initialize=async()=>{
-   const generation=++scopeGeneration;
-   if(!navigator.onLine)return;
-   try{
-    const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
-    if(response.status===401){if(!disposed){setSyncClient(null);setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);}return;}
-    if(!response.ok)return;
-    const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
-    const organizationId=session.principal?.organizationId;const membershipId=session.principal?.membershipId;
-    if(typeof organizationId!=="string"||typeof membershipId!=="string")return;
-    const client=createScopedPwaSyncClient(organizationId,membershipId);
-    if(disposed)return;
-    setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);
+  const activateScope=async(organizationId:string,membershipId:string,generation:number)=>{
+   const client=createScopedPwaSyncClient(organizationId,membershipId);
+   if(disposed||generation!==scopeGeneration)return;
+   const activateIfInitialized=async()=>{
+    try{
+     if(!disposed&&generation===scopeGeneration&&await client.isInitialized())setSyncClient(client);
+    }catch(error){console.error("[KlarySmart sync] Vérification de l'initialisation locale impossible.",error);}
+   };
+   const onSyncSettled=()=>{void activateIfInitialized();};
+   if(syncSettledHandler)window.removeEventListener("klarysmart:sync-settled",syncSettledHandler);
+   syncSettledHandler=onSyncSettled;
+   window.addEventListener("klarysmart:sync-settled",onSyncSettled);
+   await activateIfInitialized();
+   if(navigator.onLine){
     void fetch("/api/school/campuses",{credentials:"same-origin",cache:"no-store"})
      .then(r=>r.ok?r.json():{campuses:[]})
      .then(v=>{if(!disposed&&generation===scopeGeneration)setCampuses(v.campuses??[]);})
      .catch(()=>{if(!disposed&&generation===scopeGeneration)setCampuses([]);});
-    const activateIfInitialized = async () => {
-     try {
-      if (!disposed && generation === scopeGeneration && await client.isInitialized()) setSyncClient(client);
-     } catch (error) {
-      console.error("[KlarySmart sync] Vérification de l'initialisation locale impossible.", error);
-     }
-    };
-    const onSyncSettled = () => { void activateIfInitialized(); };
-    if (syncSettledHandler) window.removeEventListener("klarysmart:sync-settled", syncSettledHandler);
-    syncSettledHandler = onSyncSettled;
-    window.addEventListener("klarysmart:sync-settled", onSyncSettled);
-    // PwaRegister est l'unique orchestrateur des cycles réseau.
-    // Le registre élèves ne déclenche jamais syncOnce() directement : il attend
-    // que l'orchestrateur ait terminé l'application du snapshot initial.
-    await activateIfInitialized();
+   }
+  };
+  const initialize=async()=>{
+   const generation=++scopeGeneration;
+   const remembered=readRememberedSyncScope(window.localStorage);
+   if(!navigator.onLine){
+    if(remembered)await activateScope(remembered.organizationId,remembered.membershipId,generation);
+    return;
+   }
+   try{
+    const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+    if(response.status===401){
+     clearRememberedSyncScope(window.localStorage);
+     if(!disposed){setSyncClient(null);setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);}
+     return;
+    }
+    if(!response.ok)throw new Error("SESSION_CHECK_FAILED");
+    const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
+    const organizationId=session.principal?.organizationId;const membershipId=session.principal?.membershipId;
+    if(typeof organizationId!=="string"||typeof membershipId!=="string")throw new Error("SESSION_IDENTITY_INVALID");
+    rememberSyncScope(window.localStorage,organizationId,membershipId);
+    if(!disposed){setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);}
+    await activateScope(organizationId,membershipId,generation);
    }catch(error){
-    console.error("[KlarySmart sync] Échec de l'initialisation du client depuis le registre élèves.", error);
-    // Le mode hors connexion reste disponible si une copie locale est déjà initialisée.
+    console.error("[KlarySmart sync] Session réseau indisponible ; tentative de reprise locale.",error);
+    if(remembered)await activateScope(remembered.organizationId,remembered.membershipId,generation);
    }
   };
   void initialize();
   window.addEventListener("online",initialize);
+  window.addEventListener("offline",initialize);
   window.addEventListener("klarysmart:auth-changed",initialize);
-  return()=>{disposed=true;if(syncSettledHandler)window.removeEventListener("klarysmart:sync-settled",syncSettledHandler);window.removeEventListener("online",initialize);window.removeEventListener("klarysmart:auth-changed",initialize);};
+  return()=>{disposed=true;if(syncSettledHandler)window.removeEventListener("klarysmart:sync-settled",syncSettledHandler);window.removeEventListener("online",initialize);window.removeEventListener("offline",initialize);window.removeEventListener("klarysmart:auth-changed",initialize);};
  },[]);
  const load=useCallback(async()=>{
   setLoading(true);setError("");
@@ -183,20 +193,18 @@ export function StudentManager(){
  }
  async function archiveStudent(){
   if(!selected||archiving)return;
-  if(!navigator.onLine){setError("L’archivage nécessite une connexion Internet. Réessayez lorsque l’établissement sera en ligne.");return;}
   const label=selected.lastName+", "+selected.firstName;
-  const archiveConfirmation="Archiver le dossier de "+label+" ? "+String.fromCharCode(10,10)+"Le dossier sera retiré du registre actif, sans supprimer définitivement ses données scolaires.";
-  if(!window.confirm(archiveConfirmation))return;
+  if(!window.confirm("Archiver le dossier de "+label+" ? "+String.fromCharCode(10,10)+"Le dossier sera retiré du registre actif, sans suppression définitive de son historique."))return;
   setArchiving(true);setError("");setNotice("");
   try{
-   const response=await fetch(`/api/school/students/${selected.id}`,{method:"DELETE",credentials:"same-origin",headers:{Accept:"application/json"}});
-   const result=await response.json() as ApiError;
-   if(!response.ok)throw new Error(result.error??"Archivage impossible.");
+   if(!syncClient)throw new Error("Synchronisation locale non initialisée. Connectez-vous une première fois pour préparer cet appareil.");
+   await syncClient.enqueueStudentDeletion(selected);
+   window.dispatchEvent(new Event("klarysmart:sync"));
    setStudents(current=>current.filter(student=>student.id!==selected.id));
    setTotal(value=>Math.max(0,value-1));
    setSelected(null);setGuardians([]);
-   setNotice("Le dossier de "+label+" a été archivé. Ses données sont conservées.");
-  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur lors de l’archivage.");}
+   setNotice("Archivage enregistré localement. Il sera appliqué par le serveur dès que la synchronisation sera disponible.");
+  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur lors de la mise en file de l’archivage.");}
   finally{setArchiving(false);}
  }
  async function beginEditGuardian(guardian:Guardian){
