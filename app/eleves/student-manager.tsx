@@ -115,7 +115,7 @@ export function StudentManager({offlineMode=false}:{offlineMode?:boolean}={}){
     try{
      if(await syncClient.isInitialized()){
       const local=await syncClient.localStudents();
-      const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&(!search.trim()||[s.admissionNumber,s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
+      const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&(!search.trim()||[studentIdentificationCode(s.id),s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
       setTotal(filtered.length);setStudents(filtered.slice((page-1)*limit,page*limit));setError("");setNotice("Serveur inaccessible : affichage de la copie locale chiffrée.");recovered=true;
      }
     }catch(localError){console.error("[KlarySmart sync] Lecture locale de secours impossible.",localError);}
