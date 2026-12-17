@@ -55,8 +55,11 @@ function normalizeStudent(value: unknown): LocalStudent | null {
       (typeof s.dateOfBirth !== "string" && s.dateOfBirth !== null) ||
       (typeof s.campusId !== "string" && s.campusId !== null) ||
       typeof s.status !== "string" || !Number.isSafeInteger(s.syncVersion) || (s.syncVersion as number) < 1) return null;
-  const studentCode = typeof s.studentCode === "string" ? s.studentCode :
-    typeof s.admissionNumber === "string" ? studentIdentificationCode(s.id) : "";
+  let studentCode = "";
+  try {
+    studentCode = typeof s.studentCode === "string" ? s.studentCode :
+      typeof s.admissionNumber === "string" ? studentIdentificationCode(s.id) : "";
+  } catch { return null; }
   if (!/^KLS-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(studentCode)) return null;
   const { admissionNumber: _legacyAdmissionNumber, ...rest } = s;
   return { ...rest, studentCode } as LocalStudent;
