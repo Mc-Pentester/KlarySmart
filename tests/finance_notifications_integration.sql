@@ -14,8 +14,8 @@ INSERT INTO public."Membership" ("id","organizationId","userId","status") VALUES
 INSERT INTO public."Guardian" ("id","organizationId","firstName","lastName") VALUES
  ('94000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','Parent','One'),
  ('94000000-0000-4000-8000-000000000002','91000000-0000-4000-8000-000000000001','Parent','Two');
-INSERT INTO public."Student" ("id","organizationId","admissionNumber","firstName","lastName") VALUES
- ('95000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','FIN-001','Test','Student');
+INSERT INTO public."Student" ("id","organizationId","studentCode","firstName","lastName") VALUES
+ ('95000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','KLS-LN222222','Test','Student');
 INSERT INTO public."StudentGuardian" ("organizationId","studentId","guardianId","relationship","isPrimary") VALUES
  ('91000000-0000-4000-8000-000000000001','95000000-0000-4000-8000-000000000001','94000000-0000-4000-8000-000000000001','Parent',true),
  ('91000000-0000-4000-8000-000000000001','95000000-0000-4000-8000-000000000001','94000000-0000-4000-8000-000000000002','Parent',false);
