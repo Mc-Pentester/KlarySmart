@@ -1,3 +1,5 @@
+BEGIN;
+
 -- Add a dedicated student identifier while retaining admissionNumber for
 -- legacy clients and queued offline operations during the compatibility period.
 ALTER TABLE public."Student"
@@ -63,3 +65,5 @@ EXECUTE FUNCTION public.set_student_identification_code();
 
 CREATE UNIQUE INDEX "Student_organizationId_studentCode_key"
   ON public."Student"("organizationId", "studentCode");
+
+COMMIT;
