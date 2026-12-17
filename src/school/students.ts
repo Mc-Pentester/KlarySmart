@@ -228,7 +228,7 @@ function createGuardianRoute():TenantRoute {
   // Serialize guardian-primary changes per student. The transaction lock prevents two
   // concurrent requests from leaving multiple primary guardians for the same student.
   await tx.$queryRaw`
-   SELECT 1 AS "locked" FROM pg_advisory_xact_lock(hashtextextended(${id}::text, 0))
+   SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${id}::text, 0))) AS advisory_lock
   `;
   if(isPrimary){
    await tx.$queryRaw`
@@ -268,7 +268,7 @@ function updateGuardianRoute():TenantRoute {
   if((relationship!==undefined&&(relationship.length<1||relationship.length>80))||flags.some(k=>body[k]!==undefined&&typeof body[k]!=="boolean")||(body.emergencyPriority!==undefined&&body.emergencyPriority!==null&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact===true&&(!Number.isInteger(body.emergencyPriority)||Number(body.emergencyPriority)<1||Number(body.emergencyPriority)>20))||(body.isEmergencyContact===false&&body.emergencyPriority!=null))return json(400,{error:"Autorisations du responsable invalides."});
   const exists=await tx.$queryRaw<Array<{id:string}>>`SELECT sg."guardianId" AS "id" FROM public."StudentGuardian" sg JOIN public."Student" s ON s."organizationId"=sg."organizationId" AND s."id"=sg."studentId" WHERE sg."organizationId"=${context.organizationId}::uuid AND sg."studentId"=${ids.studentId}::uuid AND sg."guardianId"=${ids.guardianId}::uuid AND s."deletedAt" IS NULL`;
   if(!exists.length)return json(404,{error:"Responsable introuvable dans ce dossier."});
-  await tx.$queryRaw<Array<{ locked: number }>>`SELECT 1 AS "locked" FROM pg_advisory_xact_lock(hashtextextended(${ids.studentId}::text,0))`;
+  await tx.$queryRaw<Array<{ locked: number }>>`SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${ids.studentId}::text,0))) AS advisory_lock`;
   if(body.isPrimary===true)await tx.$queryRaw`UPDATE public."StudentGuardian" SET "isPrimary"=false WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "isPrimary"=true`;
   const rows=await tx.$queryRaw<Array<{relationship:string;isPrimary:boolean;isLegalGuardian:boolean;hasCustody:boolean;canPickup:boolean;isEmergencyContact:boolean;emergencyPriority:number|null}>>`UPDATE public."StudentGuardian" SET "relationship"=CASE WHEN ${body.relationship!==undefined} THEN ${relationship??null} ELSE "relationship" END,"isPrimary"=CASE WHEN ${body.isPrimary!==undefined} THEN ${body.isPrimary===true} ELSE "isPrimary" END,"isLegalGuardian"=CASE WHEN ${body.isLegalGuardian!==undefined} THEN ${body.isLegalGuardian===true} ELSE "isLegalGuardian" END,"hasCustody"=CASE WHEN ${body.hasCustody!==undefined} THEN ${body.hasCustody===true} ELSE "hasCustody" END,"canPickup"=CASE WHEN ${body.canPickup!==undefined} THEN ${body.canPickup===true} ELSE "canPickup" END,"isEmergencyContact"=CASE WHEN ${body.isEmergencyContact!==undefined} THEN ${body.isEmergencyContact===true} ELSE "isEmergencyContact" END,"emergencyPriority"=CASE WHEN ${body.isEmergencyContact===false} THEN NULL WHEN ${body.emergencyPriority!==undefined} THEN ${body.emergencyPriority} ELSE "emergencyPriority" END WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "guardianId"=${ids.guardianId}::uuid RETURNING "relationship","isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority"`;
   if(!rows.length)return json(404,{error:"Lien avec l’élève introuvable."});
@@ -281,7 +281,7 @@ function removeGuardianRoute():TenantRoute {
   if(request.method!=="DELETE")return json(405,{error:"Méthode non autorisée."},{Allow:"DELETE"});
   if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
   const ids=guardianPathIds(request);if(!ids)return json(400,{error:"Identifiants du responsable invalides."});
-  await tx.$queryRaw<Array<{ locked: number }>>`SELECT 1 AS "locked" FROM pg_advisory_xact_lock(hashtextextended(${ids.studentId}::text, 0))`;
+  await tx.$queryRaw<Array<{ locked: number }>>`SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${ids.studentId}::text, 0))) AS advisory_lock`;
   const removed=await tx.$queryRaw<Array<{guardianId:string}>>`
    DELETE FROM public."StudentGuardian"
    WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${ids.studentId}::uuid AND "guardianId"=${ids.guardianId}::uuid
