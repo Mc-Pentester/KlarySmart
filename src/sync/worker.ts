@@ -183,7 +183,7 @@ async function applyStudentCreate(tx: TenantTransaction, operation: InboxOperati
 
 async function applyStudentUpdate(tx: TenantTransaction, operation: InboxOperation): Promise<{reason:string|null; payload:StudentPayload|null; version:number}> {
   if (operation.baseVersion < 1 || operation.sequence !== operation.baseVersion + 1) return {reason:"VERSION_CONFLICT",payload:null,version:0};
-  const payload = parseStudentData(operation.payload);
+  const payload = parseStudentData(operation.payload, operation.aggregateId);
   if (!payload) return {reason:"INVALID_STUDENT_PAYLOAD",payload:null,version:0};
   if (payload.campusId) {
     const campus = await tx.$queryRaw<Array<{id:string}>>`
@@ -325,7 +325,7 @@ export async function processSyncInboxBatch(
       if (isCreate) {
         reason = await applyStudentCreate(tx, operation);
         version = 1;
-        payload = parseStudentData(operation.payload);
+        payload = parseStudentData(operation.payload, operation.aggregateId);
       } else if (isDelete) {
         const outcome = await applyStudentDelete(tx, operation);
         reason = outcome.reason;
