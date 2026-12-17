@@ -147,3 +147,31 @@ test("worker converts a legacy pending CREATE payload to the UUID-derived studen
   assert.ok(f.values[insert].includes(studentIdentificationCode(studentId)));
   assert.ok(!f.sql[insert].includes("admissionNumber"));
 });
+
+test("worker converts a legacy pending UPDATE payload without changing the student UUID or code", async () => {
+  const f = fixture({
+    operationKind: "UPDATE",
+    baseVersion: 1,
+    sequence: 2,
+    payload: { admissionNumber: "OLD-2026-01", firstName: "Marie-Claire", lastName: "Jean" },
+  });
+  const result = await processSyncInboxBatch(f.database, organizationId, 1);
+  assert.deepEqual(result, { processed: 1, applied: 1, failed: 0 });
+  const update = f.sql.findIndex((query) => query.includes('UPDATE public."Student" SET'));
+  assert.ok(update >= 0);
+  assert.ok(f.values[update].includes(studentIdentificationCode(studentId)));
+  assert.ok(f.values[update].includes(studentId));
+  const change = f.sql.findIndex((query) => query.includes('INSERT INTO public."SyncChange"'));
+  assert.ok(change >= 0);
+  assert.ok(f.values[change].includes(studentIdentificationCode(studentId)));
+  assert.equal(f.status, "COMPLETED");
+});
+
+test("worker accepts a valid ISO date in a student payload", async () => {
+  const f = fixture({
+    payload: { studentCode: "KLS-23456789", firstName: "Marie", lastName: "Jean", dateOfBirth: "2015-06-12" },
+  });
+  assert.deepEqual(await processSyncInboxBatch(f.database, organizationId, 1), {
+    processed: 1, applied: 1, failed: 0,
+  });
+});
