@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { createScopedPwaSyncClient, startPwaSync, SyncHttpError } from "@/src/sync/client";
+import { createScopedPwaSyncClient, readRememberedSyncScope, startPwaSync, SyncHttpError } from "@/src/sync/client";
 
 type SyncState = "idle" | "synced" | "queued" | "pending" | "blocked" | "auth-required" | "offline" | "error";
 type SessionResponse = {
@@ -112,13 +112,24 @@ export function PwaRegister() {
           });
           if (error instanceof SyncHttpError && error.status === 401) setSyncState("auth-required");
           else if (error instanceof SyncHttpError && error.status === 0) {
-            setSyncState(navigator.onLine ? "error" : "offline");
+            // navigator.onLine only reports network-interface state. The school
+            // server may be intentionally stopped while this device stays online.
+            setSyncState("offline");
           } else if (error instanceof Error && error.message === "SYNC_LOCK_BUSY") setSyncState("pending");
           else setSyncState("error");
         }, lockName);
       } catch (error) {
-        console.error("[KlarySmart sync] Échec de l'initialisation du client PWA.", error);
-        if (!disposed) setSyncState(navigator.onLine ? "error" : "offline");
+        // A stopped/unreachable school server is a normal offline condition,
+        // even when Wi-Fi keeps navigator.onLine === true.
+        if (error instanceof TypeError) {
+          // A server outage is distinct from a browser network outage. Reuse
+          // the last authenticated scope only when this device has one saved.
+          const rememberedScope = readRememberedSyncScope(window.localStorage);
+          if (!disposed) setSyncState(rememberedScope ? "offline" : "error");
+        } else {
+          console.error("[KlarySmart sync] Échec de l'initialisation du client PWA.", error);
+          if (!disposed) setSyncState("error");
+        }
       }
     };
 
@@ -135,7 +146,7 @@ export function PwaRegister() {
     syncState === "pending" ? "Synchronisation partielle : opérations en attente" :
     syncState === "blocked" ? "Synchronisation bloquée : intervention requise" :
     syncState === "auth-required" ? "Connexion requise pour synchroniser" :
-    syncState === "offline" ? "Synchronisation en attente du réseau" :
+    syncState === "offline" ? "Serveur indisponible — modifications conservées sur cet appareil" :
     syncState === "error" ? "Synchronisation indisponible" : "Synchronisation en attente";
 
   return (
