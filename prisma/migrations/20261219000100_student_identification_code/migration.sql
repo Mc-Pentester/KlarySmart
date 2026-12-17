@@ -39,8 +39,5 @@ BEGIN
   END LOOP;
 END $$;
 
-ALTER TABLE public."Student"
-  ALTER COLUMN "studentCode" SET NOT NULL;
-
 CREATE UNIQUE INDEX "Student_organizationId_studentCode_key"
   ON public."Student"("organizationId", "studentCode");
