@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { processSyncInboxBatch } from "../src/sync/worker.js";
+import { studentIdentificationCode } from "../src/sync/student-code.js";
 import type { TenantDatabase, TenantTransaction } from "../src/auth/tenant-context.js";
 
 const organizationId = "10000000-0000-4000-8000-000000000001";
@@ -143,6 +144,6 @@ test("worker converts a legacy pending CREATE payload to the UUID-derived studen
   assert.deepEqual(result, { processed: 1, applied: 1, failed: 0 });
   const insert = f.sql.findIndex((query) => query.includes('INSERT INTO public."Student"'));
   assert.ok(insert >= 0);
-  assert.ok(f.values[insert].includes("KLS-" + "23456789")); // the new payload path is independently covered by the worker contract.
+  assert.ok(f.values[insert].includes(studentIdentificationCode(studentId)));
   assert.ok(!f.sql[insert].includes("admissionNumber"));
 });
