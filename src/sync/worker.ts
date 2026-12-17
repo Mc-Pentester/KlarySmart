@@ -54,7 +54,7 @@ function parseStudentData(payload: unknown, aggregateId: string): StudentPayload
   const campusId = body.campusId === undefined || body.campusId === "" || body.campusId === null ? null : body.campusId;
   if (!/^KLS-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(studentCode) ||
       firstName.length < 1 || firstName.length > 100 || lastName.length < 1 || lastName.length > 100 ||
-      (dateOfBirth !== null && (typeof dateOfBirth !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(dateOfBirth) ||
+      (dateOfBirth !== null && (typeof dateOfBirth !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) ||
         Number.isNaN(Date.parse(dateOfBirth)) || new Date(dateOfBirth + "T00:00:00.000Z").toISOString().slice(0, 10) !== dateOfBirth ||
         new Date(dateOfBirth + "T00:00:00.000Z").getTime() > Date.now())) ||
       (campusId !== null && (typeof campusId !== "string" || !UUID.test(campusId)))) return null;
