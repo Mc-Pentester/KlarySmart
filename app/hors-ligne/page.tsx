@@ -24,8 +24,8 @@ export default function OfflinePage() {
             <div>
               <strong>Registre local</strong>
               <p className="subtitle">
-                Le serveur est inaccessible. Les données disponibles proviennent
-                de la copie locale chiffrée de cet appareil.
+                Le registre utilise la copie locale chiffrée de cet appareil.
+                Les modifications seront mises en attente jusqu’à la reprise du service.
               </p>
             </div>
           </div>
@@ -36,7 +36,7 @@ export default function OfflinePage() {
             Registre des inscriptions, dossiers individuels et responsables légaux.
           </p>
 
-          <StudentManager />
+          <StudentManager offlineMode />
         </div>
       </main>
     </div>
