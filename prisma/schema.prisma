@@ -298,7 +298,7 @@ model Student {
   organizationId String        @db.Uuid
   campusId       String?       @db.Uuid
   admissionNumber String       @db.VarChar(40)
-  studentCode     String        @db.VarChar(12)
+  studentCode     String?       @db.VarChar(12)
   firstName      String        @db.VarChar(100)
   lastName       String        @db.VarChar(100)
   dateOfBirth    DateTime?     @db.Date
