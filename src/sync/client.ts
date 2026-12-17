@@ -293,6 +293,17 @@ export class PwaSyncClient {
     if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
     const state = await this.store.state();
     if (!state?.initialized) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    const normalizedAdmissionNumber = student.admissionNumber.trim().toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9._/-]{0,39}$/.test(normalizedAdmissionNumber)) {
+      throw new Error("Numéro d’admission invalide.");
+    }
+    const duplicate = (await this.store.students()).find((current) =>
+      current.id !== student.id &&
+      current.admissionNumber.trim().toUpperCase() === normalizedAdmissionNumber
+    );
+    if (duplicate) {
+      throw new Error("Ce numéro d’admission est déjà utilisé par un autre élève de cet établissement.");
+    }
     const baseVersion = operationKind === "CREATE" ? 0 : student.syncVersion - 1;
     const sequence = student.syncVersion;
     if ((operationKind === "CREATE" && sequence !== 1) ||
