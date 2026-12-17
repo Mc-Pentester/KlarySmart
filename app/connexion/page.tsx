@@ -30,6 +30,7 @@ export default function SignInPage() {
         setError(result?.error ?? "Connexion impossible. Vérifiez vos informations et réessayez.");
         return;
       }
+      window.dispatchEvent(new Event("klarysmart:auth-changed"));
       router.replace("/");
       router.refresh();
     } catch {

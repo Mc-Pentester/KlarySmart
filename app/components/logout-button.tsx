@@ -10,6 +10,7 @@ export function LogoutButton() {
     try {
       const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store" });
       if (!response.ok) throw new Error("Logout request failed");
+      window.dispatchEvent(new Event("klarysmart:auth-changed"));
       router.replace("/connexion"); router.refresh();
     } catch {
       setError("Impossible de fermer la session. Réessayez."); setBusy(false);

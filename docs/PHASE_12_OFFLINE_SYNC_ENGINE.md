@@ -27,7 +27,7 @@ Construire la première brique exécutable du moteur de synchronisation côté c
 ## Étapes restantes de la phase 12
 
 1. **Livré dans cette suite :** chiffrement AES-GCM-256 des payloads, clé d'appareil non exportable, liaison cryptographique du contexte et destruction explicite de la clé.
-2. **Livré dans cette suite :** API push authentifiée, tenant-scoped, idempotente; premier worker serveur et adaptateur de création d'élève.
+2. **Livré :** API Push authentifiée et idempotente, outbox chiffrée et worker serveur pour les opérations CREATE, UPDATE et DELETE des élèves, avec contrôle des versions, des permissions et des règles métier.
 3. **Livré dans cette suite :** journal des changements d'élèves et API Pull avec pagination déterministe et curseurs chiffrés liés au tenant/appareil.
 4. Résolution humaine et auditée des conflits par domaine.
 5. Tests PostgreSQL concurrents et tests navigateur réels (mode avion, redémarrage, reprise).
@@ -57,7 +57,7 @@ Route : `POST /api/school/sync/push`.
 - Inbox dédiée `SyncInboxOperation`, avec RLS tenant forcée, contrainte d'unicité et audit de chaque nouvelle opération. Le lot est validé avant insertion afin qu'un conflit ne produise pas de demi-lot.
 - Réponse 202 = opération durablement mise en attente (`PENDING`), pas confirmation d'application métier.
 
-**Limite fonctionnelle explicite :** l'API push ne modifie aucune donnée métier. Le worker serveur applique uniquement la création d'élève après contrôle de version, de droits et de règles métier; les autres agrégats restent rejetés jusqu'à livraison de leurs adaptateurs.
+**Limite fonctionnelle explicite :** Push met les opérations en attente ; seul le worker serveur applique les mutations métier. Les adaptateurs livrés couvrent actuellement CREATE, UPDATE et DELETE pour les élèves. Les autres agrégats restent rejetés jusqu'à livraison de leurs adaptateurs dédiés.
 
 
 ## Worker serveur — premier adaptateur métier
@@ -65,10 +65,10 @@ Route : `POST /api/school/sync/push`.
 - Point d'entrée interne : `processSyncInboxBatch(database, organizationId, limit)`. Il n'est pas exposé par une route HTTP; son appel doit provenir d'un ordonnanceur serveur de confiance qui énumère les établissements. Aucun identifiant de tenant provenant du navigateur n'est accepté.
 - Chaque opération est sélectionnée avec `FOR UPDATE SKIP LOCKED`, puis validée et appliquée dans la même transaction tenant-scoped. Plusieurs workers peuvent donc traiter des lignes différentes sans double application.
 - Le worker revérifie l'état de l'établissement, de l'adhésion, de l'appareil et la permission métier actuelle `student.create`; une révocation depuis le push bloque l'application.
-- Premier adaptateur livré : création d'élève uniquement (`aggregateType=student`, `sequence=1`, `baseVersion=0`). L'identifiant de l'agrégat devient l'identifiant de l'élève. Le numéro d'admission, les champs, la date et l'appartenance du campus sont revalidés côté serveur.
+- Adaptateur élève : création (`sequence=1`, `baseVersion=0`), modification avec contrôle optimiste de version et archivage par tombstone. Le serveur revalide les champs, le numéro d'admission, le campus et la permission courante (`student.create`, `student.update` ou `student.archive`).
 - Les opérations inconnues, versions non prises en charge, doublons d'identifiant/numéro d'admission, campus invalide, permission révoquée ou appareil/adhésion inactif passent à `FAILED`; elles ne sont jamais rejouées automatiquement. Chaque rejet et chaque application produit un événement d'audit.
 - L'application métier et le passage à `COMPLETED` sont atomiques. Une panne avant commit laisse l'opération `PENDING` pour une reprise sûre.
-- Limite actuelle : pas encore de mise à jour d'élève, de Pull API, de résolution humaine ni de déclencheur/ordonnanceur déployé. Cette fonction est un worker invocable côté serveur, pas un service d'arrière-plan automatiquement actif.
+- Le worker peut être exécuté ponctuellement (`npm run sync:worker`) ou en continu (`npm run sync:worker:watch`). Son installation comme tâche Windows ou service systemd est documentée dans `docs/OFFLINE_OPERATIONS.md`; elle doit être effectuée sur le serveur local de l'établissement.
 
 
 ## API Pull authentifiée — première tranche
@@ -85,4 +85,4 @@ Route : `POST /api/school/sync/pull`.
 - Le curseur est stable tant que la clé de chiffrement ne change pas. Une rotation de `SYNC_CURSOR_SECRET` invalide les anciens curseurs; les clients doivent alors redémarrer leur rattrapage depuis le curseur initial.
 - Aucun endpoint de lecture ne renvoie les payloads inbox en attente, les erreurs internes ou les données d'autres tenants.
 
-**Limites restantes :** Pull ne fournit pas encore de snapshot initial complet ni de tombstones pour suppressions; le worker n'est pas encore déclenché automatiquement. L'adaptateur de domaine livré reste limité à la création d'élève.
+**Limites restantes :** le snapshot reste limité à 5 000 élèves. Les autres domaines métier (présences, notes, finances, tuteurs, classes, personnel, etc.) ne sont pas encore répliqués. Les tests navigateur réels et l'installation du worker sur le serveur de chaque établissement restent nécessaires.

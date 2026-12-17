@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { PwaSyncClient, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { clearRememberedSyncScope, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01",
@@ -12,6 +12,7 @@ class MemoryStore implements SyncClientStore {
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
   async students() { return [...this.records.values()]; }
   async upsertStudent(row: LocalStudent) { this.records.set(row.id, row); }
+  async removeStudent(id: string) { this.records.delete(id); }
   async applySnapshot(rows: LocalStudent[], cursor: string) {
     this.records = new Map(rows.map(row => [row.id, row]));
     this.value = { ...this.value!, cursor, initialized: true };
@@ -45,6 +46,23 @@ nodeTest("PWA local storage is isolated by organization and membership", () => {
   assert.notEqual(syncDatabaseNameFor(organizationA, membershipA), syncDatabaseNameFor(organizationA, membershipB));
   assert.notEqual(syncDatabaseNameFor(organizationA, membershipA), syncDatabaseNameFor(organizationB, membershipA));
   assert.throws(() => syncDatabaseNameFor("invalid", membershipA), /identité/i);
+});
+
+nodeTest("remembered offline sync scope is validated and can be cleared", () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem(key: string) { return values.get(key) ?? null; },
+    setItem(key: string, value: string) { values.set(key, value); },
+    removeItem(key: string) { values.delete(key); },
+  };
+  const organizationId = "10000000-0000-4000-8000-000000000001";
+  const membershipId = "20000000-0000-4000-8000-000000000001";
+  rememberSyncScope(storage, organizationId, membershipId);
+  assert.deepEqual(readRememberedSyncScope(storage), { organizationId, membershipId });
+  values.set("klarysmart.sync.scope.v1", JSON.stringify({ organizationId: "not-a-uuid", membershipId }));
+  assert.equal(readRememberedSyncScope(storage), null);
+  clearRememberedSyncScope(storage);
+  assert.equal(readRememberedSyncScope(storage), null);
 });
 
 nodeTest("PWA sync registers device, applies encrypted-store snapshot and resumes Pull", async () => {
@@ -137,6 +155,23 @@ nodeTest("student create mutations are stored in the outbox and update the local
   });
   assert.deepEqual(await client.localStudents(), [student]);
   assert.equal(await client.isInitialized(), true);
+});
+
+nodeTest("student deletion is queued durably and removed from the local replica", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
+  store.records.set(student.id, student);
+  const queue = new EmptyQueue();
+  const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue),
+    () => "70000000-0000-4000-8000-000000000088");
+  await client.enqueueStudentDeletion(student);
+  assert.equal(queue.rows.length, 1);
+  assert.equal(queue.rows[0].operationKind, "DELETE");
+  assert.equal(queue.rows[0].sequence, 2);
+  assert.equal(queue.rows[0].baseVersion, 1);
+  assert.deepEqual(queue.rows[0].payload, {});
+  assert.deepEqual(await client.localStudents(), []);
 });
 
 nodeTest("accepted Push stays pending until the worker change is observed by Pull", async () => {

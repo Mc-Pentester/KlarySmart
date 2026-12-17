@@ -35,7 +35,7 @@ function safeErrorMetadata(error: unknown): {
   return { errorName, ...(errorCode ? { errorCode } : {}), ...(safeMessage ? { safeMessage } : {}) };
 }
 
-async function main(): Promise<void> {
+async function runBatch(): Promise<void> {
   const runtimeUrl = requiredEnv("DATABASE_URL");
   const enumerationUrl = requiredEnv("SYNC_WORKER_ENUM_DATABASE_URL");
   if (runtimeUrl === enumerationUrl) throw new Error("Use separate least-privilege runtime and tenant-enumeration database credentials.");
@@ -72,6 +72,27 @@ async function main(): Promise<void> {
   } finally {
     await Promise.all([enumerator.$disconnect(), runtime.$disconnect()]);
   }
+}
+
+async function main(): Promise<void> {
+  if (!process.argv.includes("--watch")) return runBatch();
+  const intervalMs = Number(process.env.SYNC_WORKER_POLL_INTERVAL_MS ?? "5000");
+  if (!Number.isInteger(intervalMs) || intervalMs < 1_000 || intervalMs > 300_000) {
+    throw new Error("SYNC_WORKER_POLL_INTERVAL_MS must be an integer from 1000 to 300000.");
+  }
+  let stopping = false;
+  process.once("SIGINT", () => { stopping = true; });
+  process.once("SIGTERM", () => { stopping = true; });
+  console.info(JSON.stringify({ event: "sync_worker_watch_started", intervalMs }));
+  while (!stopping) {
+    try {
+      await runBatch();
+    } catch (error) {
+      console.error(JSON.stringify({ event: "sync_worker_watch_iteration_error", ...safeErrorMetadata(error) }));
+    }
+    if (!stopping) await new Promise<void>(resolve => setTimeout(resolve, intervalMs));
+  }
+  console.info(JSON.stringify({ event: "sync_worker_watch_stopped" }));
 }
 
 main().catch((error: unknown) => {

@@ -21,6 +21,7 @@ export interface SyncClientStore {
   saveState(state: ClientState): Promise<void>;
   students(): Promise<LocalStudent[]>;
   upsertStudent(student: LocalStudent): Promise<void>;
+  removeStudent(studentId: string): Promise<void>;
   applySnapshot(students: LocalStudent[], cursor: string): Promise<void>;
   applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
 }
@@ -138,6 +139,16 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       tx.onabort = () => reject(tx.error);
     });
   }
+  async removeStudent(studentId: string): Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("students", "readwrite");
+      tx.objectStore("students").delete(studentId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
   async applySnapshot(students: LocalStudent[], cursor: string): Promise<void> {
     if (students.length > 5000 || students.some(s => !isStudent(s))) throw new Error("Snapshot étudiant invalide ou trop volumineux.");
     const encrypted = await Promise.all(students.map(async student => ({
@@ -198,6 +209,27 @@ export function syncDatabaseNameFor(organizationId: string, membershipId: string
     throw new Error("Identité d'établissement ou d'adhésion invalide.");
   }
   return "klarysmart-sync-" + organizationId.toLowerCase() + "-" + membershipId.toLowerCase();
+}
+
+export interface RememberedSyncScope { organizationId: string; membershipId: string }
+const SYNC_SCOPE_STORAGE_KEY = "klarysmart.sync.scope.v1";
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export function rememberSyncScope(storage: Pick<Storage, "setItem">, organizationId: string, membershipId: string): void {
+  syncDatabaseNameFor(organizationId, membershipId);
+  storage.setItem(SYNC_SCOPE_STORAGE_KEY, JSON.stringify({ organizationId, membershipId }));
+}
+export function readRememberedSyncScope(storage: Pick<Storage, "getItem">): RememberedSyncScope | null {
+  try {
+    const raw = storage.getItem(SYNC_SCOPE_STORAGE_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof value.organizationId !== "string" || typeof value.membershipId !== "string" ||
+        !UUID_PATTERN.test(value.organizationId) || !UUID_PATTERN.test(value.membershipId)) return null;
+    return { organizationId: value.organizationId, membershipId: value.membershipId };
+  } catch { return null; }
+}
+export function clearRememberedSyncScope(storage: Pick<Storage, "removeItem">): void {
+  storage.removeItem(SYNC_SCOPE_STORAGE_KEY);
 }
 
 export function createScopedPwaSyncClient(
@@ -274,6 +306,21 @@ export class PwaSyncClient {
       },
     });
     await this.store.upsertStudent(student);
+  }
+  async enqueueStudentDeletion(student: LocalStudent): Promise<void> {
+    if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
+    const state = await this.store.state();
+    if (!state?.initialized) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    await this.outbox.enqueue({
+      idempotencyKey: this.makeId(),
+      aggregateType: "student",
+      aggregateId: student.id,
+      operationKind: "DELETE",
+      sequence: student.syncVersion + 1,
+      baseVersion: student.syncVersion,
+      payload: {},
+    });
+    await this.store.removeStudent(student.id);
   }
   async syncOnce(): Promise<SyncSummary> {
     let state = await this.store.state();
