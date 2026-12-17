@@ -157,6 +157,34 @@ nodeTest("student create mutations are stored in the outbox and update the local
   assert.equal(await client.isInitialized(), true);
 });
 
+nodeTest("student creation rejects an admission number already used locally, case-insensitively", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
+  store.records.set(student.id, { ...student, admissionNumber: "ST-01" });
+  const queue = new EmptyQueue();
+  const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue),
+    () => "70000000-0000-4000-8000-000000000088");
+  const duplicate = { ...student, id: "60000000-0000-4000-8000-000000000002",
+    admissionNumber: " st-01 ", syncVersion: 1 };
+  await assert.rejects(() => client.enqueueStudentMutation(duplicate, "CREATE"),
+    /numéro d’admission est déjà utilisé/i);
+  assert.equal(queue.rows.length, 0);
+  assert.equal((await client.localStudents()).length, 1);
+});
+
+nodeTest("student updates keep their own admission number without treating the same record as a duplicate", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
+  store.records.set(student.id, student);
+  const queue = new EmptyQueue();
+  const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue));
+  await client.enqueueStudentMutation({ ...student, firstName: "Marie-Claire", syncVersion: 2 }, "UPDATE");
+  assert.equal(queue.rows.length, 1);
+  assert.equal(queue.rows[0].operationKind, "UPDATE");
+  assert.equal((await client.localStudents())[0].firstName, "Marie-Claire");
+});
 nodeTest("student deletion is queued durably and removed from the local replica", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
