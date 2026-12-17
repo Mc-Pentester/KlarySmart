@@ -83,8 +83,9 @@ export function StudentManager(){
   void initialize();
   window.addEventListener("online",initialize);
   window.addEventListener("offline",initialize);
-  window.addEventListener("klarysmart:auth-changed",initialize);
-  return()=>{disposed=true;if(syncSettledHandler)window.removeEventListener("klarysmart:sync-settled",syncSettledHandler);window.removeEventListener("online",initialize);window.removeEventListener("offline",initialize);window.removeEventListener("klarysmart:auth-changed",initialize);};
+  const authChanged=()=>{if(!navigator.onLine){clearRememberedSyncScope(window.localStorage);setSyncClient(null);setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);}else void initialize();};
+  window.addEventListener("klarysmart:auth-changed",authChanged);
+  return()=>{disposed=true;if(syncSettledHandler)window.removeEventListener("klarysmart:sync-settled",syncSettledHandler);window.removeEventListener("online",initialize);window.removeEventListener("offline",initialize);window.removeEventListener("klarysmart:auth-changed",authChanged);};
  },[]);
  const load=useCallback(async()=>{
   setLoading(true);setError("");
@@ -104,7 +105,13 @@ export function StudentManager(){
    const result=await response.json() as {students?:Student[];total?:number}&ApiError;
    if(!response.ok)throw new Error(result.error??"Chargement des élèves impossible.");
    setStudents(result.students??[]);setTotal(result.total??0);
-  }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de chargement.");}
+  }catch(cause){
+   if(cause instanceof TypeError&&syncClient&&await syncClient.isInitialized()){
+    const local=await syncClient.localStudents();
+    const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&(!search.trim()||[s.admissionNumber,s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
+    setTotal(filtered.length);setStudents(filtered.slice((page-1)*limit,page*limit));setError("");setNotice("Serveur inaccessible : affichage de la copie locale chiffrée.");
+   }else setError(cause instanceof Error?cause.message:"Erreur de chargement.");
+  }
   finally{setLoading(false);}
  },[page,search,campusId,status,syncClient]);
  useEffect(()=>{void load();},[load]);
