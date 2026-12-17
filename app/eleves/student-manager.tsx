@@ -12,7 +12,7 @@ type AcademicYear={id:string;name:string;status:string};
 type SchoolClass={id:string;name:string;code:string;gradeLevel:string;capacity:number|null;enrolledCount:number;academicYearId:string;academicYearName:string};
 type Enrollment={id:string;studentId:string;schoolClassId:string;academicYearId:string;status:"ACTIVE"|"WITHDRAWN";enrolledAt:string;withdrawnAt:string|null;className:string;academicYearName:string};
 
-export function StudentManager(){
+export function StudentManager({offlineMode=false}:{offlineMode?:boolean}={}){
  const [students,setStudents]=useState<Student[]>([]);
  const [syncClient,setSyncClient]=useState<PwaSyncClient|null>(null);
  const [campuses,setCampuses]=useState<Campus[]>([]);
@@ -57,7 +57,10 @@ export function StudentManager(){
   const initialize=async()=>{
    const generation=++scopeGeneration;
    const remembered=readRememberedSyncScope(window.localStorage);
-   if(!navigator.onLine){
+   // The offline shell is an explicit local-workspace route. Do not infer
+   // backend reachability from navigator.onLine: Wi-Fi may be available while
+   // the school server/API is not.
+   if(offlineMode||!navigator.onLine){
     if(remembered)await activateScope(remembered.organizationId,remembered.membershipId,generation);
     return;
    }
@@ -86,11 +89,11 @@ export function StudentManager(){
   const authChanged=()=>{if(!navigator.onLine){clearRememberedSyncScope(window.localStorage);setSyncClient(null);setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);}else void initialize();};
   window.addEventListener("klarysmart:auth-changed",authChanged);
   return()=>{disposed=true;if(syncSettledHandler)window.removeEventListener("klarysmart:sync-settled",syncSettledHandler);window.removeEventListener("online",initialize);window.removeEventListener("offline",initialize);window.removeEventListener("klarysmart:auth-changed",authChanged);};
- },[]);
+ },[offlineMode]);
  const load=useCallback(async()=>{
   setLoading(true);setError("");
   try{
-   if(!navigator.onLine){
+   if(offlineMode||!navigator.onLine){
     if(!syncClient)throw new Error("Ouvrez le registre lorsque vous êtes connecté une première fois pour préparer la copie locale chiffrée.");
     if(!await syncClient.isInitialized())throw new Error("La première synchronisation doit être terminée en ligne avant le travail hors connexion.");
     const local=await syncClient.localStudents();
@@ -119,7 +122,7 @@ export function StudentManager(){
    if(!recovered)setError(cause instanceof Error?cause.message:"Erreur de chargement.");
   }
   finally{setLoading(false);}
- },[page,search,campusId,status,syncClient]);
+ },[page,search,campusId,status,syncClient,offlineMode]);
  useEffect(()=>{void load();},[load]);
  useEffect(()=>{
   const refresh=()=>{void load();};
@@ -292,8 +295,8 @@ export function StudentManager(){
       <div className="student-form-two"><div><label htmlFor="edit-student-dob">Date de naissance</label><input id="edit-student-dob" type="date" value={editDob} onChange={e=>setEditDob(e.target.value)}/></div><div><label htmlFor="edit-student-campus">Campus</label><select id="edit-student-campus" value={editCampus} onChange={e=>setEditCampus(e.target.value)}><option value="">Non défini</option>{campuses.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div></div>
       <button className="primary-button" type="submit" disabled={saving||archiving}>{saving?"Enregistrement…":"Enregistrer les modifications"}</button>
      </form>
-     <button className="secondary-button" type="button" onClick={()=>void archiveStudent()} disabled={archiving||saving||!isOnline} aria-label={"Archiver "+selected.firstName+" "+selected.lastName}>{archiving?"Archivage…":"Archiver le dossier"}</button>
-     {!isOnline?<p className="campus-empty">Connectez-vous pour archiver ce dossier.</p>:null}
+     <button className="secondary-button" type="button" onClick={()=>void archiveStudent()} disabled={archiving||saving||!syncClient} aria-label={"Archiver "+selected.firstName+" "+selected.lastName}>{archiving?"Archivage…":"Archiver le dossier"}</button>
+     {!syncClient?<p className="campus-empty">Initialisez d’abord la copie locale pour archiver ce dossier.</p>:null}
     </section>:null}
     {selected?<section className="panel student-create-panel">
      <div className="panel-head"><h3>Inscription et affectation</h3><span>{academicYear?.name??"Aucune année active"}</span></div>
