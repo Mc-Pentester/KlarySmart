@@ -303,3 +303,38 @@ nodeTest("PWA sync forwards an initial network failure to its error callback", a
   assert.equal((reported as SyncHttpError).status, 0);
   assert.equal((reported as SyncHttpError).code, "NETWORK_UNAVAILABLE");
 });
+
+
+nodeTest("PWA sync automatically retries transient network failures with backoff", async () => {
+  let syncCalls = 0;
+  let successes = 0;
+  const target = { addEventListener() {}, removeEventListener() {} };
+  const client = {
+    async syncOnce() {
+      syncCalls++;
+      if (syncCalls === 1) throw new SyncHttpError(0, "NETWORK_UNAVAILABLE");
+      return { registered: true, snapshotApplied: false, pushed: 0, blocked: 0, retried: 0,
+        pulled: 0, pages: 0, hasMore: false, serverPending: 0 };
+    },
+  } as unknown as PwaSyncClient;
+  const stop = startPwaSync(client, target, () => { successes++; }, undefined, undefined, undefined, 5, 5, 20);
+  await new Promise(resolve => setTimeout(resolve, 35));
+  stop();
+  assert.ok(syncCalls >= 2, "a transient network failure must schedule another sync attempt");
+  assert.equal(successes, 1, "the retry must complete successfully");
+});
+
+nodeTest("PWA sync does not automatically retry authentication or permanent client errors", async () => {
+  let syncCalls = 0;
+  const target = { addEventListener() {}, removeEventListener() {} };
+  const client = {
+    async syncOnce() {
+      syncCalls++;
+      throw new SyncHttpError(401, "AUTH_REQUIRED");
+    },
+  } as unknown as PwaSyncClient;
+  const stop = startPwaSync(client, target, undefined, undefined, undefined, undefined, 5, 5, 20);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  stop();
+  assert.equal(syncCalls, 1, "authentication failures must wait for re-authentication, not loop");
+});
