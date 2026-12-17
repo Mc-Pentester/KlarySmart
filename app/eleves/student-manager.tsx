@@ -136,7 +136,7 @@ export function StudentManager({offlineMode=false}:{offlineMode?:boolean}={}){
   event.preventDefault();setSaving(true);setError("");setNotice("");
   try{
    if(!syncClient)throw new Error("Synchronisation non initialisée. Connectez-vous puis réessayez.");
-   const id=crypto.randomUUID();const student:LocalStudent={id,admissionNumber:studentIdentificationCode(id),firstName:firstName.trim(),lastName:lastName.trim(),dateOfBirth:dateOfBirth||null,campusId:newCampus||null,status:"ACTIVE",syncVersion:1};
+   const id=crypto.randomUUID();const student:LocalStudent={id,studentCode:studentIdentificationCode(id),firstName:firstName.trim(),lastName:lastName.trim(),dateOfBirth:dateOfBirth||null,campusId:newCampus||null,status:"ACTIVE",syncVersion:1};
    await syncClient.enqueueStudentMutation(student,"CREATE");
    window.dispatchEvent(new Event("klarysmart:sync"));
    setStudents(current=>[student as Student,...current]);setTotal(value=>value+1);
