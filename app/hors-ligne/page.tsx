@@ -19,22 +19,22 @@ export default function OfflinePage() {
         </header>
 
         <div className="content">
-          <div className="status-banner" role="status">
-            <span className="status-symbol" aria-hidden="true">↻</span>
-            <div>
-              <strong>Registre local</strong>
-              <p className="subtitle">
-                Le registre utilise la copie locale chiffrée de cet appareil.
-                Les modifications seront mises en attente jusqu’à la reprise du service.
-              </p>
-            </div>
-          </div>
-
           <p className="eyebrow">VIE SCOLAIRE</p>
           <h1>Gestion des élèves</h1>
           <p className="subtitle">
             Registre des inscriptions, dossiers individuels et responsables légaux.
           </p>
+
+          <div className="status-banner" role="status">
+            <span className="status-symbol" aria-hidden="true">↻</span>
+            <div>
+              <strong>Registre local · Mode hors ligne</strong>
+              <p className="subtitle">
+                Les données sont lues depuis la copie locale chiffrée. Les modifications
+                seront mises en attente jusqu’à la reprise du service.
+              </p>
+            </div>
+          </div>
 
           <StudentManager offlineMode />
         </div>
