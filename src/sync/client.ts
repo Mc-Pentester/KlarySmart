@@ -127,7 +127,14 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     for (const row of rows) {
       const value = await this.cipher.decrypt(row.payload, row.context);
       const student = normalizeStudent(value);
-      if (student) result.push(student);
+      if (student) {
+        // Rewrite only legacy decrypted records in place; keep the same UUID,
+        // IndexedDB key, encryption key, and sync version.
+        if (typeof value === "object" && value !== null && "admissionNumber" in value) {
+          await this.upsertStudent(student);
+        }
+        result.push(student);
+      }
     }
     return result;
   }
