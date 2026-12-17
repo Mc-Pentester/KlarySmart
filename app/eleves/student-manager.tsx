@@ -106,11 +106,17 @@ export function StudentManager(){
    if(!response.ok)throw new Error(result.error??"Chargement des élèves impossible.");
    setStudents(result.students??[]);setTotal(result.total??0);
   }catch(cause){
-   if(cause instanceof TypeError&&syncClient&&await syncClient.isInitialized()){
-    const local=await syncClient.localStudents();
-    const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&(!search.trim()||[s.admissionNumber,s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
-    setTotal(filtered.length);setStudents(filtered.slice((page-1)*limit,page*limit));setError("");setNotice("Serveur inaccessible : affichage de la copie locale chiffrée.");
-   }else setError(cause instanceof Error?cause.message:"Erreur de chargement.");
+   let recovered=false;
+   if(cause instanceof TypeError&&syncClient){
+    try{
+     if(await syncClient.isInitialized()){
+      const local=await syncClient.localStudents();
+      const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&(!search.trim()||[s.admissionNumber,s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
+      setTotal(filtered.length);setStudents(filtered.slice((page-1)*limit,page*limit));setError("");setNotice("Serveur inaccessible : affichage de la copie locale chiffrée.");recovered=true;
+     }
+    }catch(localError){console.error("[KlarySmart sync] Lecture locale de secours impossible.",localError);}
+   }
+   if(!recovered)setError(cause instanceof Error?cause.message:"Erreur de chargement.");
   }
   finally{setLoading(false);}
  },[page,search,campusId,status,syncClient]);
