@@ -45,14 +45,17 @@ function parseStudentData(payload: unknown, aggregateId: string): StudentPayload
       !["firstName", "lastName"].every((key) => Object.hasOwn(body, key)) ||
       (!Object.hasOwn(body, "studentCode") && !Object.hasOwn(body, "admissionNumber"))) return null;
   // Accept old queued payloads, but never persist or republish admissionNumber.
+  // A supplied code must be the canonical code for this immutable aggregate UUID.
+  const canonicalStudentCode = studentIdentificationCode(aggregateId);
   const studentCode = typeof body.studentCode === "string"
     ? body.studentCode.trim().toUpperCase()
-    : typeof body.admissionNumber === "string" ? studentIdentificationCode(aggregateId) : "";
+    : typeof body.admissionNumber === "string" ? canonicalStudentCode : "";
   const firstName = typeof body.firstName === "string" ? body.firstName.trim() : "";
   const lastName = typeof body.lastName === "string" ? body.lastName.trim() : "";
   const dateOfBirth = body.dateOfBirth === undefined || body.dateOfBirth === null || body.dateOfBirth === "" ? null : body.dateOfBirth;
   const campusId = body.campusId === undefined || body.campusId === "" || body.campusId === null ? null : body.campusId;
   if (!/^KLS-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(studentCode) ||
+      studentCode !== canonicalStudentCode ||
       firstName.length < 1 || firstName.length > 100 || lastName.length < 1 || lastName.length > 100 ||
       (dateOfBirth !== null && (typeof dateOfBirth !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) ||
         Number.isNaN(Date.parse(dateOfBirth)) || new Date(dateOfBirth + "T00:00:00.000Z").toISOString().slice(0, 10) !== dateOfBirth ||
