@@ -1,9 +1,10 @@
 import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
 import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry } from "./outbox.js";
+import { studentIdentificationCode } from "./student-code.js";
 
 export interface LocalStudent {
   id: string;
-  admissionNumber: string;
+  studentCode: string;
   firstName: string;
   lastName: string;
   dateOfBirth: string | null;
@@ -47,14 +48,24 @@ export class SyncHttpError extends Error {
 }
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-function isStudent(value: unknown): value is LocalStudent {
-  if (!value || typeof value !== "object") return false;
+function normalizeStudent(value: unknown): LocalStudent | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const s = value as Record<string, unknown>;
-  return typeof s.id === "string" && typeof s.admissionNumber === "string" &&
-    typeof s.firstName === "string" && typeof s.lastName === "string" &&
-    (typeof s.dateOfBirth === "string" || s.dateOfBirth === null) &&
-    (typeof s.campusId === "string" || s.campusId === null) &&
-    typeof s.status === "string" && Number.isSafeInteger(s.syncVersion) && (s.syncVersion as number) > 0;
+  if (typeof s.id !== "string" || typeof s.firstName !== "string" || typeof s.lastName !== "string" ||
+      (typeof s.dateOfBirth !== "string" && s.dateOfBirth !== null) ||
+      (typeof s.campusId !== "string" && s.campusId !== null) ||
+      typeof s.status !== "string" || !Number.isSafeInteger(s.syncVersion) || (s.syncVersion as number) < 1) return null;
+  let studentCode = "";
+  try {
+    studentCode = typeof s.studentCode === "string" ? s.studentCode :
+      typeof s.admissionNumber === "string" ? studentIdentificationCode(s.id) : "";
+  } catch { return null; }
+  if (!/^KLS-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(studentCode)) return null;
+  const { admissionNumber: _legacyAdmissionNumber, ...rest } = s;
+  return { ...rest, studentCode } as LocalStudent;
+}
+function isStudent(value: unknown): value is LocalStudent {
+  return normalizeStudent(value) !== null;
 }
 function contextFor(student: LocalStudent) {
   return { idempotencyKey: student.id, aggregateType: "student", aggregateId: student.id,
@@ -118,7 +129,15 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const result: LocalStudent[] = [];
     for (const row of rows) {
       const value = await this.cipher.decrypt(row.payload, row.context);
-      if (isStudent(value)) result.push(value);
+      const student = normalizeStudent(value);
+      if (student) {
+        // Rewrite only legacy decrypted records in place; keep the same UUID,
+        // IndexedDB key, encryption key, and sync version.
+        if (typeof value === "object" && value !== null && "admissionNumber" in value) {
+          await this.upsertStudent(student);
+        }
+        result.push(student);
+      }
     }
     return result;
   }
@@ -293,6 +312,13 @@ export class PwaSyncClient {
     if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
     const state = await this.store.state();
     if (!state?.initialized) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    if (!/^KLS-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(student.studentCode)) {
+      throw new Error("Code d’identification élève invalide.");
+    }
+    const collision = (await this.store.students()).find(current =>
+      current.id !== student.id && current.studentCode === student.studentCode
+    );
+    if (collision) throw new Error("Collision de code d’identification. Réessayez avec un nouvel identifiant.");
     const baseVersion = operationKind === "CREATE" ? 0 : student.syncVersion - 1;
     const sequence = student.syncVersion;
     if ((operationKind === "CREATE" && sequence !== 1) ||
@@ -307,7 +333,7 @@ export class PwaSyncClient {
       sequence,
       baseVersion,
       payload: {
-        admissionNumber: student.admissionNumber,
+        studentCode: student.studentCode,
         firstName: student.firstName,
         lastName: student.lastName,
         dateOfBirth: student.dateOfBirth,
@@ -357,7 +383,14 @@ export class PwaSyncClient {
         const result = await this.json<{ accepted: number; operations: Array<{ idempotencyKey: string }> }>("/api/school/sync/push", {
           deviceId: state!.deviceId, operations: [{ idempotencyKey: entry.idempotencyKey, aggregateType: entry.aggregateType,
             aggregateId: entry.aggregateId, operationKind: entry.operationKind, sequence: entry.sequence,
-            baseVersion: entry.baseVersion, payload: entry.payload }],
+            baseVersion: entry.baseVersion, payload: (() => {
+              const payload = entry.payload as Record<string, unknown>;
+              if (entry.aggregateType === "student" && typeof payload.admissionNumber === "string" && typeof payload.studentCode !== "string") {
+                const { admissionNumber: _legacyAdmissionNumber, ...rest } = payload;
+                return { ...rest, studentCode: studentIdentificationCode(entry.aggregateId) };
+              }
+              return payload;
+            })() }],
         });
         if (result.accepted === 1) {
           acceptedForPull.push({ aggregateId: entry.aggregateId, version: entry.sequence });

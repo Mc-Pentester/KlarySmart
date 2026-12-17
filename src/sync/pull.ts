@@ -191,7 +191,7 @@ export function createSyncPullHandler(
   );
 }
 
-type SnapshotStudentRow = { id: string; admissionNumber: string; firstName: string; lastName: string; dateOfBirth: Date | string | null; campusId: string | null; status: string; syncVersion: number };
+type SnapshotStudentRow = { id: string; studentCode: string; firstName: string; lastName: string; dateOfBirth: Date | string | null; campusId: string | null; status: string; syncVersion: number };
 
 const snapshotRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
@@ -213,7 +213,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     SELECT public.lock_sync_journal_state(${context.organizationId}::uuid) AS "sequence"
   `;
   const students = await tx.$queryRaw<SnapshotStudentRow[]>`
-    SELECT "id", "admissionNumber", "firstName", "lastName", "dateOfBirth", "campusId",
+    SELECT "id", "studentCode", "firstName", "lastName", "dateOfBirth", "campusId",
       "status"::text AS "status", "syncVersion"
     FROM public."Student"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL

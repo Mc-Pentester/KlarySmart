@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { clearRememberedSyncScope, createScopedPwaSyncClient, readRememberedSyncScope, rememberSyncScope, type PwaSyncClient, type LocalStudent } from "@/src/sync/client";
+import { studentIdentificationCode } from "@/src/sync/student-code";
 
 type Campus={id:string;name:string;code:string};
 type Student=LocalStudent & {campusName?:string|null};
@@ -23,7 +24,7 @@ export function StudentManager({offlineMode=false}:{offlineMode?:boolean}={}){
  const [search,setSearch]=useState("");const [campusId,setCampusId]=useState("");const [status,setStatus]=useState("ACTIVE");
  const [page,setPage]=useState(1);const [total,setTotal]=useState(0);const limit=20;
  const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [archiving,setArchiving]=useState(false);const [isOnline,setIsOnline]=useState(true);const [error,setError]=useState("");const [notice,setNotice]=useState("");
- const [admissionNumber,setAdmissionNumber]=useState("");const [firstName,setFirstName]=useState("");const [lastName,setLastName]=useState("");const [dateOfBirth,setDateOfBirth]=useState("");const [newCampus,setNewCampus]=useState("");
+ const [firstName,setFirstName]=useState("");const [lastName,setLastName]=useState("");const [dateOfBirth,setDateOfBirth]=useState("");const [newCampus,setNewCampus]=useState("");
  const [editingGuardian,setEditingGuardian]=useState<Guardian|null>(null);
  const [editLegal,setEditLegal]=useState(false);const [editCustody,setEditCustody]=useState(false);const [editPickup,setEditPickup]=useState(false);const [editEmergency,setEditEmergency]=useState(false);const [editEmergencyPriority,setEditEmergencyPriority]=useState("1");
  const [newLegal,setNewLegal]=useState(false);const [newCustody,setNewCustody]=useState(false);const [newPickup,setNewPickup]=useState(false);const [newEmergency,setNewEmergency]=useState(false);const [newEmergencyPriority,setNewEmergencyPriority]=useState("1");const [editGuardianFirst,setEditGuardianFirst]=useState("");const [editGuardianLast,setEditGuardianLast]=useState("");const [editGuardianRelationship,setEditGuardianRelationship]=useState("Parent");const [editGuardianPhone,setEditGuardianPhone]=useState("");const [editGuardianEmail,setEditGuardianEmail]=useState("");const [editGuardianPrimary,setEditGuardianPrimary]=useState(false);
@@ -98,7 +99,7 @@ export function StudentManager({offlineMode=false}:{offlineMode?:boolean}={}){
     if(!await syncClient.isInitialized())throw new Error("La première synchronisation doit être terminée en ligne avant le travail hors connexion.");
     const local=await syncClient.localStudents();
     const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&
-     (!search.trim()||[s.admissionNumber,s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))))
+     (!search.trim()||[studentIdentificationCode(s.id),s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))))
      .sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
     setTotal(filtered.length);setStudents(filtered.slice((page-1)*limit,page*limit));return;
    }
@@ -114,7 +115,7 @@ export function StudentManager({offlineMode=false}:{offlineMode?:boolean}={}){
     try{
      if(await syncClient.isInitialized()){
       const local=await syncClient.localStudents();
-      const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&(!search.trim()||[s.admissionNumber,s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
+      const filtered=local.filter(s=>(status===""||s.status===status)&&(!campusId||s.campusId===campusId)&&(!search.trim()||[studentIdentificationCode(s.id),s.firstName,s.lastName].some(v=>v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
       setTotal(filtered.length);setStudents(filtered.slice((page-1)*limit,page*limit));setError("");setNotice("Serveur inaccessible : affichage de la copie locale chiffrée.");recovered=true;
      }
     }catch(localError){console.error("[KlarySmart sync] Lecture locale de secours impossible.",localError);}
@@ -135,11 +136,11 @@ export function StudentManager({offlineMode=false}:{offlineMode?:boolean}={}){
   event.preventDefault();setSaving(true);setError("");setNotice("");
   try{
    if(!syncClient)throw new Error("Synchronisation non initialisée. Connectez-vous puis réessayez.");
-   const student:LocalStudent={id:crypto.randomUUID(),admissionNumber,firstName:firstName.trim(),lastName:lastName.trim(),dateOfBirth:dateOfBirth||null,campusId:newCampus||null,status:"ACTIVE",syncVersion:1};
+   const id=crypto.randomUUID();const student:LocalStudent={id,studentCode:studentIdentificationCode(id),firstName:firstName.trim(),lastName:lastName.trim(),dateOfBirth:dateOfBirth||null,campusId:newCampus||null,status:"ACTIVE",syncVersion:1};
    await syncClient.enqueueStudentMutation(student,"CREATE");
    window.dispatchEvent(new Event("klarysmart:sync"));
    setStudents(current=>[student as Student,...current]);setTotal(value=>value+1);
-   setAdmissionNumber("");setFirstName("");setLastName("");setDateOfBirth("");setNewCampus("");setPage(1);setStatus("ACTIVE");setNotice("Inscription enregistrée localement et mise en file de synchronisation.");
+   setFirstName("");setLastName("");setDateOfBirth("");setNewCampus("");setPage(1);setStatus("ACTIVE");setNotice("Inscription enregistrée localement et mise en file de synchronisation.");
   }catch(cause){setError(cause instanceof Error?cause.message:"Erreur de création.");}
   finally{setSaving(false);}
  }
@@ -273,7 +274,7 @@ export function StudentManager({offlineMode=false}:{offlineMode?:boolean}={}){
     {error?<p className="campus-message error" role="alert">{error}</p>:null}{notice?<p className="campus-message success" role="status">{notice}</p>:null}
     {loading?<p className="campus-empty">Chargement du registre…</p>:students.length===0?<p className="campus-empty">Aucun élève ne correspond à ces critères.</p>:students.map(student=><button type="button" className={selected?.id===student.id?"student-row selected":"student-row"} key={student.id} onClick={()=>void openStudent(student)}>
       <span className="student-initials">{student.firstName.slice(0,1)}{student.lastName.slice(0,1)}</span>
-      <span className="student-row-main"><strong>{student.lastName}, {student.firstName}</strong><small>{student.admissionNumber} · {student.campusName??"Campus non défini"}</small></span>
+      <span className="student-row-main"><strong>{student.lastName}, {student.firstName}</strong><small>{studentIdentificationCode(student.id)} · {student.campusName??"Campus non défini"}</small></span>
       <span className="student-status">{student.status==="ACTIVE"?"Actif":student.status==="WITHDRAWN"?"Retiré":student.status==="GRADUATED"?"Diplômé":"Archivé"}</span>
     </button>)}
     <div className="student-pagination"><button type="button" disabled={page<=1||loading} onClick={()=>setPage(p=>p-1)}>Précédent</button><span>{page} / {pages}</span><button type="button" disabled={page>=pages||loading} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>
@@ -282,14 +283,14 @@ export function StudentManager({offlineMode=false}:{offlineMode?:boolean}={}){
     <section className="panel student-create-panel">
      <div className="panel-head"><h3>Nouvelle inscription</h3><span>Dossier élève</span></div>
      <form className="student-form" onSubmit={submitStudent}>
-      <label htmlFor="admission-number">Numéro d’admission</label><input id="admission-number" required maxLength={40} value={admissionNumber} onChange={e=>setAdmissionNumber(e.target.value.toUpperCase())} placeholder="Ex. 2026-001"/>
+      <p className="campus-empty">Un code d’identification unique sera généré automatiquement à l’inscription.</p>
       <div className="student-form-two"><div><label htmlFor="student-first">Prénom</label><input id="student-first" required maxLength={100} value={firstName} onChange={e=>setFirstName(e.target.value)} /></div><div><label htmlFor="student-last">Nom</label><input id="student-last" required maxLength={100} value={lastName} onChange={e=>setLastName(e.target.value)}/></div></div>
       <div className="student-form-two"><div><label htmlFor="student-dob">Date de naissance (facultatif)</label><input id="student-dob" type="date" value={dateOfBirth} onChange={e=>setDateOfBirth(e.target.value)}/></div><div><label htmlFor="student-campus">Campus</label><select id="student-campus" value={newCampus} onChange={e=>setNewCampus(e.target.value)}><option value="">Non défini</option>{campuses.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div></div>
       <button className="primary-button" type="submit" disabled={saving}>{saving?"Enregistrement…":"＋ Enregistrer l’élève"}</button>
      </form>
     </section>
     {selected?<section className="panel student-create-panel">
-     <div className="panel-head"><h3>Modifier le dossier</h3><span>{selected.admissionNumber}</span></div>
+     <div className="panel-head"><h3>Modifier le dossier</h3><span>{studentIdentificationCode(selected.id)}</span></div>
      <form className="student-form" onSubmit={updateStudent}>
       <div className="student-form-two"><div><label htmlFor="edit-student-first">Prénom</label><input id="edit-student-first" required maxLength={100} value={editFirst} onChange={e=>setEditFirst(e.target.value)}/></div><div><label htmlFor="edit-student-last">Nom</label><input id="edit-student-last" required maxLength={100} value={editLast} onChange={e=>setEditLast(e.target.value)}/></div></div>
       <div className="student-form-two"><div><label htmlFor="edit-student-dob">Date de naissance</label><input id="edit-student-dob" type="date" value={editDob} onChange={e=>setEditDob(e.target.value)}/></div><div><label htmlFor="edit-student-campus">Campus</label><select id="edit-student-campus" value={editCampus} onChange={e=>setEditCampus(e.target.value)}><option value="">Non défini</option>{campuses.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div></div>

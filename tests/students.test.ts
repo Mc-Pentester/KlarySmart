@@ -10,7 +10,7 @@ const principal:AuthPrincipal={
  membershipId:"40000000-0000-4000-8000-000000000001",
  sessionId:"90000000-0000-4000-8000-000000000001",
 };
-const student={id:"20000000-0000-4000-8000-000000000001",admissionNumber:"2026-001",firstName:"Jean",lastName:"Pierre",dateOfBirth:null,status:"ACTIVE",campusId:null,campusName:null,syncVersion:1,createdAt:"2026-12-08T00:00:00Z",updatedAt:"2026-12-08T00:00:00Z"};
+const student={id:"20000000-0000-4000-8000-000000000001",studentCode:"KLS-23456789",firstName:"Jean",lastName:"Pierre",dateOfBirth:null,status:"ACTIVE",campusId:null,campusName:null,syncVersion:1,createdAt:"2026-12-08T00:00:00Z",updatedAt:"2026-12-08T00:00:00Z"};
 function fixture(options:{allowed?:boolean;duplicate?:boolean;missingStudent?:boolean}={}){
  const queries:string[]=[];const values:unknown[][]=[];
  const auth={async authenticate(){return principal;}};
@@ -45,13 +45,13 @@ test("student listing is tenant-scoped, paginated and permission-guarded",async(
  const query=f.queries.find(q=>q.includes('FROM public."Student" s')&&!q.includes("count(*)"));
  assert.match(query??"",/"organizationId"=\?::uuid/);assert.ok(f.values.some(v=>v.includes(principal.organizationId)));
 });
-test("student creation normalizes admission number and binds authenticated tenant",async()=>{
- const f=fixture();const response=await f.handlers.create(request("POST",undefined,{admissionNumber:" 2026-001 ",firstName:" Jean ",lastName:" Pierre "}));
+test("student creation generates a dedicated student code and binds authenticated tenant",async()=>{
+ const f=fixture();const response=await f.handlers.create(request("POST",undefined,{firstName:" Jean ",lastName:" Pierre "}));
  assert.equal(response.status,201);const insert=f.queries.findIndex(q=>q.includes('INSERT INTO public."Student"'));
- assert.ok(f.values[insert].includes(principal.organizationId));assert.ok(f.values[insert].includes("2026-001"));
+ assert.ok(f.values[insert].includes(principal.organizationId));assert.ok(f.queries[insert].includes('"studentCode"'));assert.equal(f.queries[insert].includes("admissionNumber"),false);
 });
 test("online student create writes operation and change journal",async()=>{
- const f=fixture();const response=await f.handlers.create(request("POST",undefined,{admissionNumber:"2026-001",firstName:"Jean",lastName:"Pierre"}));
+ const f=fixture();const response=await f.handlers.create(request("POST",undefined,{firstName:"Jean",lastName:"Pierre"}));
  assert.equal(response.status,201);assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."SyncOperation"')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."SyncChange"')));
 });
 test("online student update increments version and journals the change",async()=>{
@@ -62,14 +62,14 @@ test("online student delete creates a PII-free tombstone",async()=>{
  const f=fixture();const response=await f.handlers.delete(request("DELETE","https://school.example.test/api/school/students/"+student.id,{}));
  assert.equal(response.status,200);assert.ok(f.queries.some(q=>q.includes('"deletedAt"=now()')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."SyncChange"')));
 });
-test("duplicate admission number returns conflict without exposing SQL details",async()=>{
- const f=fixture({duplicate:true});const response=await f.handlers.create(request("POST",undefined,{admissionNumber:"2026-001",firstName:"Jean",lastName:"Pierre"}));
+test("student code collision returns conflict without exposing SQL details",async()=>{
+ const f=fixture({duplicate:true});const response=await f.handlers.create(request("POST",undefined,{firstName:"Jean",lastName:"Pierre"}));
  assert.equal(response.status,409);
 });
 test("invalid student data and cross-origin mutations are rejected before writes",async()=>{
- const f=fixture();const invalid=await f.handlers.create(request("POST",undefined,{admissionNumber:"",firstName:"",lastName:"Pierre"}));
+ const f=fixture();const invalid=await f.handlers.create(request("POST",undefined,{firstName:"",lastName:"Pierre"}));
  assert.equal(invalid.status,400);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."Student"')),false);
- const csrf=await f.handlers.create(request("POST",undefined,{admissionNumber:"2026-002",firstName:"Jean",lastName:"Pierre"},"https://evil.example"));
+ const csrf=await f.handlers.create(request("POST",undefined,{firstName:"Jean",lastName:"Pierre"},"https://evil.example"));
  assert.equal(csrf.status,403);
 });
 test("missing student permission prevents student data queries",async()=>{

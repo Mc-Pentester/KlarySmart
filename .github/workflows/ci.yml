@@ -87,6 +87,8 @@ jobs:
         env:
           DATABASE_URL: postgresql://klarysmart_runtime:runtime-ci-only@localhost:5432/klarysmart?schema=public
           DIRECT_URL: postgresql://klarysmart_migrator:migrator-ci-only@localhost:5432/klarysmart?schema=public
+      - name: Verify student identification code migration invariants
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f tests/student_identification_code_migration.sql
       - name: Provision dedicated privileged service roles
         run: |
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 \

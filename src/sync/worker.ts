@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { TenantDatabase, TenantTransaction } from "../auth/tenant-context.js";
+import { studentIdentificationCode } from "./student-code.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_BATCH = 25;
@@ -23,7 +24,7 @@ type InboxOperation = {
 };
 
 type StudentPayload = {
-  admissionNumber: string;
+  studentCode: string;
   firstName: string;
   lastName: string;
   dateOfBirth: string | null;
@@ -36,32 +37,28 @@ export type SyncWorkerResult = {
   failed: number;
 };
 
-function parseStudentData(payload: unknown): StudentPayload | null {
+function parseStudentData(payload: unknown, aggregateId: string): StudentPayload | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const body = payload as Record<string, unknown>;
-  const allowed = ["admissionNumber", "firstName", "lastName", "dateOfBirth", "campusId"];
+  const allowed = ["studentCode", "admissionNumber", "firstName", "lastName", "dateOfBirth", "campusId"];
   if (Object.keys(body).some((key) => !allowed.includes(key)) ||
-      !["admissionNumber", "firstName", "lastName"].every((key) => Object.hasOwn(body, key))) return null;
-
-  const admissionNumber = typeof body.admissionNumber === "string" ? body.admissionNumber.trim().toUpperCase() : "";
+      !["firstName", "lastName"].every((key) => Object.hasOwn(body, key)) ||
+      (!Object.hasOwn(body, "studentCode") && !Object.hasOwn(body, "admissionNumber"))) return null;
+  // Accept old queued payloads, but never persist or republish admissionNumber.
+  const studentCode = typeof body.studentCode === "string"
+    ? body.studentCode.trim().toUpperCase()
+    : typeof body.admissionNumber === "string" ? studentIdentificationCode(aggregateId) : "";
   const firstName = typeof body.firstName === "string" ? body.firstName.trim() : "";
   const lastName = typeof body.lastName === "string" ? body.lastName.trim() : "";
-  const dateOfBirth = body.dateOfBirth === undefined || body.dateOfBirth === null || body.dateOfBirth === ""
-    ? null : body.dateOfBirth;
-  const campusId = body.campusId === undefined || body.campusId === "" || body.campusId === null
-    ? null : body.campusId;
-
-  if (!/^[A-Z0-9][A-Z0-9._/-]{0,39}$/.test(admissionNumber) ||
-      firstName.length < 1 || firstName.length > 100 ||
-      lastName.length < 1 || lastName.length > 100 ||
-      (dateOfBirth !== null && (typeof dateOfBirth !== "string" ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) ||
-        Number.isNaN(Date.parse(dateOfBirth)) ||
-        new Date(dateOfBirth + "T00:00:00.000Z").toISOString().slice(0, 10) !== dateOfBirth ||
+  const dateOfBirth = body.dateOfBirth === undefined || body.dateOfBirth === null || body.dateOfBirth === "" ? null : body.dateOfBirth;
+  const campusId = body.campusId === undefined || body.campusId === "" || body.campusId === null ? null : body.campusId;
+  if (!/^KLS-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(studentCode) ||
+      firstName.length < 1 || firstName.length > 100 || lastName.length < 1 || lastName.length > 100 ||
+      (dateOfBirth !== null && (typeof dateOfBirth !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) ||
+        Number.isNaN(Date.parse(dateOfBirth)) || new Date(dateOfBirth + "T00:00:00.000Z").toISOString().slice(0, 10) !== dateOfBirth ||
         new Date(dateOfBirth + "T00:00:00.000Z").getTime() > Date.now())) ||
       (campusId !== null && (typeof campusId !== "string" || !UUID.test(campusId)))) return null;
-
-  return { admissionNumber, firstName, lastName, dateOfBirth: dateOfBirth as string | null, campusId: campusId as string | null };
+  return { studentCode, firstName, lastName, dateOfBirth: dateOfBirth as string | null, campusId: campusId as string | null };
 }
 
 async function audit(
@@ -132,7 +129,7 @@ async function recordStudentChange(
       ${randomUUID()}::uuid, ${operation.organizationId}::uuid, ${syncOperationId}::uuid,
       'student', ${operation.aggregateId}, ${version},
       jsonb_build_object('student', jsonb_build_object(
-        'id', ${operation.aggregateId}::uuid, 'admissionNumber', ${payload.admissionNumber}::text,
+        'id', ${operation.aggregateId}::uuid, 'studentCode', ${payload.studentCode}::text,
         'firstName', ${payload.firstName}::text, 'lastName', ${payload.lastName}::text,
         'dateOfBirth', ${payload.dateOfBirth}::date, 'campusId', ${payload.campusId}::uuid, 'status', 'ACTIVE'::text,
         'syncVersion', ${version}::integer
@@ -142,7 +139,7 @@ async function recordStudentChange(
 }
 async function applyStudentCreate(tx: TenantTransaction, operation: InboxOperation): Promise<string | null> {
   if (operation.sequence !== 1 || operation.baseVersion !== 0) return "VERSION_CONFLICT";
-  const payload = parseStudentData(operation.payload);
+  const payload = parseStudentData(operation.payload, operation.aggregateId);
   if (!payload) return "INVALID_STUDENT_PAYLOAD";
 
   const duplicateId = await tx.$queryRaw<Array<{ id: string }>>`
@@ -156,7 +153,7 @@ async function applyStudentCreate(tx: TenantTransaction, operation: InboxOperati
   const duplicateAdmission = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM public."Student"
     WHERE "organizationId" = ${operation.organizationId}::uuid
-      AND "admissionNumber" = ${payload.admissionNumber}
+      AND "studentCode" = ${payload.studentCode}
     LIMIT 1
   `;
   if (duplicateAdmission.length) return "ADMISSION_NUMBER_ALREADY_USED";
@@ -173,11 +170,11 @@ async function applyStudentCreate(tx: TenantTransaction, operation: InboxOperati
 
   await tx.$queryRaw`
     INSERT INTO public."Student"
-      ("id", "organizationId", "campusId", "admissionNumber", "firstName", "lastName",
+      ("id", "organizationId", "campusId", "studentCode", "firstName", "lastName",
        "dateOfBirth", "status", "createdAt", "updatedAt")
     VALUES (
       ${operation.aggregateId}::uuid, ${operation.organizationId}::uuid, ${payload.campusId}::uuid,
-      ${payload.admissionNumber}, ${payload.firstName}, ${payload.lastName},
+      ${payload.studentCode}, ${payload.firstName}, ${payload.lastName},
       ${payload.dateOfBirth}::date, 'ACTIVE'::"StudentStatus", now(), now()
     )
   `;
@@ -186,7 +183,7 @@ async function applyStudentCreate(tx: TenantTransaction, operation: InboxOperati
 
 async function applyStudentUpdate(tx: TenantTransaction, operation: InboxOperation): Promise<{reason:string|null; payload:StudentPayload|null; version:number}> {
   if (operation.baseVersion < 1 || operation.sequence !== operation.baseVersion + 1) return {reason:"VERSION_CONFLICT",payload:null,version:0};
-  const payload = parseStudentData(operation.payload);
+  const payload = parseStudentData(operation.payload, operation.aggregateId);
   if (!payload) return {reason:"INVALID_STUDENT_PAYLOAD",payload:null,version:0};
   if (payload.campusId) {
     const campus = await tx.$queryRaw<Array<{id:string}>>`
@@ -198,13 +195,13 @@ async function applyStudentUpdate(tx: TenantTransaction, operation: InboxOperati
   const duplicate = await tx.$queryRaw<Array<{id:string}>>`
     SELECT "id" FROM public."Student"
     WHERE "organizationId" = ${operation.organizationId}::uuid
-      AND "admissionNumber" = ${payload.admissionNumber}
+      AND "studentCode" = ${payload.studentCode}
       AND "id" <> ${operation.aggregateId}::uuid AND "deletedAt" IS NULL LIMIT 1
   `;
   if (duplicate.length) return {reason:"ADMISSION_NUMBER_ALREADY_USED",payload:null,version:0};
   const updated = await tx.$queryRaw<Array<{syncVersion:number}>>`
     UPDATE public."Student" SET
-      "admissionNumber" = ${payload.admissionNumber}, "firstName" = ${payload.firstName},
+      "studentCode" = ${payload.studentCode}, "firstName" = ${payload.firstName},
       "lastName" = ${payload.lastName}, "dateOfBirth" = ${payload.dateOfBirth}::date,
       "campusId" = ${payload.campusId}::uuid, "syncVersion" = "syncVersion" + 1, "updatedAt" = now()
     WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${operation.aggregateId}::uuid
@@ -328,7 +325,7 @@ export async function processSyncInboxBatch(
       if (isCreate) {
         reason = await applyStudentCreate(tx, operation);
         version = 1;
-        payload = parseStudentData(operation.payload);
+        payload = parseStudentData(operation.payload, operation.aggregateId);
       } else if (isDelete) {
         const outcome = await applyStudentDelete(tx, operation);
         reason = outcome.reason;
