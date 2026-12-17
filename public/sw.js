@@ -1,7 +1,7 @@
 /* KlarySmart service worker: cache only versioned static assets.
  * Authenticated HTML, API responses, and user data are never cached.
  */
-const CACHE_NAME = "klarysmart-static-v1";
+const CACHE_NAME = "klarysmart-static-v2";
 const OFFLINE_URL = "/hors-ligne";
 const STATIC_PREFIX = "/_next/static/";
 
