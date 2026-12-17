@@ -15,11 +15,17 @@ STRICT
 AS $$
 DECLARE
   hex_id TEXT := replace(student_id::text, '-', '');
-  code_value BIGINT := ('x' || substr(hex_id, 1, 10))::bit(40)::bigint;
+  first_five_bytes BYTEA := decode(substr(hex_id, 1, 10), 'hex');
+  code_value BIGINT;
   alphabet CONSTANT TEXT := '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   suffix TEXT := '';
   position INTEGER;
 BEGIN
+  code_value := (get_byte(first_five_bytes, 0)::bigint << 32)
+    | (get_byte(first_five_bytes, 1)::bigint << 24)
+    | (get_byte(first_five_bytes, 2)::bigint << 16)
+    | (get_byte(first_five_bytes, 3)::bigint << 8)
+    | get_byte(first_five_bytes, 4)::bigint;
   FOR position IN 1..8 LOOP
     suffix := substr(alphabet, (code_value % 32)::INTEGER + 1, 1) || suffix;
     code_value := code_value / 32;
