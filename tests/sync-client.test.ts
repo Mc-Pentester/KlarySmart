@@ -161,7 +161,7 @@ nodeTest("student creation rejects a duplicate student identification code local
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
     deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
-  store.records.set(student.id, { ...student, admissionNumber: "ST-01" });
+  store.records.set(student.id, { ...student, studentCode: "KLS-23456789" });
   const queue = new EmptyQueue();
   const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue),
     () => "70000000-0000-4000-8000-000000000088");
