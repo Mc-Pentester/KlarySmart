@@ -305,6 +305,10 @@ export class PwaSyncClient {
     if (!/^KLS-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(student.studentCode)) {
       throw new Error("Code d’identification élève invalide.");
     }
+    const collision = (await this.store.students()).find(current =>
+      current.id !== student.id && current.studentCode === student.studentCode
+    );
+    if (collision) throw new Error("Collision de code d’identification. Réessayez avec un nouvel identifiant.");
     const baseVersion = operationKind === "CREATE" ? 0 : student.syncVersion - 1;
     const sequence = student.syncVersion;
     if ((operationKind === "CREATE" && sequence !== 1) ||
