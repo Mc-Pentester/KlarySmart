@@ -195,7 +195,7 @@ async function applyStudentUpdate(tx: TenantTransaction, operation: InboxOperati
   const duplicate = await tx.$queryRaw<Array<{id:string}>>`
     SELECT "id" FROM public."Student"
     WHERE "organizationId" = ${operation.organizationId}::uuid
-      AND "admissionNumber" = ${payload.admissionNumber}
+      AND "studentCode" = ${payload.studentCode}
       AND "id" <> ${operation.aggregateId}::uuid AND "deletedAt" IS NULL LIMIT 1
   `;
   if (duplicate.length) return {reason:"ADMISSION_NUMBER_ALREADY_USED",payload:null,version:0};
