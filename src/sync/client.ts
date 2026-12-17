@@ -39,6 +39,7 @@ export class SyncHttpError extends Error {
     readonly code: string,
     readonly originalError?: unknown,
     readonly requestPath?: string,
+    readonly retryAfterMs?: number,
   ) {
     super(code);
     this.name = "SyncHttpError";
@@ -270,7 +271,15 @@ export class PwaSyncClient {
     if (!response.ok) {
       let code = "SYNC_REQUEST_FAILED";
       try { const data = await response.json() as { code?: string }; code = data.code ?? code; } catch { /* non-JSON error */ }
-      throw new SyncHttpError(response.status, code);
+      const retryAfter = response.headers.get("Retry-After");
+      let retryAfterMs: number | undefined;
+      if (retryAfter) {
+        const seconds = Number(retryAfter);
+        const dateDelay = Date.parse(retryAfter) - Date.now();
+        const parsed = Number.isFinite(seconds) ? seconds * 1_000 : dateDelay;
+        if (Number.isFinite(parsed) && parsed > 0) retryAfterMs = Math.min(parsed, 5 * 60_000);
+      }
+      throw new SyncHttpError(response.status, code, undefined, path, retryAfterMs);
     }
     return await response.json() as T;
   }
@@ -396,12 +405,31 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   onError: (error: unknown) => void = () => undefined,
   lockName?: string,
   lockManagerOverride?: Pick<LockManager, "request">,
-  lockRetryBaseMs = 1_000): () => void {
+  lockRetryBaseMs = 1_000,
+  retryBaseMs = 2_000,
+  retryMaxMs = 60_000): () => void {
   let running = false, stopped = false, pending = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let errorRetryTimer: ReturnType<typeof setTimeout> | undefined;
   let followUpTimer: ReturnType<typeof setTimeout> | undefined;
   let followUpDelay = 2_000;
   let lockRetries = 0;
+  let errorRetries = 0;
+  const scheduleErrorRetry = (error: unknown) => {
+    if (stopped || errorRetryTimer) return;
+    const retryable = error instanceof SyncHttpError
+      ? error.status === 0 || error.status === 429 || error.status >= 500
+      : false;
+    if (!retryable) return;
+    const exponentialDelay = Math.min(retryMaxMs, retryBaseMs * 2 ** Math.min(errorRetries, 10));
+    const serverDelay = error instanceof SyncHttpError ? error.retryAfterMs ?? 0 : 0;
+    const delay = Math.min(retryMaxMs, Math.max(exponentialDelay, serverDelay));
+    errorRetries++;
+    errorRetryTimer = setTimeout(() => {
+      errorRetryTimer = undefined;
+      void run();
+    }, delay);
+  };
   const scheduleFollowUp = () => {
     if (stopped || followUpTimer) return;
     followUpTimer = setTimeout(() => {
@@ -430,6 +458,7 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
           acquired = true;
           lockRetries = 0;
           const summary = await client.syncOnce();
+          errorRetries = 0;
           onResult(summary);
           if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
           else followUpDelay = 2_000;
@@ -440,14 +469,23 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
         }
       } else {
         const summary = await client.syncOnce();
+        errorRetries = 0;
         onResult(summary);
         if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
         else followUpDelay = 2_000;
       }
-    } catch (error) { onError(error); }
+    } catch (error) {
+      onError(error);
+      scheduleErrorRetry(error);
+    }
     finally { running = false; if (pending && !stopped) { pending = false; void run(); } }
   };
-  const online = () => { void run(); };
+  const online = () => {
+    if (errorRetryTimer) clearTimeout(errorRetryTimer);
+    errorRetryTimer = undefined;
+    errorRetries = 0;
+    void run();
+  };
   target.addEventListener("online", online);
   target.addEventListener("focus", online);
   target.addEventListener("klarysmart:sync", online as EventListener);
@@ -455,8 +493,10 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
   return () => {
     stopped = true;
     if (retryTimer) clearTimeout(retryTimer);
+    if (errorRetryTimer) clearTimeout(errorRetryTimer);
     if (followUpTimer) clearTimeout(followUpTimer);
     retryTimer = undefined;
+    errorRetryTimer = undefined;
     followUpTimer = undefined;
     target.removeEventListener("online", online);
     target.removeEventListener("focus", online);
