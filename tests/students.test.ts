@@ -30,7 +30,7 @@ function fixture(options:{allowed?:boolean;duplicate?:boolean;missingStudent?:bo
   if(sql.includes('SELECT g."id" FROM public."Guardian" g'))return [{id:"50000000-0000-4000-8000-000000000001"}] as T;
   if(sql.includes('UPDATE public."StudentGuardian"')&&sql.includes('RETURNING "relationship"'))return [{relationship:"Mère",isPrimary:true,isLegalGuardian:true,hasCustody:true,canPickup:true,isEmergencyContact:true,emergencyPriority:1}] as T;
   if(sql.includes('DELETE FROM public."StudentGuardian"'))return [{guardianId:"50000000-0000-4000-8000-000000000001"}] as T;
-  if(sql.includes('SELECT pg_advisory_xact_lock')||sql.includes('UPDATE public."StudentGuardian"')||sql.includes('UPDATE public."Guardian" SET')||sql.includes('INSERT INTO public."Guardian"')||sql.includes('INSERT INTO public."StudentGuardian"'))return [] as T;
+  if(sql.includes('pg_advisory_xact_lock')||sql.includes('UPDATE public."StudentGuardian"')||sql.includes('UPDATE public."Guardian" SET')||sql.includes('INSERT INTO public."Guardian"')||sql.includes('INSERT INTO public."StudentGuardian"'))return [] as T;
   throw new Error("Unexpected SQL: "+sql);
  }};
  const database:TenantDatabase={$transaction:async<T>(cb:(tx:TenantTransaction)=>Promise<T>)=>cb(tx)};
