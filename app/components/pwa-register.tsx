@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { createScopedPwaSyncClient, startPwaSync, SyncHttpError } from "@/src/sync/client";
+import { createScopedPwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError } from "@/src/sync/client";
 
 type SyncState = "idle" | "synced" | "queued" | "pending" | "blocked" | "auth-required" | "offline" | "error";
 type SessionResponse = {
@@ -52,6 +52,24 @@ export function PwaRegister() {
     const initialize = async () => {
       if (!("indexedDB" in window) || !window.isSecureContext || !window.crypto?.subtle) return;
       try {
+        const rememberedScope = readRememberedSyncScope();
+        if (!navigator.onLine) {
+          if (!rememberedScope) {
+            if (!disposed) setSyncState("offline");
+            return;
+          }
+          const client = createScopedPwaSyncClient(rememberedScope.organizationId, rememberedScope.membershipId);
+          const lockName = "klarysmart-sync:" + rememberedScope.organizationId + ":" + rememberedScope.membershipId;
+          stopSync = startPwaSync(client, window, (summary) => {
+            if (disposed) return;
+            if (summary.blocked > 0) setSyncState("blocked");
+            else if (summary.serverPending > 0) setSyncState("queued");
+            else setSyncState("offline");
+          }, (error) => {
+            if (!disposed) setSyncState(error instanceof SyncHttpError && error.status === 0 ? "offline" : "error");
+          }, lockName);
+          return;
+        }
         const response = await fetch("/api/auth/session", {
           method: "GET",
           credentials: "same-origin",
@@ -69,6 +87,7 @@ export function PwaRegister() {
         if (typeof organizationId !== "string" || typeof membershipId !== "string") {
           throw new Error("SESSION_IDENTITY_INVALID");
         }
+        rememberSyncScope({ organizationId, membershipId });
         if (disposed) return;
 
         const client = createScopedPwaSyncClient(organizationId, membershipId);

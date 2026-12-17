@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { PwaSyncClient, startPwaSync, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { forgetRememberedSyncScope, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01",
@@ -36,6 +36,22 @@ class EmptyQueue implements SyncQueueStore {
   async remove(id: string) { this.rows = this.rows.filter(row => row.id !== id); }
 }
 function response(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }); }
+
+nodeTest("offline bootstrap remembers and restores only a valid sync scope", () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+  const scope = { organizationId: "10000000-0000-4000-8000-000000000001", membershipId: "20000000-0000-4000-8000-000000000001" };
+  rememberSyncScope(scope, storage);
+  assert.deepEqual(readRememberedSyncScope(storage), scope);
+  values.set("klarysmart:last-sync-scope", JSON.stringify({ organizationId: "invalid", membershipId: scope.membershipId }));
+  assert.equal(readRememberedSyncScope(storage), null);
+  rememberSyncScope(scope, storage); forgetRememberedSyncScope(storage);
+  assert.equal(readRememberedSyncScope(storage), null);
+});
 
 nodeTest("PWA local storage is isolated by organization and membership", () => {
   const organizationA = "10000000-0000-4000-8000-000000000001";

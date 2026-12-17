@@ -36,6 +36,44 @@ export class SyncHttpError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
 }
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+export type SyncScope = { organizationId: string; membershipId: string };
+
+const LAST_SYNC_SCOPE_KEY = "klarysmart:last-sync-scope";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function browserStorage(storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">) {
+  if (storage) return storage;
+  if (typeof window === "undefined") return undefined;
+  try { return window.localStorage; } catch { return undefined; }
+}
+
+function validSyncScope(value: unknown): value is SyncScope {
+  if (!value || typeof value !== "object") return false;
+  const scope = value as Record<string, unknown>;
+  return typeof scope.organizationId === "string" && UUID.test(scope.organizationId) &&
+    typeof scope.membershipId === "string" && UUID.test(scope.membershipId);
+}
+
+/** Stores only non-secret identifiers needed to reopen encrypted local data offline. */
+export function rememberSyncScope(scope: SyncScope, storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">): void {
+  if (!validSyncScope(scope)) return;
+  try { browserStorage(storage)?.setItem(LAST_SYNC_SCOPE_KEY, JSON.stringify(scope)); } catch { /* storage may be unavailable */ }
+}
+
+export function readRememberedSyncScope(storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">): SyncScope | null {
+  try {
+    const raw = browserStorage(storage)?.getItem(LAST_SYNC_SCOPE_KEY);
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    return validSyncScope(value)
+      ? { organizationId: value.organizationId.toLowerCase(), membershipId: value.membershipId.toLowerCase() }
+      : null;
+  } catch { return null; }
+}
+
+export function forgetRememberedSyncScope(storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">): void {
+  try { browserStorage(storage)?.removeItem(LAST_SYNC_SCOPE_KEY); } catch { /* storage may be unavailable */ }
+}
 
 function isStudent(value: unknown): value is LocalStudent {
   if (!value || typeof value !== "object") return false;

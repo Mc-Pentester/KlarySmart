@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { createScopedPwaSyncClient, type PwaSyncClient, type LocalStudent } from "@/src/sync/client";
+import { createScopedPwaSyncClient, readRememberedSyncScope, rememberSyncScope, type PwaSyncClient, type LocalStudent } from "@/src/sync/client";
 
 type Campus={id:string;name:string;code:string};
 type Student=LocalStudent & {campusName?:string|null};
@@ -27,7 +27,11 @@ export function StudentManager(){
   let scopeGeneration=0;
   const initialize=async()=>{
    const generation=++scopeGeneration;
-   if(!navigator.onLine)return;
+   if(!navigator.onLine){
+    const remembered=readRememberedSyncScope();
+    if(remembered&&!disposed)setSyncClient(createScopedPwaSyncClient(remembered.organizationId,remembered.membershipId));
+    return;
+   }
    try{
     const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
     if(response.status===401){if(!disposed){setSyncClient(null);setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);}return;}
@@ -35,6 +39,7 @@ export function StudentManager(){
     const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
     const organizationId=session.principal?.organizationId;const membershipId=session.principal?.membershipId;
     if(typeof organizationId!=="string"||typeof membershipId!=="string")return;
+    rememberSyncScope({organizationId,membershipId});
     const client=createScopedPwaSyncClient(organizationId,membershipId);
     if(disposed)return;
     setStudents([]);setSelected(null);setGuardians([]);setCampuses([]);

@@ -8,10 +8,10 @@ export default function OfflinePage() {
         <h1>Connexion indisponible</h1>
         <p className="subtitle" style={{ lineHeight: 1.7, marginTop: 16 }}>
           Le serveur de votre établissement ou Internet est momentanément inaccessible.
-          Cette version ne conserve pas encore les données scolaires sur cet appareil.
+          Le registre des élèves reste disponible hors ligne après une première synchronisation.
         </p>
         <p className="subtitle" style={{ lineHeight: 1.7 }}>
-          Rétablissez la connexion puis rechargez la page pour reprendre votre travail.
+          Pour les autres modules, rétablissez la connexion puis rechargez la page.
         </p>
         <a className="primary-button" href="/" style={{ display: "inline-block", marginTop: 12 }}>
           Réessayer
