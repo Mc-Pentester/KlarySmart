@@ -22,7 +22,7 @@ function fixture(options: { operationKind?: "CREATE" | "UPDATE" | "DELETE"; aggr
     aggregateType: options.aggregateType ?? "student", aggregateId: studentId,
     operationKind: options.operationKind ?? (options.baseVersion ? "UPDATE" : "CREATE"),
     sequence: options.sequence ?? 1, baseVersion: options.baseVersion ?? 0,
-    payload: options.payload ?? { admissionNumber: "ST-001", firstName: "Marie", lastName: "Jean" },
+    payload: options.payload ?? { studentCode: "KLS-23456789", firstName: "Marie", lastName: "Jean" },
   };
   const tx: TenantTransaction = {
     $queryRaw: async <T>(parts: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
@@ -32,7 +32,7 @@ function fixture(options: { operationKind?: "CREATE" | "UPDATE" | "DELETE"; aggr
       if (query.includes('FROM public."SyncInboxOperation" inbox')) return (pending ? [operation] : []) as T;
       if (query.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.granted === false ? 0 : 1 }] as T;
       if (query.includes('UPDATE public."Student" SET')) return (options.casMiss ? [] : [{ syncVersion: operation.baseVersion + 1 }]) as T;
-      if (query.includes('FROM public."Student"') && query.includes('"admissionNumber"')) return (options.duplicateAdmission ? [{ id: studentId }] : []) as T;
+      if (query.includes('FROM public."Student"') && query.includes('"studentCode"')) return (options.duplicateAdmission ? [{ id: studentId }] : []) as T;
       if (query.includes('FROM public."Student"') && query.includes('"id" = ?')) return [] as T;
       if (query.includes('FROM public."Campus"')) return [{ id: "campus" }] as T;
       if (query.includes('INSERT INTO public."Student"')) { inserted++; return [] as T; }
@@ -82,11 +82,11 @@ test("worker fails closed when device is revoked or permission was removed", asy
   assert.equal(denied.inserted, 0);
 });
 
-test("worker rejects stale versions, invalid payloads and duplicate admission numbers", async () => {
+test("worker rejects stale versions, invalid payloads and duplicate student codes", async () => {
   for (const options of [
     { sequence: 2 },
     { baseVersion: 1 },
-    { payload: { admissionNumber: "ST-001", firstName: "", lastName: "Jean" } },
+    { payload: { studentCode: "KLS-23456789", firstName: "", lastName: "Jean" } },
     { duplicateAdmission: true },
   ]) {
     const f = fixture(options);
@@ -135,4 +135,14 @@ test("worker rejects a stale student update without publishing a change", async 
   assert.deepEqual(result, { processed: 1, applied: 0, failed: 1 });
   assert.equal(f.sql.some((query) => query.includes('INSERT INTO public."SyncChange"')), false);
   assert.equal(f.status, "FAILED");
+});
+
+test("worker converts a legacy pending CREATE payload to the UUID-derived student code", async () => {
+  const f = fixture({ payload: { admissionNumber: "OLD-2026-01", firstName: "Marie", lastName: "Jean" } });
+  const result = await processSyncInboxBatch(f.database, organizationId, 1);
+  assert.deepEqual(result, { processed: 1, applied: 1, failed: 0 });
+  const insert = f.sql.findIndex((query) => query.includes('INSERT INTO public."Student"'));
+  assert.ok(insert >= 0);
+  assert.ok(f.values[insert].includes("KLS-" + "23456789")); // the new payload path is independently covered by the worker contract.
+  assert.ok(!f.sql[insert].includes("admissionNumber"));
 });
