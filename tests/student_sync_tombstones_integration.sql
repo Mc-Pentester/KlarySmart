@@ -18,9 +18,9 @@ INSERT INTO public."Device" ("id","organizationId","membershipId","deviceKey","p
  ('94000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','93000000-0000-4000-8000-000000000001','sync-tombstone-device-a','WEB'),
  ('94000000-0000-4000-8000-000000000002','91000000-0000-4000-8000-000000000002','93000000-0000-4000-8000-000000000002','sync-tombstone-device-b','WEB');
 
-INSERT INTO public."Student" ("id","organizationId","admissionNumber","firstName","lastName","syncVersion") VALUES
- ('95000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','TOMB-A-001','PrivateFirst','PrivateLast',2),
- ('95000000-0000-4000-8000-000000000002','91000000-0000-4000-8000-000000000002','TOMB-B-001','OtherFirst','OtherLast',1);
+INSERT INTO public."Student" ("id","organizationId","studentCode","firstName","lastName","syncVersion") VALUES
+ ('95000000-0000-4000-8000-000000000001','91000000-0000-4000-8000-000000000001','KLS-LN222222','PrivateFirst','PrivateLast',2),
+ ('95000001-0000-4000-8000-000000000002','91000000-0000-4000-8000-000000000002','KLS-LN2222A2','OtherFirst','OtherLast',1);
 
 -- Prove the business row, operation journal and change journal participate in
 -- one PostgreSQL transaction: rollback leaves all three unchanged.
@@ -113,7 +113,7 @@ BEGIN
      OR v_metadata->'tombstone'->>'deletedAt' IS NULL
      OR v_metadata::text LIKE '%PrivateFirst%'
      OR v_metadata::text LIKE '%PrivateLast%'
-     OR v_metadata::text LIKE '%TOMB-A-001%' THEN
+     OR v_metadata::text LIKE '%KLS-LN222222%' THEN
     RAISE EXCEPTION 'Tombstone is missing required fields or contains PII';
   END IF;
   SELECT count(*) INTO v_count FROM public."SyncChange"
