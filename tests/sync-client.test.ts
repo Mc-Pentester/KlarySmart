@@ -3,7 +3,7 @@ import { test as nodeTest } from "node:test";
 import { clearRememberedSyncScope, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 
-const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01",
+const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", studentCode: "KLS-23456789",
   firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 };
 class MemoryStore implements SyncClientStore {
   value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
@@ -150,14 +150,14 @@ nodeTest("student create mutations are stored in the outbox and update the local
   assert.equal(queue.rows[0].sequence, 1);
   assert.equal(queue.rows[0].baseVersion, 0);
   assert.deepEqual(queue.rows[0].payload, {
-    admissionNumber: student.admissionNumber, firstName: student.firstName, lastName: student.lastName,
+    studentCode: student.studentCode, firstName: student.firstName, lastName: student.lastName,
     dateOfBirth: student.dateOfBirth, campusId: student.campusId,
   });
   assert.deepEqual(await client.localStudents(), [student]);
   assert.equal(await client.isInitialized(), true);
 });
 
-nodeTest("student creation rejects an admission number already used locally, case-insensitively", async () => {
+nodeTest("student creation rejects a duplicate student identification code locally", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
     deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
@@ -166,9 +166,9 @@ nodeTest("student creation rejects an admission number already used locally, cas
   const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue),
     () => "70000000-0000-4000-8000-000000000088");
   const duplicate = { ...student, id: "60000000-0000-4000-8000-000000000002",
-    admissionNumber: " st-01 ", syncVersion: 1 };
+    studentCode: "KLS-23456789", syncVersion: 1 };
   await assert.rejects(() => client.enqueueStudentMutation(duplicate, "CREATE"),
-    /numéro d’admission est déjà utilisé/i);
+    /collision de code d’identification/i);
   assert.equal(queue.rows.length, 0);
   assert.equal((await client.localStudents()).length, 1);
 });
