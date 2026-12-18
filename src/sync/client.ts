@@ -32,7 +32,7 @@ export interface SyncChange {
 }
 export interface SyncSummary {
   registered: boolean; snapshotApplied: boolean; pushed: number; blocked: number;
-  retried: number; pulled: number; pages: number; hasMore: boolean; serverPending: number;
+  retried: number; pulled: number; pages: number; hasMore: boolean; serverPending: number; localPending: number;
 }
 export class SyncHttpError extends Error {
   constructor(
@@ -432,8 +432,9 @@ export class PwaSyncClient {
       if (pages >= 50 && hasMore) break;
     } while (hasMore);
     state = { ...state, cursor, awaiting: [...awaiting.values()] }; await this.store.saveState(state);
+    const localPending = await this.outbox.pendingCount();
     return { registered: wasRegistered || !!state.deviceId, snapshotApplied, pushed: push.accepted,
-      blocked: push.blocked, retried: push.retried, pulled, pages, hasMore, serverPending: awaiting.size };
+      blocked: push.blocked, retried: push.retried, pulled, pages, hasMore, serverPending: awaiting.size, localPending };
   }
 }
 
@@ -497,7 +498,7 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
           const summary = await client.syncOnce();
           errorRetries = 0;
           onResult(summary);
-          if (summary.serverPending > 0 || summary.hasMore || summary.retried > 0) scheduleFollowUp();
+          if (summary.serverPending > 0 || summary.hasMore || summary.retried > 0 || summary.localPending > 0) scheduleFollowUp();
           else followUpDelay = 2_000;
         });
         if (!acquired && !stopped) {
@@ -508,7 +509,7 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
         const summary = await client.syncOnce();
         errorRetries = 0;
         onResult(summary);
-        if (summary.serverPending > 0 || summary.hasMore || summary.retried > 0) scheduleFollowUp();
+        if (summary.serverPending > 0 || summary.hasMore || summary.retried > 0 || summary.localPending > 0) scheduleFollowUp();
         else followUpDelay = 2_000;
       }
     } catch (error) {
