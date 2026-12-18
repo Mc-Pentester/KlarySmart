@@ -87,6 +87,15 @@ jobs:
         env:
           DATABASE_URL: postgresql://klarysmart_runtime:runtime-ci-only@localhost:5432/klarysmart?schema=public
           DIRECT_URL: postgresql://klarysmart_migrator:migrator-ci-only@localhost:5432/klarysmart?schema=public
+      - name: Prepare populated legacy student database fixture
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f tests/prepare_legacy_student_migration.sql
+      - name: Reapply student identification migrations against legacy rows
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://klarysmart_runtime:runtime-ci-only@localhost:5432/klarysmart?schema=public
+          DIRECT_URL: postgresql://klarysmart_migrator:migrator-ci-only@localhost:5432/klarysmart?schema=public
+      - name: Verify populated legacy student migration
+        run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f tests/verify_legacy_student_migration.sql
       - name: Verify student identification code migration invariants
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f tests/student_identification_code_migration.sql
       - name: Provision dedicated privileged service roles
