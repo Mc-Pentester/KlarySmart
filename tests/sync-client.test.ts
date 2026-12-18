@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
 import { clearRememberedSyncScope, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
+import { studentIdentificationCode } from "../src/sync/student-code.js";
 
-const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", studentCode: "KLS-23456789",
+const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", studentCode: studentIdentificationCode("60000000-0000-4000-8000-000000000001"),
   firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 };
 class MemoryStore implements SyncClientStore {
   value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
@@ -33,7 +34,13 @@ class EmptyQueue implements SyncQueueStore {
   async all() { return this.rows; }
   async put(entry: SyncQueueEntry) { this.rows = this.rows.map(row => row.id === entry.id ? entry : row); }
   async insert(entry: SyncQueueEntry) { this.rows.push(entry); }
-  async claimDue() { const due = this.rows; this.rows = []; return due; }
+  async claimDue(now: number, leaseMs: number, batchSize: number) {
+    const due = this.rows.filter(row => row.state !== "BLOCKED" && row.nextAttemptAt <= now &&
+      !(row.state === "IN_FLIGHT" && (row.leaseUntil ?? 0) > now)).slice(0, batchSize);
+    const claimed = due.map(row => ({ ...row, state: "IN_FLIGHT" as const, leaseUntil: now + leaseMs }));
+    this.rows = this.rows.map(row => claimed.find(item => item.id === row.id) ?? row);
+    return claimed;
+  }
   async remove(id: string) { this.rows = this.rows.filter(row => row.id !== id); }
 }
 function response(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }); }
@@ -202,6 +209,69 @@ nodeTest("student deletion is queued durably and removed from the local replica"
   assert.deepEqual(await client.localStudents(), []);
 });
 
+nodeTest("PENDING server operation stays in the local outbox until completion", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true };
+  const queue = new EmptyQueue();
+  let now = 1_000_000;
+  let pushCount = 0;
+  const fetcher = async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/push")) {
+      pushCount++;
+      const status = pushCount === 1 ? "PENDING" : "COMPLETED";
+      return response({ accepted: 1, operations: [{ idempotencyKey: "70000000-0000-4000-8000-000000000088", status }] }, 202);
+    }
+    if (String(input).endsWith("/pull")) {
+      return pushCount === 1
+        ? response({ changes: [], nextCursor: "cursor-1", hasMore: false })
+        : response({ changes: [{ entityType: "student", entityId: student.id, changeVersion: 1,
+            data: { student } }], nextCursor: "cursor-2", hasMore: false });
+    }
+    throw new Error("Unexpected endpoint");
+  };
+  const outbox = new SyncOutbox(queue, () => now);
+  const client = new PwaSyncClient(store, fetcher, outbox, () => "70000000-0000-4000-8000-000000000088");
+  await client.enqueueStudentMutation(student, "CREATE");
+  const pending = await client.syncOnce();
+  assert.equal(pending.retried, 1);
+  assert.equal(pending.pushed, 0);
+  assert.equal(queue.rows.length, 1);
+  assert.equal(queue.rows[0].state, "PENDING");
+  assert.equal(queue.rows[0].lastError, "SERVER_OPERATION_PENDING");
+  assert.equal((await client.localStudents())[0].id, student.id);
+
+  now += 1_000;
+  const completed = await client.syncOnce();
+  assert.equal(completed.pushed, 1);
+  assert.equal(completed.serverPending, 0);
+  assert.equal(queue.rows.length, 0);
+  assert.equal((await client.localStudents())[0].studentCode, student.studentCode);
+});
+
+nodeTest("FAILED server operation blocks but preserves the local outbox and student", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true };
+  const queue = new EmptyQueue();
+  const fetcher = async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/push")) return response({ accepted: 1, operations: [
+      { idempotencyKey: "70000000-0000-4000-8000-000000000088", status: "FAILED" },
+    ] }, 202);
+    if (String(input).endsWith("/pull")) return response({ changes: [], nextCursor: "cursor-1", hasMore: false });
+    throw new Error("Unexpected endpoint");
+  };
+  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(queue),
+    () => "70000000-0000-4000-8000-000000000088");
+  await client.enqueueStudentMutation(student, "CREATE");
+  const result = await client.syncOnce();
+  assert.equal(result.blocked, 1);
+  assert.equal(queue.rows.length, 1);
+  assert.equal(queue.rows[0].state, "BLOCKED");
+  assert.equal(queue.rows[0].lastError, "SERVER_OPERATION_FAILED");
+  assert.equal((await client.localStudents())[0].id, student.id);
+});
+
 nodeTest("accepted Push stays pending until the worker change is observed by Pull", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
@@ -209,7 +279,7 @@ nodeTest("accepted Push stays pending until the worker change is observed by Pul
   const queue = new EmptyQueue();
   let pullCount = 0;
   const fetcher = async (input: RequestInfo | URL) => {
-    if (String(input).endsWith("/push")) return response({ accepted: 1, operations: [{ idempotencyKey: "70000000-0000-4000-8000-000000000088" }] }, 202);
+    if (String(input).endsWith("/push")) return response({ accepted: 1, operations: [{ idempotencyKey: "70000000-0000-4000-8000-000000000088", status: "COMPLETED" }] }, 202);
     if (String(input).endsWith("/pull")) {
       pullCount++;
       return pullCount === 1
@@ -219,7 +289,7 @@ nodeTest("accepted Push stays pending until the worker change is observed by Pul
     }
     throw new Error("Unexpected endpoint");
   };
-  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(queue));
+  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(queue), () => "70000000-0000-4000-8000-000000000088");
   await client.enqueueStudentMutation(student, "CREATE");
   const first = await client.syncOnce();
   assert.equal(first.pushed, 1);
@@ -236,7 +306,7 @@ nodeTest("accepted Push acknowledgement survives a failed Pull request", async (
   const queue = new EmptyQueue();
   let failPull = true;
   const fetcher = async (input: RequestInfo | URL) => {
-    if (String(input).endsWith("/push")) return response({ accepted: 1, operations: [] }, 202);
+    if (String(input).endsWith("/push")) return response({ accepted: 1, operations: [{ idempotencyKey: "70000000-0000-4000-8000-000000000088", status: "COMPLETED" }] }, 202);
     if (String(input).endsWith("/pull")) {
       if (failPull) throw new Error("network interrupted");
       return response({ changes: [{ entityType: "student", entityId: student.id, changeVersion: 1,
@@ -244,7 +314,7 @@ nodeTest("accepted Push acknowledgement survives a failed Pull request", async (
     }
     throw new Error("Unexpected endpoint");
   };
-  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(queue));
+  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(queue), () => "70000000-0000-4000-8000-000000000088");
   await client.enqueueStudentMutation(student, "CREATE");
   await assert.rejects(() => client.syncOnce(), /NETWORK_UNAVAILABLE/);
   assert.equal(store.value?.awaiting?.length, 1);
