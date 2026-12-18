@@ -102,12 +102,12 @@ jobs:
            WHERE "studentCode" IS NULL
            ORDER BY "organizationId", "id";
 
-          DO $
+          DO $$
           BEGIN
             IF EXISTS (SELECT 1 FROM public."Student" WHERE "studentCode" IS NULL) THEN
               RAISE EXCEPTION 'Student identifier backfill left NULL studentCode rows; see UUIDs above';
             END IF;
-          END $;
+          END $$;
           SQL
           npx prisma migrate resolve --applied 20261219000100_student_identification_code
         env:
