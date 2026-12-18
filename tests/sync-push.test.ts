@@ -89,7 +89,7 @@ test("authenticated push stores pending operations under the session tenant and 
   assert.equal(response.status, 202);
   const result = await response.json() as { accepted: number; operations: Array<{ status: string; duplicate: boolean }> };
   assert.equal(result.accepted, 1);
-  assert.equal(result.operations[0].status, "queued");
+  assert.equal(result.operations[0].status, "PENDING");
   assert.equal(result.operations[0].duplicate, false);
   assert.equal(f.inserts, 1);
   const insertIndex = f.queries.findIndex((sql) => sql.includes('INSERT INTO public."SyncInboxOperation"'));
@@ -122,8 +122,24 @@ test("idempotent retry returns the existing inbox operation without another inse
   const response = await second.handler(request(pushBody()));
   assert.equal(response.status, 202);
   assert.equal(second.inserts, 0);
-  const result = await response.json() as { operations: Array<{ duplicate: boolean }> };
+  const result = await response.json() as { operations: Array<{ duplicate: boolean; status: string }> };
   assert.equal(result.operations[0].duplicate, true);
+  assert.equal(result.operations[0].status, "PENDING");
+});
+
+test("idempotent retries report the final server operation status", async () => {
+  const seed = fixture();
+  await seed.handler(request(pushBody()));
+  const original = seed.stored[0];
+  for (const status of ["COMPLETED", "FAILED"]) {
+    const retry = fixture({ initial: [{ ...original, status }] });
+    const response = await retry.handler(request(pushBody()));
+    assert.equal(response.status, 202);
+    const result = await response.json() as { operations: Array<{ status: string; duplicate: boolean }> };
+    assert.equal(result.operations[0].status, status);
+    assert.equal(result.operations[0].duplicate, true);
+    assert.equal(retry.inserts, 0);
+  }
 });
 
 test("reusing an idempotency key with changed payload returns conflict", async () => {
