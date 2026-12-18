@@ -23,7 +23,7 @@ function fixture(options: { operationKind?: "CREATE" | "UPDATE" | "DELETE"; aggr
     aggregateType: options.aggregateType ?? "student", aggregateId: studentId,
     operationKind: options.operationKind ?? (options.baseVersion ? "UPDATE" : "CREATE"),
     sequence: options.sequence ?? 1, baseVersion: options.baseVersion ?? 0,
-    payload: options.payload ?? { studentCode: "KLS-23456789", firstName: "Marie", lastName: "Jean" },
+    payload: options.payload ?? { studentCode: studentIdentificationCode(studentId), firstName: "Marie", lastName: "Jean" },
   };
   const tx: TenantTransaction = {
     $queryRaw: async <T>(parts: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
@@ -87,7 +87,8 @@ test("worker rejects stale versions, invalid payloads and duplicate student code
   for (const options of [
     { sequence: 2 },
     { baseVersion: 1 },
-    { payload: { studentCode: "KLS-23456789", firstName: "", lastName: "Jean" } },
+    { payload: { studentCode: studentIdentificationCode(studentId), firstName: "", lastName: "Jean" } },
+    { payload: { studentCode: "KLS-23456789", firstName: "Marie", lastName: "Jean" } },
     { duplicateAdmission: true },
   ]) {
     const f = fixture(options);
@@ -169,7 +170,7 @@ test("worker converts a legacy pending UPDATE payload without changing the stude
 
 test("worker accepts a valid ISO date in a student payload", async () => {
   const f = fixture({
-    payload: { studentCode: "KLS-23456789", firstName: "Marie", lastName: "Jean", dateOfBirth: "2015-06-12" },
+    payload: { studentCode: studentIdentificationCode(studentId), firstName: "Marie", lastName: "Jean", dateOfBirth: "2015-06-12" },
   });
   assert.deepEqual(await processSyncInboxBatch(f.database, organizationId, 1), {
     processed: 1, applied: 1, failed: 0,
