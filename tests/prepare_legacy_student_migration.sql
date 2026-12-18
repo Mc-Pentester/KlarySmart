@@ -19,9 +19,10 @@ WHERE migration_name IN (
   '20261219000200_remove_student_admission_number'
 );
 
-INSERT INTO public."Organization" ("id", "name", "slug", "countryCode", "currency", "timezone")
+INSERT INTO public."Organization"
+  ("id", "name", "slug", "countryCode", "currency", "timezone", "updatedAt")
 VALUES
-  ('10000000-0000-4000-8000-000000000001', 'Migration fixture school', 'migration-fixture-school', 'HT', 'HTG', 'America/Port-au-Prince');
+  ('10000000-0000-4000-8000-000000000001', 'Migration fixture school', 'migration-fixture-school', 'HT', 'HTG', 'America/Port-au-Prince', NOW());
 
 INSERT INTO public."Student"
   ("id", "organizationId", "admissionNumber", "firstName", "lastName", "status", "syncVersion")
