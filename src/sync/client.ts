@@ -32,7 +32,7 @@ export interface SyncChange {
 }
 export interface SyncSummary {
   registered: boolean; snapshotApplied: boolean; pushed: number; blocked: number;
-  retried: number; pulled: number; pages: number; hasMore: boolean; serverPending: number;
+  retried: number; pulled: number; pages: number; hasMore: boolean; serverPending: number; localPending: number;
 }
 export class SyncHttpError extends Error {
   constructor(
@@ -380,7 +380,7 @@ export class PwaSyncClient {
     const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
       try {
-        const result = await this.json<{ accepted: number; operations: Array<{ idempotencyKey: string }> }>("/api/school/sync/push", {
+        const result = await this.json<{ accepted: number; operations: Array<{ idempotencyKey: string; status: string }> }>("/api/school/sync/push", {
           deviceId: state!.deviceId, operations: [{ idempotencyKey: entry.idempotencyKey, aggregateType: entry.aggregateType,
             aggregateId: entry.aggregateId, operationKind: entry.operationKind, sequence: entry.sequence,
             baseVersion: entry.baseVersion, payload: (() => {
@@ -392,11 +392,15 @@ export class PwaSyncClient {
               return payload;
             })() }],
         });
-        if (result.accepted === 1) {
-          acceptedForPull.push({ aggregateId: entry.aggregateId, version: entry.sequence });
-          return { status: "accepted" as const, serverVersion: entry.sequence };
-        }
-        return { status: "retry" as const, code: "PUSH_NOT_ACCEPTED" };
+        const operation = Array.isArray(result.operations)
+          ? result.operations.find((item) => item.idempotencyKey === entry.idempotencyKey)
+          : undefined;
+        if (result.accepted !== 1 || !operation) return { status: "retry" as const, code: "PUSH_NOT_ACCEPTED" };
+        if (operation.status === "PENDING") return { status: "retry" as const, code: "SERVER_OPERATION_PENDING" };
+        if (operation.status === "FAILED") return { status: "conflict" as const, code: "SERVER_OPERATION_FAILED" };
+        if (operation.status !== "COMPLETED") return { status: "retry" as const, code: "PUSH_STATUS_UNKNOWN" };
+        acceptedForPull.push({ aggregateId: entry.aggregateId, version: entry.sequence });
+        return { status: "accepted" as const, serverVersion: entry.sequence };
       } catch (error) {
         if (error instanceof SyncHttpError && error.status >= 400 && error.status < 500 && error.status !== 429 && error.status !== 401)
           return { status: "conflict" as const, code: error.code };
@@ -428,8 +432,9 @@ export class PwaSyncClient {
       if (pages >= 50 && hasMore) break;
     } while (hasMore);
     state = { ...state, cursor, awaiting: [...awaiting.values()] }; await this.store.saveState(state);
+    const localPending = await this.outbox.pendingCount();
     return { registered: wasRegistered || !!state.deviceId, snapshotApplied, pushed: push.accepted,
-      blocked: push.blocked, retried: push.retried, pulled, pages, hasMore, serverPending: awaiting.size };
+      blocked: push.blocked, retried: push.retried, pulled, pages, hasMore, serverPending: awaiting.size, localPending };
   }
 }
 
@@ -493,7 +498,7 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
           const summary = await client.syncOnce();
           errorRetries = 0;
           onResult(summary);
-          if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
+          if (summary.serverPending > 0 || summary.hasMore || summary.retried > 0 || summary.localPending > 0) scheduleFollowUp();
           else followUpDelay = 2_000;
         });
         if (!acquired && !stopped) {
@@ -504,7 +509,7 @@ export function startPwaSync(client: PwaSyncClient, target: Pick<Window, "addEve
         const summary = await client.syncOnce();
         errorRetries = 0;
         onResult(summary);
-        if (summary.serverPending > 0 || summary.hasMore) scheduleFollowUp();
+        if (summary.serverPending > 0 || summary.hasMore || summary.retried > 0 || summary.localPending > 0) scheduleFollowUp();
         else followUpDelay = 2_000;
       }
     } catch (error) {
