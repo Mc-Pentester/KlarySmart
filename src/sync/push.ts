@@ -229,11 +229,11 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
     return json(429, { error: "Limite temporaire de synchronisation atteinte.", code: "SYNC_PUSH_RATE_LIMITED" });
   }
 
-  const results: Array<{ idempotencyKey: string; operationId: string; status: "queued"; duplicate: boolean }> = [];
+  const results: Array<{ idempotencyKey: string; operationId: string; status: string; duplicate: boolean }> = [];
   for (const decision of decisions) {
     const op = decision.operation;
     if (decision.existing) {
-      results.push({ idempotencyKey: op.idempotencyKey, operationId: decision.existing.id, status: "queued", duplicate: true });
+      results.push({ idempotencyKey: op.idempotencyKey, operationId: decision.existing.id, status: decision.existing.status, duplicate: true });
       continue;
     }
     const id = randomUUID();
@@ -259,7 +259,7 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
           'sequence', ${op.sequence}, 'payloadHash', ${op.payloadHash})
       )
     `;
-    results.push({ idempotencyKey: op.idempotencyKey, operationId: id, status: "queued", duplicate: false });
+    results.push({ idempotencyKey: op.idempotencyKey, operationId: id, status: "PENDING", duplicate: false });
   }
 
   await tx.$queryRaw`
@@ -268,7 +268,7 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
       AND "membershipId" = ${context.membershipId}::uuid
       AND "id" = ${parsed.deviceId}::uuid AND "revokedAt" IS NULL
   `;
-  return json(202, { accepted: results.length, operations: results, processing: "pending" });
+  return json(202, { accepted: results.length, operations: results, processing: results.some((item) => item.status === "PENDING") ? "pending" : "settled" });
 };
 
 export function createSyncPushHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase) {
