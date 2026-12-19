@@ -482,3 +482,16 @@ nodeTest("PWA sync applies campus tombstones without changing student records", 
   assert.deepEqual(await store.students(), [student]);
   assert.equal(store.value?.cursor, "after-delete");
 });
+
+nodeTest("confirmed campus deletion removes only that encrypted replica record", async () => {
+  const store = new MemoryStore();
+  const campus: LocalCampus = { id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL",
+    syncVersion: 1, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z" };
+  store.campusRecords.set(campus.id, campus);
+  store.records.set(student.id, student);
+  const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(new EmptyQueue()),
+    () => "70000000-0000-4000-8000-000000000099");
+  await client.removeLocalCampus(campus.id);
+  assert.deepEqual(await client.localCampuses(), []);
+  assert.deepEqual(await client.localStudents(), [student]);
+});
