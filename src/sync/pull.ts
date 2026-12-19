@@ -146,6 +146,19 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
       AND operation."operationType" = 'PUSH'::"SyncOperationType"
       AND operation."status" = 'COMPLETED'::"SyncOperationStatus"
       AND change."sequence" > ${state.sequence}::bigint
+      -- Do not advance a legacy client beyond an entity it cannot apply.
+      AND change."sequence" < COALESCE((
+        SELECT MIN(unsupported."sequence")
+        FROM public."SyncChange" unsupported
+        INNER JOIN public."SyncOperation" unsupported_operation
+          ON unsupported_operation."organizationId" = unsupported."organizationId"
+          AND unsupported_operation."id" = unsupported."operationId"
+        WHERE unsupported."organizationId" = ${context.organizationId}::uuid
+          AND unsupported."sequence" > ${state.sequence}::bigint
+          AND unsupported."entityType" <> 'student'
+          AND unsupported_operation."operationType" = 'PUSH'::"SyncOperationType"
+          AND unsupported_operation."status" = 'COMPLETED'::"SyncOperationStatus"
+      ), 9223372036854775807::bigint)
     ORDER BY change."sequence" ASC
     LIMIT ${parsed.limit + 1}
   `;
