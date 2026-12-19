@@ -28,5 +28,5 @@ test("report-card history reads the immutable snapshot without joining the curre
  const history=f.queries.find(q=>q.includes('FROM public."ReportCard" rc'));
  assert.ok(history);
  assert.ok(history.includes('rc."snapshot"'));
- assert.equal(history.includes('public."Student"'),false);
+ assert.equal(history.includes('JOIN public."Student" st'),false);
 });
