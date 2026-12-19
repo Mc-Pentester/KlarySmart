@@ -16,7 +16,7 @@ async function recordCampusChange(
   const payloadHash = createHash("sha256")
     .update(JSON.stringify({ id: campus.id, name: campus.name, code: campus.code, syncVersion: campus.syncVersion }))
     .digest("hex");
-  await tx.$queryRaw`
+  await tx.$executeRaw!`
     INSERT INTO public."SyncOperation"
       ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType", "status", "receivedAt", "completedAt")
     VALUES (
@@ -24,7 +24,7 @@ async function recordCampusChange(
       'PUSH'::"SyncOperationType", 'COMPLETED'::"SyncOperationStatus", now(), now()
     )
   `;
-  await tx.$queryRaw`
+  await tx.$executeRaw!`
     INSERT INTO public."SyncChange"
       ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
     VALUES (
