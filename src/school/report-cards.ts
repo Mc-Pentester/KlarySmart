@@ -16,7 +16,7 @@ async function preview(tx:Parameters<TenantRoute>[2],org:string,b:Body){
  JOIN public."Organization" org ON org."id"=cl."organizationId"
  WHERE cl."organizationId"=${org}::uuid AND cl."id"=${b.classId}::uuid AND cl."academicYearId"=${b.academicYearId}::uuid`;
  if(!classes.length)return null;
- const rows=await tx.$queryRaw<Array<{enrollmentId:string;studentId:string;admissionNumber:string;firstName:string;lastName:string;subjects:unknown;overallAverageOn20:string|null;assessmentsCount:number;absenceCount:number}>> `
+ const rows=await tx.$queryRaw<Array<{enrollmentId:string;studentId:string;studentCode:string;firstName:string;lastName:string;subjects:unknown;overallAverageOn20:string|null;assessmentsCount:number;absenceCount:number}>> `
  WITH published AS (
   SELECT a."id",a."subjectId",a."maxPoints"::numeric AS max_points,a."coefficient"::numeric AS coef,s."name" AS subject_name,
          g."enrollmentId",g."points"::numeric AS points,g."comment"
@@ -33,14 +33,14 @@ async function preview(tx:Parameters<TenantRoute>[2],org:string,b:Body){
   SELECT "enrollmentId",round(sum(average*coefficient)/nullif(sum(coefficient),0),2) AS overall,sum("count")::int AS count
   FROM subject_avg GROUP BY "enrollmentId"
  )
- SELECT e."id" AS "enrollmentId",st."id" AS "studentId",st."admissionNumber",st."firstName",st."lastName",
+ SELECT e."id" AS "enrollmentId",st."id" AS "studentId",st."studentCode",st."firstName",st."lastName",
   COALESCE((SELECT jsonb_agg(jsonb_build_object('subjectId',sa."subjectId",'subjectName',sa.subject_name,'averageOn20',sa.average,'coefficient',sa.coefficient,'assessmentCount',sa.count,'comments',sa.comments) ORDER BY sa.subject_name) FROM subject_avg sa WHERE sa."enrollmentId"=e."id"),'[]'::jsonb) AS subjects,
   t.overall::text AS "overallAverageOn20",COALESCE(t.count,0)::int AS "assessmentsCount",
   (SELECT count(*)::int FROM public."AttendanceRecord" ar WHERE ar."organizationId"=e."organizationId" AND ar."enrollmentId"=e."id" AND ar."status"='ABSENT' AND ar."attendanceDate" BETWEEN (SELECT ay."startsOn" FROM public."AcademicYear" ay WHERE ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId") AND (SELECT ay."endsOn" FROM public."AcademicYear" ay WHERE ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId")) AS "absenceCount"
  FROM public."StudentEnrollment" e JOIN public."Student" st ON st."organizationId"=e."organizationId" AND st."id"=e."studentId"
  LEFT JOIN totals t ON t."enrollmentId"=e."id"
  WHERE e."organizationId"=${org}::uuid AND e."schoolClassId"=${b.classId}::uuid AND e."academicYearId"=${b.academicYearId}::uuid AND e."status"='ACTIVE'
- ORDER BY st."lastName",st."firstName",st."admissionNumber"`;
+ ORDER BY st."lastName",st."firstName",st."studentCode"`;
  return {schoolClass:classes[0],period:b.period,students:rows,eligible:rows.filter(x=>x.assessmentsCount>0).length};
 }
 const list:TenantRoute=async(r,c,tx)=>{
@@ -64,7 +64,7 @@ const issue:TenantRoute=async(r,c,tx)=>{
  if(existing.length)return json(409,{error:"Des bulletins existent déjà pour cette période. Aucun doublon n'a été émis.",existing:existing.length});
  const issued:string[]=[];
  for(const student of eligible){
-  const snapshot={version:1,schoolClass:data.schoolClass,period:b.period,student:{id:student.studentId,admissionNumber:student.admissionNumber,firstName:student.firstName,lastName:student.lastName},subjects:student.subjects,overallAverageOn20:student.overallAverageOn20,assessmentsCount:student.assessmentsCount,absenceCount:student.absenceCount,generalComment:b.comment?.trim()||null,issuedAt:new Date().toISOString()};
+  const snapshot={version:1,schoolClass:data.schoolClass,period:b.period,student:{id:student.studentId,studentCode:student.studentCode,firstName:student.firstName,lastName:student.lastName},subjects:student.subjects,overallAverageOn20:student.overallAverageOn20,assessmentsCount:student.assessmentsCount,absenceCount:student.absenceCount,generalComment:b.comment?.trim()||null,issuedAt:new Date().toISOString()};
   const id=randomUUID();
   await tx.$queryRaw<unknown[]> `INSERT INTO public."ReportCard" ("id","organizationId","enrollmentId","academicYearId","period","snapshot","issuedByUserId") VALUES (${id}::uuid,${c.organizationId}::uuid,${student.enrollmentId}::uuid,${b.academicYearId}::uuid,${b.period},${JSON.stringify(snapshot)}::jsonb,${c.userId}::uuid)`;
   await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'report_card.issued','ReportCard',${id}::uuid,jsonb_build_object('period',${b.period},'enrollmentId',${student.enrollmentId}))`;
@@ -75,10 +75,9 @@ const issue:TenantRoute=async(r,c,tx)=>{
 const history:TenantRoute=async(r,c,tx)=>{
  const p=new URL(r.url).searchParams;const classId=p.get("classId"),yearId=p.get("academicYearId"),period=p.get("period");
  if(!classId||!UUID.test(classId)||!yearId||!UUID.test(yearId)||!period||period.length>40)return json(400,{error:"Classe, année scolaire et période obligatoires."});
- const rows=await tx.$queryRaw<unknown[]> `SELECT rc."id",rc."period",rc."status"::text AS "status",rc."issuedAt",rc."snapshot",st."firstName",st."lastName",st."admissionNumber"
+ const rows=await tx.$queryRaw<unknown[]> `SELECT rc."id",rc."period",rc."status"::text AS "status",rc."issuedAt",rc."snapshot"
  FROM public."ReportCard" rc JOIN public."StudentEnrollment" e ON e."organizationId"=rc."organizationId" AND e."id"=rc."enrollmentId"
- JOIN public."Student" st ON st."organizationId"=e."organizationId" AND st."id"=e."studentId"
- WHERE rc."organizationId"=${c.organizationId}::uuid AND rc."academicYearId"=${yearId}::uuid AND rc."period"=${period} AND e."schoolClassId"=${classId}::uuid ORDER BY st."lastName",st."firstName"`;
+ WHERE rc."organizationId"=${c.organizationId}::uuid AND rc."academicYearId"=${yearId}::uuid AND rc."period"=${period} AND e."schoolClassId"=${classId}::uuid ORDER BY rc."issuedAt" DESC,rc."id"`;
  return json(200,{reportCards:rows});
 };
 export function createReportCardHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){
