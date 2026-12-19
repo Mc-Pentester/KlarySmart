@@ -13,7 +13,7 @@ function fixture(granted=1){const queries:string[]=[];const tx:TenantTransaction
  if(q.includes('FROM public."Membership" WHERE'))return [{id:"40000000-0000-4000-8000-000000000002"}] as T;
  if(q.includes('INSERT INTO public."StudentPortalLink"'))return [] as T;
  if(q.includes('UPDATE public."StudentPortalLink"'))return [{id:"80000000-0000-4000-8000-000000000001"}] as T;
- if(q.includes('FROM public."StudentPortalLink" l'))return [{studentId,firstName:"Alex",lastName:"Jean",admissionNumber:"EL-01",dateOfBirth:null,className:"8e A",academicYear:"2026-2027",enrollmentId:"71000000-0000-4000-8000-000000000001",schoolClassId:"72000000-0000-4000-8000-000000000001",academicYearId:"73000000-0000-4000-8000-000000000001"}] as T;
+ if(q.includes('FROM public."StudentPortalLink" l'))return [{studentId,firstName:"Alex",lastName:"Jean",studentCode:"EL-01",dateOfBirth:null,className:"8e A",academicYear:"2026-2027",enrollmentId:"71000000-0000-4000-8000-000000000001",schoolClassId:"72000000-0000-4000-8000-000000000001",academicYearId:"73000000-0000-4000-8000-000000000001"}] as T;
  return [] as T;}};
  const db:TenantDatabase={$transaction:async<T>(cb:(transaction:TenantTransaction)=>Promise<T>)=>cb(tx)};
  return {handlers:createStudentPortalHandlers({authenticate:async()=>principal},db),queries};}
