@@ -1,10 +1,44 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
 import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
 
-type CampusRow = { id: string; name: string; code: string; createdAt: Date | string };
+type CampusRow = { id: string; name: string; code: string; syncVersion: number; createdAt: Date | string; updatedAt: Date | string };
 type JsonObject = Record<string, unknown>;
+
+async function recordCampusChange(
+  tx: TenantDatabase extends never ? never : any,
+  organizationId: string,
+  campus: CampusRow,
+): Promise<void> {
+  const operationId = randomUUID();
+  const idempotencyKey = randomUUID();
+  const payloadHash = createHash("sha256")
+    .update(JSON.stringify({ id: campus.id, name: campus.name, code: campus.code, syncVersion: campus.syncVersion }))
+    .digest("hex");
+  await tx.$queryRaw`
+    INSERT INTO public."SyncOperation"
+      ("id", "organizationId", "deviceId", "idempotencyKey", "payloadHash", "operationType", "status", "receivedAt", "completedAt")
+    VALUES (
+      ${operationId}::uuid, ${organizationId}::uuid, NULL, ${idempotencyKey}, ${payloadHash},
+      'PUSH'::"SyncOperationType", 'COMPLETED'::"SyncOperationStatus", now(), now()
+    )
+  `;
+  await tx.$queryRaw`
+    INSERT INTO public."SyncChange"
+      ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
+    VALUES (
+      ${randomUUID()}::uuid, ${organizationId}::uuid, ${operationId}::uuid,
+      'campus', ${campus.id}::uuid, ${campus.syncVersion}::integer,
+      jsonb_build_object('campus', jsonb_build_object(
+        'id', ${campus.id}::uuid, 'name', ${campus.name}::text, 'code', ${campus.code}::text,
+        'syncVersion', ${campus.syncVersion}::integer,
+        'createdAt', ${campus.createdAt instanceof Date ? campus.createdAt.toISOString() : campus.createdAt}::text,
+        'updatedAt', ${campus.updatedAt instanceof Date ? campus.updatedAt.toISOString() : campus.updatedAt}::text
+      )), now()
+    )
+  `;
+}
 
 function json(status: number, body: unknown, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -71,9 +105,9 @@ function listCampusRoute(): TenantRoute {
   return async (request, context, tx) => {
     if (request.method !== "GET") return json(405, { error: "Méthode non autorisée." }, { Allow: "GET" });
     const rows = await tx.$queryRaw<CampusRow[]>`
-      SELECT "id", "name", "code", "createdAt"
+      SELECT "id", "name", "code", "syncVersion", "createdAt", "updatedAt"
       FROM public."Campus"
-      WHERE "organizationId" = ${context.organizationId}::uuid
+      WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL
       ORDER BY "name" ASC, "code" ASC
     `;
     return json(200, { campuses: rows });
@@ -98,9 +132,10 @@ function createCampusRoute(): TenantRoute {
       INSERT INTO public."Campus" ("id", "organizationId", "name", "code")
       VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${name}, ${code})
       ON CONFLICT ("organizationId", "code") DO NOTHING
-      RETURNING "id", "name", "code", "createdAt"
+      RETURNING "id", "name", "code", "syncVersion", "createdAt", "updatedAt"
     `;
     if (rows.length === 0) return json(409, { error: "Ce code de campus existe déjà." });
+    await recordCampusChange(tx, context.organizationId, rows[0]);
     return json(201, { campus: rows[0] });
   };
 }
@@ -118,12 +153,13 @@ function renameCampusRoute(): TenantRoute {
 
     const rows = await tx.$queryRaw<CampusRow[]>`
       UPDATE public."Campus"
-      SET "name" = ${name}
+      SET "name" = ${name}, "syncVersion" = "syncVersion" + 1, "updatedAt" = now()
       WHERE "id" = ${id}::uuid
-        AND "organizationId" = ${context.organizationId}::uuid
-      RETURNING "id", "name", "code", "createdAt"
+        AND "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL
+      RETURNING "id", "name", "code", "syncVersion", "createdAt", "updatedAt"
     `;
     if (rows.length === 0) return json(404, { error: "Campus introuvable." });
+    await recordCampusChange(tx, context.organizationId, rows[0]);
     return json(200, { campus: rows[0] });
   };
 }
