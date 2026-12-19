@@ -9,7 +9,7 @@ CREATE POLICY "Permission_catalog_migration_insert"
 
 INSERT INTO public."Permission" ("id", "key", "description")
 VALUES (
-  '61000000-0000-4000-8000-000000000079',
+  'a9d2c5f4-7b31-4e86-9a20-6c4f1b8d735e',
   'campus.delete',
   'Supprimer logiquement un campus.'
 )
