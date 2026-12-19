@@ -111,21 +111,21 @@ const listEnrollments:TenantRoute=async(r,c,tx)=>{
  const search=(params.get("search")??"").trim().slice(0,100),status=params.get("status");
  if(status&&!["ACTIVE","WITHDRAWN"].includes(status))return json(400,{error:"Statut d'affectation invalide."});
  const rows=await tx.$queryRaw<unknown[]> `
- SELECT e."id",e."studentId",e."schoolClassId",e."academicYearId",e."status"::text AS "status",e."enrolledAt",e."withdrawnAt",s."admissionNumber",s."firstName",s."lastName",cl."name" AS "className",ay."name" AS "academicYearName"
+ SELECT e."id",e."studentId",e."schoolClassId",e."academicYearId",e."status"::text AS "status",e."enrolledAt",e."withdrawnAt",s."studentCode",s."firstName",s."lastName",cl."name" AS "className",ay."name" AS "academicYearName"
  FROM public."StudentEnrollment" e JOIN public."Student" s ON s."organizationId"=e."organizationId" AND s."id"=e."studentId"
  JOIN public."SchoolClass" cl ON cl."organizationId"=e."organizationId" AND cl."id"=e."schoolClassId"
  JOIN public."AcademicYear" ay ON ay."organizationId"=e."organizationId" AND ay."id"=e."academicYearId"
  WHERE e."organizationId"=${c.organizationId}::uuid AND (${classId}::uuid IS NULL OR e."schoolClassId"=${classId}::uuid)
  AND (${studentId}::uuid IS NULL OR e."studentId"=${studentId}::uuid)
  AND (${status}::text IS NULL OR e."status"::text=${status})
- AND (${search}='' OR s."admissionNumber" ILIKE '%'||${search}||'%' OR s."firstName" ILIKE '%'||${search}||'%' OR s."lastName" ILIKE '%'||${search}||'%')
+ AND (${search}='' OR s."studentCode" ILIKE '%'||${search}||'%' OR s."firstName" ILIKE '%'||${search}||'%' OR s."lastName" ILIKE '%'||${search}||'%')
  ORDER BY e."enrolledAt" DESC,s."lastName",s."firstName" LIMIT ${limit} OFFSET ${(page-1)*limit}`;
  const totals=await tx.$queryRaw<Array<{count:number}>>`SELECT count(*)::int AS "count" FROM public."StudentEnrollment" e
  JOIN public."Student" s ON s."organizationId"=e."organizationId" AND s."id"=e."studentId"
  WHERE e."organizationId"=${c.organizationId}::uuid AND (${classId}::uuid IS NULL OR e."schoolClassId"=${classId}::uuid)
  AND (${studentId}::uuid IS NULL OR e."studentId"=${studentId}::uuid)
  AND (${status}::text IS NULL OR e."status"::text=${status})
- AND (${search}='' OR s."admissionNumber" ILIKE '%'||${search}||'%' OR s."firstName" ILIKE '%'||${search}||'%' OR s."lastName" ILIKE '%'||${search}||'%')`;
+ AND (${search}='' OR s."studentCode" ILIKE '%'||${search}||'%' OR s."firstName" ILIKE '%'||${search}||'%' OR s."lastName" ILIKE '%'||${search}||'%')`;
  return json(200,{enrollments:rows,total:totals[0]?.count??0,page,limit});};
 const assignStudent:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
