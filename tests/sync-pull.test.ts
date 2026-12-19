@@ -14,7 +14,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
 const changeId = "80000000-0000-4000-8000-000000000001";
 
-function fixture(rows: unknown[] = [], options: { allowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
   const queries: string[] = [];
   const executions: string[] = [];
   const values: unknown[][] = [];
@@ -23,10 +23,12 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; deviceActiv
       const sql = parts.join("?"); queries.push(sql); values.push(params);
       if (sql.includes("set_config")) return [] as T;
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
+      if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) return [{ allowed: options.campusAllowed !== false }] as T;
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
       if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
       if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
+      if (sql.includes('FROM public."Campus"')) return [{ id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL", syncVersion: 1, createdAt: new Date("2026-12-08T00:00:00.000Z"), updatedAt: new Date("2026-12-08T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."SyncChange"')) return rows as T;
       throw new Error("Unexpected SQL: " + sql);
     },
@@ -135,8 +137,10 @@ test("initial snapshot locks the tenant journal and returns a resumable high-wat
     body: JSON.stringify({ deviceId }),
   }));
   assert.equal(response.status, 200);
-  const body = await response.json() as { students: Array<{ id: string }>; cursor: string; snapshotSequence: string; complete: boolean };
+  const body = await response.json() as { students: Array<{ id: string }>; campuses: Array<{ id: string; code: string }>; cursor: string; snapshotSequence: string; complete: boolean };
   assert.equal(body.students.length, 1);
+  assert.equal(body.campuses.length, 1);
+  assert.equal(body.campuses[0].code, "CENTRAL");
   assert.equal(body.snapshotSequence, "2");
   assert.equal(body.complete, true);
   assert.ok(body.cursor.length > 20);
@@ -145,4 +149,24 @@ test("initial snapshot locks the tenant journal and returns a resumable high-wat
   assert.ok(lockIndex >= 0 && studentIndex > lockIndex);
   assert.ok(f.queries[studentIndex].includes('"deletedAt" IS NULL'));
   assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
+});
+
+test("pull includes authorized campus changes in journal order", async () => {
+  const campusId = "20000000-0000-4000-8000-000000000001";
+  const f = fixture([{ id: "80000000-0000-4000-8000-000000000011", sequence: 4n, entityType: "campus", entityId: campusId,
+    changeVersion: 2, metadata: { campus: { id: campusId, name: "Campus Nord", code: "NORD", syncVersion: 2, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-09T00:00:00.000Z" } }, createdAt: new Date("2026-12-09T00:00:00.000Z") }]);
+  const response = await f.handler(request({ deviceId }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { changes: Array<{ entityType: string; data: { campus?: { name: string } } }> };
+  assert.equal(body.changes.length, 1);
+  assert.equal(body.changes[0].entityType, "campus");
+  assert.equal(body.changes[0].data.campus?.name, "Campus Nord");
+});
+
+test("campus events remain a cursor barrier for members without campus.read", async () => {
+  const f = fixture([], { campusAllowed: false });
+  const response = await f.handler(request({ deviceId }));
+  assert.equal(response.status, 200);
+  const query = f.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("NOT ?::boolean AND unsupported.\\\"entityType\\\" = 'campus'"));
 });
