@@ -20,3 +20,13 @@ test("report-card issuance rejects a foreign origin before database writes",asyn
 test("report-card issuance validates the class, academic year and period payload",async()=>{const f=fixture();const response=await f.handlers.issue(req("POST","/api/school/report-cards",{...valid,period:" ".repeat(41)}));assert.equal(response.status,400);});
 test("report-card endpoints fail closed without both read/create/publish permissions",async()=>{const f=fixture(0);const response=await f.handlers.issue(req("POST","/api/school/report-cards",valid));assert.equal(response.status,403);});
 test("report-card preview requires class, year and period filters",async()=>{const f=fixture(1);const response=await f.handlers.preview(req("GET","/api/school/report-cards"));assert.equal(response.status,400);});
+
+test("report-card history reads the immutable snapshot without joining the current Student row",async()=>{
+ const f=fixture(1);
+ const response=await f.handlers.history(req("GET","/api/school/report-cards?classId="+valid.classId+"&academicYearId="+valid.academicYearId+"&period="+encodeURIComponent(valid.period)));
+ assert.equal(response.status,200);
+ const history=f.queries.find(q=>q.includes('FROM public."ReportCard" rc'));
+ assert.ok(history);
+ assert.ok(history.includes('rc."snapshot"'));
+ assert.equal(history.includes('public."Student"'),false);
+});
