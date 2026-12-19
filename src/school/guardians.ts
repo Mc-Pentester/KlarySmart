@@ -28,10 +28,10 @@ const listRoute:TenantRoute=async(request,context,tx)=>{
  const url=new URL(request.url),search=(url.searchParams.get("search")??"").trim().slice(0,100);
  const pageRaw=Number(url.searchParams.get("page")??"1"),limitRaw=Number(url.searchParams.get("limit")??"20");
  const page=Number.isInteger(pageRaw)?Math.max(1,Math.min(100000,pageRaw)):1,limit=Number.isInteger(limitRaw)?Math.max(1,Math.min(50,limitRaw)):20;
- const rows=await tx.$queryRaw<Array<Guardian&{studentCount:number;students:Array<{id:string;firstName:string;lastName:string;admissionNumber:string}>}>>`
+ const rows=await tx.$queryRaw<Array<Guardian&{studentCount:number;students:Array<{id:string;firstName:string;lastName:string;studentCode:string}>}>>`
  SELECT g."id",g."firstName",g."lastName",g."phone",g."email",g."addressLine1",g."addressLine2",g."city",g."region",g."postalCode",g."countryCode",g."occupation",g."preferredLanguage",g."createdAt",g."updatedAt",
  COUNT(DISTINCT sg."studentId")::int AS "studentCount",
- COALESCE(jsonb_agg(DISTINCT jsonb_build_object('id',s."id",'firstName',s."firstName",'lastName',s."lastName",'admissionNumber',s."admissionNumber")) FILTER (WHERE s."id" IS NOT NULL),'[]'::jsonb) AS "students"
+ COALESCE(jsonb_agg(DISTINCT jsonb_build_object('id',s."id",'firstName',s."firstName",'lastName',s."lastName",'studentCode',s."studentCode")) FILTER (WHERE s."id" IS NOT NULL),'[]'::jsonb) AS "students"
  FROM public."Guardian" g
  LEFT JOIN public."StudentGuardian" sg ON sg."organizationId"=g."organizationId" AND sg."guardianId"=g."id"
  LEFT JOIN public."Student" s ON s."organizationId"=sg."organizationId" AND s."id"=sg."studentId" AND s."deletedAt" IS NULL
