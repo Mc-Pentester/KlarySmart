@@ -109,7 +109,16 @@ export function CampusManager() {
       const result = await response.json() as ApiError;
       if (!response.ok) throw new Error(result.error ?? "Suppression impossible.");
       setCampuses(current => current.filter(campus => campus.id !== id));
-      setNotice("Campus supprimé logiquement. Les autres appareils recevront cette suppression lors de leur prochaine synchronisation.");
+      try {
+        const scope = readRememberedSyncScope(window.localStorage);
+        if (scope) {
+          const syncClient = createScopedPwaSyncClient(scope.organizationId, scope.membershipId);
+          if (await syncClient.isInitialized()) await syncClient.removeLocalCampus(id);
+        }
+        setNotice("Campus supprimé logiquement. La copie locale a été actualisée; les autres appareils recevront la suppression à leur prochaine synchronisation.");
+      } catch {
+        setNotice("Campus supprimé logiquement. La copie locale sera actualisée lors de la prochaine synchronisation.");
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Erreur de suppression.");
     } finally { setSaving(false); }
