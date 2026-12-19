@@ -100,6 +100,21 @@ export function CampusManager() {
     } finally { setSaving(false); }
   }
 
+  async function deleteCampus(id: string, campusName: string) {
+    if (!navigator.onLine) { setError("La suppression d’un campus nécessite une connexion Internet."); return; }
+    if (!window.confirm(`Supprimer le campus « ${campusName} » ? Il sera masqué des listes, mais ses références historiques seront conservées.`)) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const response = await fetch(`/api/school/campuses/${id}`, { method: "DELETE", credentials: "same-origin" });
+      const result = await response.json() as ApiError;
+      if (!response.ok) throw new Error(result.error ?? "Suppression impossible.");
+      setCampuses(current => current.filter(campus => campus.id !== id));
+      setNotice("Campus supprimé logiquement. Les autres appareils recevront cette suppression lors de leur prochaine synchronisation.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Erreur de suppression.");
+    } finally { setSaving(false); }
+  }
+
   return <div className="campus-layout">
     <section className="campus-create panel">
       <div className="panel-head"><h3>Ajouter un campus</h3><span>Nouvel emplacement</span></div>
@@ -122,7 +137,7 @@ export function CampusManager() {
           {editingId === campus.id ? <input aria-label="Nouveau nom du campus" maxLength={120} value={editingName} onChange={(event) => setEditingName(event.target.value)} /> : <strong>{campus.name}</strong>}
           <small>Code : {campus.code}</small>
         </div>
-        {editingId === campus.id ? <div className="campus-actions"><button type="button" disabled={saving || !isOnline} onClick={() => void renameCampus(campus.id)}>Enregistrer</button><button type="button" onClick={() => setEditingId(null)}>Annuler</button></div> : <button className="campus-edit" type="button" disabled={!isOnline} onClick={() => { setEditingId(campus.id); setEditingName(campus.name); }}>Modifier</button>}
+        {editingId === campus.id ? <div className="campus-actions"><button type="button" disabled={saving || !isOnline} onClick={() => void renameCampus(campus.id)}>Enregistrer</button><button type="button" onClick={() => setEditingId(null)}>Annuler</button></div> : <div className="campus-actions"><button className="campus-edit" type="button" disabled={!isOnline || saving} onClick={() => { setEditingId(campus.id); setEditingName(campus.name); }}>Modifier</button><button type="button" disabled={!isOnline || saving} onClick={() => void deleteCampus(campus.id, campus.name)}>Supprimer</button></div>}
       </article>)}
     </section>
   </div>;
