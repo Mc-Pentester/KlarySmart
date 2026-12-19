@@ -64,6 +64,9 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.ok(query?.includes('change."sequence" > ?::bigint'));
   assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
+  assert.ok(query?.includes('unsupported."entityType" <> \'student\''));
+  assert.ok(query?.includes('MIN(unsupported."sequence")'),
+    "the pull cursor must stop before the first completed event the client cannot apply");
   assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
 });
 
