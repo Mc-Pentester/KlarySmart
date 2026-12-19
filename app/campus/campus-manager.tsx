@@ -56,6 +56,12 @@ export function CampusManager() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const refresh = () => { void load(); };
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", refresh);
+    return () => { window.removeEventListener("online", refresh); window.removeEventListener("offline", refresh); };
+  }, [load]);
 
   async function createCampus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
