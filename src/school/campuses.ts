@@ -10,6 +10,7 @@ async function recordCampusChange(
   tx: TenantTransaction,
   organizationId: string,
   campus: CampusRow,
+  tombstone?: { deletedAt: Date | string },
 ): Promise<void> {
   const operationId = randomUUID();
   const idempotencyKey = randomUUID();
@@ -24,20 +25,35 @@ async function recordCampusChange(
       'PUSH'::"SyncOperationType", 'COMPLETED'::"SyncOperationStatus", now(), now()
     )
   `;
-  await tx.$executeRaw!`
-    INSERT INTO public."SyncChange"
-      ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
-    VALUES (
-      ${randomUUID()}::uuid, ${organizationId}::uuid, ${operationId}::uuid,
-      'campus', ${campus.id}::uuid, ${campus.syncVersion}::integer,
-      jsonb_build_object('campus', jsonb_build_object(
-        'id', ${campus.id}::uuid, 'name', ${campus.name}::text, 'code', ${campus.code}::text,
-        'syncVersion', ${campus.syncVersion}::integer,
-        'createdAt', ${campus.createdAt instanceof Date ? campus.createdAt.toISOString() : campus.createdAt}::text,
-        'updatedAt', ${campus.updatedAt instanceof Date ? campus.updatedAt.toISOString() : campus.updatedAt}::text
-      )), now()
-    )
-  `;
+  if (tombstone) {
+    await tx.$executeRaw!`
+      INSERT INTO public."SyncChange"
+        ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
+      VALUES (
+        ${randomUUID()}::uuid, ${organizationId}::uuid, ${operationId}::uuid,
+        'campus', ${campus.id}::uuid, ${campus.syncVersion}::integer,
+        jsonb_build_object('tombstone', jsonb_build_object(
+          'id', ${campus.id}::uuid, 'version', ${campus.syncVersion}::integer,
+          'deletedAt', ${tombstone.deletedAt instanceof Date ? tombstone.deletedAt.toISOString() : tombstone.deletedAt}::text
+        )), now()
+      )
+    `;
+  } else {
+    await tx.$executeRaw!`
+      INSERT INTO public."SyncChange"
+        ("id", "organizationId", "operationId", "entityType", "entityId", "changeVersion", "metadata", "createdAt")
+      VALUES (
+        ${randomUUID()}::uuid, ${organizationId}::uuid, ${operationId}::uuid,
+        'campus', ${campus.id}::uuid, ${campus.syncVersion}::integer,
+        jsonb_build_object('campus', jsonb_build_object(
+          'id', ${campus.id}::uuid, 'name', ${campus.name}::text, 'code', ${campus.code}::text,
+          'syncVersion', ${campus.syncVersion}::integer,
+          'createdAt', ${campus.createdAt instanceof Date ? campus.createdAt.toISOString() : campus.createdAt}::text,
+          'updatedAt', ${campus.updatedAt instanceof Date ? campus.updatedAt.toISOString() : campus.updatedAt}::text
+        )), now()
+      )
+    `;
+  }
 }
 
 function json(status: number, body: unknown, extraHeaders: Record<string, string> = {}): Response {
@@ -140,6 +156,36 @@ function createCampusRoute(): TenantRoute {
   };
 }
 
+function deleteCampusRoute(): TenantRoute {
+  return async (request, context, tx) => {
+    if (request.method !== "DELETE") return json(405, { error: "Méthode non autorisée." }, { Allow: "DELETE" });
+    if (!hasSameOrigin(request)) return json(403, { error: "Origine non autorisée." });
+    const id = campusIdFromUrl(request);
+    if (!id) return json(400, { error: "Identifiant de campus invalide." });
+
+    const rows = await tx.$queryRaw<Array<CampusRow & { deletedAt: Date | string }>>`
+      UPDATE public."Campus"
+      SET "deletedAt" = now(), "syncVersion" = "syncVersion" + 1, "updatedAt" = now()
+      WHERE "id" = ${id}::uuid
+        AND "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL
+      RETURNING "id", "name", "code", "syncVersion", "createdAt", "updatedAt", "deletedAt"
+    `;
+    if (rows.length === 0) return json(404, { error: "Campus introuvable." });
+    const campus = rows[0];
+    await recordCampusChange(tx, context.organizationId, campus, { deletedAt: campus.deletedAt });
+    await tx.$executeRaw!`
+      INSERT INTO public."AuditEvent"
+        ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
+      VALUES (
+        ${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid,
+        'campus.deleted', 'Campus', ${campus.id},
+        jsonb_build_object('code', ${campus.code}, 'syncVersion', ${campus.syncVersion})
+      )
+    `;
+    return json(200, { deleted: true, campusId: campus.id, syncVersion: campus.syncVersion });
+  };
+}
+
 function renameCampusRoute(): TenantRoute {
   return async (request, context, tx) => {
     if (request.method !== "PATCH") return json(405, { error: "Méthode non autorisée." }, { Allow: "PATCH" });
@@ -177,6 +223,7 @@ export function createCampusRouteHandlers(
   list: (request: Request) => Promise<Response>;
   create: (request: Request) => Promise<Response>;
   rename: (request: Request) => Promise<Response>;
+  delete: (request: Request) => Promise<Response>;
 } {
   const protect = (permission: string, route: TenantRoute) =>
     createTenantContextMiddleware(auth, database, requirePermissions([permission], route));
@@ -185,5 +232,6 @@ export function createCampusRouteHandlers(
     list: protect("campus.read", listCampusRoute()),
     create: protect("campus.create", createCampusRoute()),
     rename: protect("campus.update", renameCampusRoute()),
+    delete: protect("campus.delete", deleteCampusRoute()),
   };
 }
