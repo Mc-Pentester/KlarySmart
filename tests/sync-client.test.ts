@@ -16,6 +16,7 @@ class MemoryStore implements SyncClientStore {
   async campuses() { return [...this.campusRecords.values()]; }
   async upsertStudent(row: LocalStudent) { this.records.set(row.id, row); }
   async removeStudent(id: string) { this.records.delete(id); }
+  async removeCampus(id: string) { this.campusRecords.delete(id); }
   async applySnapshot(rows: LocalStudent[], cursor: string, campuses: LocalCampus[] = []) {
     this.records = new Map(rows.map(row => [row.id, row]));
     this.campusRecords = new Map(campuses.map(row => [row.id, row]));
