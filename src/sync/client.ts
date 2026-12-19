@@ -375,6 +375,9 @@ export class PwaSyncClient {
   async localStudents(): Promise<LocalStudent[]> {
     return this.store.students();
   }
+  async localCampuses(): Promise<LocalCampus[]> {
+    return this.store.campuses();
+  }
   async isInitialized(): Promise<boolean> {
     return !!(await this.store.state())?.initialized;
   }
