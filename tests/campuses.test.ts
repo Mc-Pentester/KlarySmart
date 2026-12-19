@@ -36,7 +36,8 @@ function fixture(options: { allowed?: boolean; duplicate?: boolean } = {}) {
       }
       if (sql.includes('FROM public."Campus"')) return [campus] as T;
       if (sql.includes('INSERT INTO public."Campus"')) return (options.duplicate ? [] : [campus]) as T;
-      if (sql.includes('UPDATE public."Campus"')) return [campus] as T;
+      if (sql.includes('UPDATE public."Campus"') && sql.includes('"deletedAt" = now()')) return [{ ...campus, syncVersion: 2, deletedAt: "2026-12-19T12:00:00.000Z" }] as T;
+      if (sql.includes('UPDATE public."Campus"')) return [{ ...campus, name: "Campus Nord", syncVersion: 2 }] as T;
       throw new Error("Unexpected SQL in test: " + sql);
     },
     async $executeRaw(strings: TemplateStringsArray, ...params: unknown[]): Promise<number> {
@@ -132,4 +133,43 @@ test("campus mutations reject cross-origin requests before database writes", asy
   const response = await f.handlers.create(req);
   assert.equal(response.status, 403);
   assert.equal(f.queries.some((sql) => sql.includes('INSERT INTO public."Campus"')), false);
+});
+
+
+test("campus soft delete is permission-guarded, tenant-scoped, audited and journaled as a tombstone", async () => {
+  const f = fixture();
+  const url = `https://school.example.test/api/school/campuses/${campus.id}`;
+  const response = await f.handlers.delete(request("DELETE", url));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { deleted: true, campusId: campus.id, syncVersion: 2 });
+  const update = f.queries.find(sql => sql.includes('UPDATE public."Campus"') && sql.includes('"deletedAt" = now()'));
+  assert.ok(update);
+  assert.ok(update?.includes('"organizationId" = ?::uuid'));
+  assert.ok(f.values.some(params => params.includes(principal.organizationId) && params.includes(campus.id)));
+  assert.ok(f.executions.some(sql => sql.includes('INSERT INTO public."SyncChange"')));
+  assert.ok(f.executions.some(sql => sql.includes("'campus'") && sql.includes("'tombstone'")));
+  assert.ok(f.executions.some(sql => sql.includes('INSERT INTO public."AuditEvent"')));
+  assert.equal(f.executions.length, 3, "soft delete, sync tombstone and audit event share one tenant transaction");
+});
+
+test("campus delete permission denial prevents the soft delete", async () => {
+  const f = fixture({ allowed: false });
+  const url = `https://school.example.test/api/school/campuses/${campus.id}`;
+  const response = await f.handlers.delete(request("DELETE", url));
+  assert.equal(response.status, 403);
+  assert.equal(f.queries.some(sql => sql.includes('UPDATE public."Campus"')), false);
+});
+
+test("campus delete rejects cross-origin requests before database writes", async () => {
+  const f = fixture();
+  const req = new Request(`https://school.example.test/api/school/campuses/${campus.id}`, {
+    method: "DELETE",
+    headers: {
+      Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",
+      Origin: "https://attacker.example",
+    },
+  });
+  const response = await f.handlers.delete(req);
+  assert.equal(response.status, 403);
+  assert.equal(f.queries.some(sql => sql.includes('UPDATE public."Campus"')), false);
 });
