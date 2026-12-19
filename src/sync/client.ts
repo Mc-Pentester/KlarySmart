@@ -33,6 +33,7 @@ export interface SyncClientStore {
   campuses(): Promise<LocalCampus[]>;
   upsertStudent(student: LocalStudent): Promise<void>;
   removeStudent(studentId: string): Promise<void>;
+  removeCampus(campusId: string): Promise<void>;
   applySnapshot(students: LocalStudent[], cursor: string, campuses?: LocalCampus[]): Promise<void>;
   applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
 }
@@ -202,6 +203,16 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("students", "readwrite");
       tx.objectStore("students").delete(studentId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+  async removeCampus(campusId: string): Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("campuses", "readwrite");
+      tx.objectStore("campuses").delete(campusId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
@@ -377,6 +388,9 @@ export class PwaSyncClient {
   }
   async localCampuses(): Promise<LocalCampus[]> {
     return this.store.campuses();
+  }
+  async removeLocalCampus(campusId: string): Promise<void> {
+    await this.store.removeCampus(campusId);
   }
   async isInitialized(): Promise<boolean> {
     return !!(await this.store.state())?.initialized;
