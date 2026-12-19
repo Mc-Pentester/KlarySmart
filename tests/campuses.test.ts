@@ -14,12 +14,15 @@ const campus = {
   id: "20000000-0000-4000-8000-000000000001",
   name: "Campus Central",
   code: "CENTRAL",
+  syncVersion: 1,
   createdAt: "2026-12-08T00:00:00.000Z",
+  updatedAt: "2026-12-08T00:00:00.000Z",
 };
 
 function fixture(options: { allowed?: boolean; duplicate?: boolean } = {}) {
   const queries: string[] = [];
   const values: unknown[][] = [];
+  const executions: string[] = [];
   const auth = { async authenticate(): Promise<AuthPrincipal> { return principal; } };
   const tx: TenantTransaction = {
     async $queryRaw<T>(strings: TemplateStringsArray, ...params: unknown[]): Promise<T> {
@@ -36,13 +39,18 @@ function fixture(options: { allowed?: boolean; duplicate?: boolean } = {}) {
       if (sql.includes('UPDATE public."Campus"')) return [campus] as T;
       throw new Error("Unexpected SQL in test: " + sql);
     },
+    async $executeRaw(strings: TemplateStringsArray, ...params: unknown[]): Promise<number> {
+      executions.push(strings.join("?"));
+      values.push(params);
+      return 1;
+    },
   };
   const database: TenantDatabase = {
     async $transaction<T>(callback: (transaction: TenantTransaction) => Promise<T>): Promise<T> {
       return callback(tx);
     },
   };
-  return { handlers: createCampusRouteHandlers(auth, database), queries, values };
+  return { handlers: createCampusRouteHandlers(auth, database), queries, values, executions };
 }
 
 function request(method: string, url = "https://school.example.test/api/school/campuses", body?: unknown): Request {
@@ -73,6 +81,8 @@ test("campus creation normalizes code and uses authenticated organization", asyn
   const insertValues = f.values.find((params, index) => f.queries[index]?.includes('INSERT INTO public."Campus"'));
   assert.ok(insertValues?.includes(principal.organizationId));
   assert.ok(insertValues?.includes("CENTRAL"));
+  assert.equal(f.executions.length, 2, "campus creation and its journal entry commit in the same transaction");
+  assert.ok(f.executions.some(sql => sql.includes('INSERT INTO public."SyncChange"')));
 });
 
 test("duplicate campus code returns conflict without leaking database details", async () => {
@@ -104,6 +114,8 @@ test("campus rename scopes the update to the authenticated organization", async 
   const updateValues = f.values.find((params, index) => f.queries[index]?.includes('UPDATE public."Campus"'));
   assert.ok(updateValues?.includes(principal.organizationId));
   assert.ok(updateValues?.includes(campus.id));
+  assert.ok(f.queries.some(sql => sql.includes('"syncVersion" = "syncVersion" + 1')));
+  assert.equal(f.executions.length, 2, "campus rename and its journal entry commit in the same transaction");
 });
 
 test("campus mutations reject cross-origin requests before database writes", async () => {
