@@ -59,7 +59,8 @@ function request(method: string, url = "https://school.example.test/api/school/c
     method,
     headers: {
       Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",
-      ...(body === undefined ? {} : { "Content-Type": "application/json", Origin: "https://school.example.test" }),
+      ...(method === "GET" ? {} : { Origin: "https://school.example.test" }),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
