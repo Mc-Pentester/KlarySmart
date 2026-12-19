@@ -73,11 +73,15 @@ model Campus {
   organizationId String @db.Uuid
   name           String
   code           String
+  syncVersion    Int @default(1)
+  deletedAt      DateTime?
   createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   @@unique([organizationId, id])
   @@unique([organizationId, code])
   @@index([organizationId])
+  @@index([organizationId, updatedAt, id])
   students Student[]
   schoolClasses SchoolClass[]
   staffMembers StaffMember[]

@@ -101,6 +101,28 @@ function parseRequest(value: unknown): { deviceId: string; cursor: string | null
   return { deviceId: body.deviceId, cursor: typeof body.cursor === "string" ? body.cursor : null, limit: (body.limit as number | undefined) ?? DEFAULT_LIMIT };
 }
 
+async function hasTenantPermission(
+  tx: Parameters<TenantRoute>[2],
+  organizationId: string,
+  membershipId: string,
+  permissionKey: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<Array<{ allowed: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1
+      FROM public."MembershipRole" membership_role
+      INNER JOIN public."Role" role
+        ON role."id" = membership_role."roleId"
+       AND (role."organizationId" IS NULL OR role."organizationId" = ${organizationId}::uuid)
+      INNER JOIN public."RolePermission" role_permission ON role_permission."roleId" = role."id"
+      INNER JOIN public."Permission" permission ON permission."id" = role_permission."permissionId"
+      WHERE membership_role."organizationId" = ${organizationId}::uuid
+        AND membership_role."membershipId" = ${membershipId}::uuid
+        AND permission."key" = ${permissionKey}
+    ) AS "allowed"
+  `;
+  return rows[0]?.allowed === true;
+}
 const pullRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
@@ -135,6 +157,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     }
   } else state = verified;
 
+  const canReadCampus = await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
   const rows = await tx.$queryRaw<ChangeRow[]>`
     SELECT change."id", change."entityType", change."entityId", change."changeVersion",
       change."sequence", change."metadata", change."createdAt"
@@ -142,10 +165,23 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     INNER JOIN public."SyncOperation" operation
       ON operation."organizationId" = change."organizationId" AND operation."id" = change."operationId"
     WHERE change."organizationId" = ${context.organizationId}::uuid
-      AND change."entityType" = 'student'
+      AND (change."entityType" = 'student' OR (${canReadCampus}::boolean AND change."entityType" = 'campus'))
       AND operation."operationType" = 'PUSH'::"SyncOperationType"
       AND operation."status" = 'COMPLETED'::"SyncOperationStatus"
       AND change."sequence" > ${state.sequence}::bigint
+      -- Do not advance a legacy client beyond an entity it cannot apply.
+      AND change."sequence" < COALESCE((
+        SELECT MIN(unsupported."sequence")
+        FROM public."SyncChange" unsupported
+        INNER JOIN public."SyncOperation" unsupported_operation
+          ON unsupported_operation."organizationId" = unsupported."organizationId"
+          AND unsupported_operation."id" = unsupported."operationId"
+        WHERE unsupported."organizationId" = ${context.organizationId}::uuid
+          AND unsupported."sequence" > ${state.sequence}::bigint
+          AND (unsupported."entityType" NOT IN ('student', 'campus') OR (NOT ${canReadCampus}::boolean AND unsupported."entityType" = 'campus'))
+          AND unsupported_operation."operationType" = 'PUSH'::"SyncOperationType"
+          AND unsupported_operation."status" = 'COMPLETED'::"SyncOperationStatus"
+      ), 9223372036854775807::bigint)
     ORDER BY change."sequence" ASC
     LIMIT ${parsed.limit + 1}
   `;
@@ -192,6 +228,7 @@ export function createSyncPullHandler(
 }
 
 type SnapshotStudentRow = { id: string; studentCode: string; firstName: string; lastName: string; dateOfBirth: Date | string | null; campusId: string | null; status: string; syncVersion: number };
+type SnapshotCampusRow = { id: string; name: string; code: string; syncVersion: number; createdAt: Date | string; updatedAt: Date | string };
 
 const snapshotRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
@@ -220,14 +257,22 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   `;
-  if (students.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
+  const canReadCampus = await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
+  const campuses = canReadCampus ? await tx.$queryRaw<SnapshotCampusRow[]>`
+    SELECT "id", "name", "code", "syncVersion", "createdAt", "updatedAt"
+    FROM public."Campus"
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL
+    ORDER BY "id" ASC
+    LIMIT 5001
+  ` : [];
+  if (students.length > 5000 || campuses.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
   await tx.$executeRaw!`
     UPDATE public."Device" SET "lastSeenAt" = now()
     WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
       AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
   `;
   const cursor = signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: String(highWater[0]?.sequence ?? 0) }, secret);
-  return json(200, { students, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true });
+  return json(200, { students, campuses, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true });
 };
 
 export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
