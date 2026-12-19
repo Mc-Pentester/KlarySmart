@@ -9,7 +9,7 @@ type RoleRow = { id: string; key: string; name: string; permissions: string[]; m
 
 const DIRECTION_PERMISSIONS = [
   "organization.read", "organization.update",
-  "campus.read", "campus.create", "campus.update",
+  "campus.read", "campus.create", "campus.update", "campus.delete",
   "student.read", "student.create", "student.update", "student.archive",
   "guardian.read", "guardian.create", "guardian.update",
   "staff.read", "staff.create", "staff.update",
