@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { createScopedPwaSyncClient, readRememberedSyncScope } from "@/src/sync/client";
 
-type Campus = { id: string; name: string; code: string; createdAt: string };
+type Campus = { id: string; name: string; code: string; createdAt: string; syncVersion?: number; updatedAt?: string };
 type ApiError = { error?: string };
 
 export function CampusManager() {
@@ -16,16 +17,38 @@ export function CampusManager() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [isOnline, setIsOnline] = useState(true);
+
+  useEffect(() => {
+    const update = () => setIsOnline(navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    const loadLocal = async () => {
+      const scope = readRememberedSyncScope(window.localStorage);
+      if (!scope) throw new Error("Aucune copie locale de campus n’est disponible pour cet établissement.");
+      const client = createScopedPwaSyncClient(scope.organizationId, scope.membershipId);
+      if (!await client.isInitialized()) throw new Error("La première synchronisation doit être terminée en ligne avant la consultation hors connexion.");
+      setCampuses(await client.localCampuses());
+      setNotice("Mode hors ligne : consultation de la copie locale chiffrée. Les modifications nécessitent une connexion.");
+    };
     try {
+      if (!navigator.onLine) { await loadLocal(); return; }
       const response = await fetch("/api/school/campuses", { credentials: "same-origin", cache: "no-store" });
       const result = await response.json() as { campuses?: Campus[] } & ApiError;
       if (!response.ok) throw new Error(result.error ?? "Impossible de charger les campus.");
       setCampuses(result.campuses ?? []);
+      setNotice("");
     } catch (cause) {
+      if (cause instanceof TypeError) {
+        try { await loadLocal(); return; } catch (localError) { cause = localError; }
+      }
       setError(cause instanceof Error ? cause.message : "Erreur de chargement.");
     } finally {
       setLoading(false);
@@ -36,6 +59,7 @@ export function CampusManager() {
 
   async function createCampus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!navigator.onLine) { setError("La création d’un campus nécessite une connexion Internet."); return; }
     setSaving(true); setError(""); setNotice("");
     try {
       const response = await fetch("/api/school/campuses", {
@@ -53,6 +77,7 @@ export function CampusManager() {
   }
 
   async function renameCampus(id: string) {
+    if (!navigator.onLine) { setError("La modification d’un campus nécessite une connexion Internet."); return; }
     setSaving(true); setError(""); setNotice("");
     try {
       const response = await fetch(`/api/school/campuses/${id}`, {
@@ -77,7 +102,7 @@ export function CampusManager() {
         <input id="campus-name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex. Campus principal" />
         <label htmlFor="campus-code">Code unique</label>
         <input id="campus-code" required maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]*" value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} placeholder="Ex. PRINCIPAL" />
-        <button className="primary-button" type="submit" disabled={saving}>{saving ? "Enregistrement…" : "＋ Créer le campus"}</button>
+        <button className="primary-button" type="submit" disabled={saving || !isOnline}>{!isOnline ? "Création indisponible hors ligne" : saving ? "Enregistrement…" : "＋ Créer le campus"}</button>
       </form>
     </section>
     <section className="campus-list panel">
@@ -91,7 +116,7 @@ export function CampusManager() {
           {editingId === campus.id ? <input aria-label="Nouveau nom du campus" maxLength={120} value={editingName} onChange={(event) => setEditingName(event.target.value)} /> : <strong>{campus.name}</strong>}
           <small>Code : {campus.code}</small>
         </div>
-        {editingId === campus.id ? <div className="campus-actions"><button type="button" disabled={saving} onClick={() => void renameCampus(campus.id)}>Enregistrer</button><button type="button" onClick={() => setEditingId(null)}>Annuler</button></div> : <button className="campus-edit" type="button" onClick={() => { setEditingId(campus.id); setEditingName(campus.name); }}>Modifier</button>}
+        {editingId === campus.id ? <div className="campus-actions"><button type="button" disabled={saving || !isOnline} onClick={() => void renameCampus(campus.id)}>Enregistrer</button><button type="button" onClick={() => setEditingId(null)}>Annuler</button></div> : <button className="campus-edit" type="button" disabled={!isOnline} onClick={() => { setEditingId(campus.id); setEditingName(campus.name); }}>Modifier</button>}
       </article>)}
     </section>
   </div>;
