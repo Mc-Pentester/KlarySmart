@@ -81,8 +81,8 @@ const portalUsersRoute: TenantRoute = async (request, context, tx) => {
 
 const summaryRoute: TenantRoute = async (request, context, tx) => {
   if (request.method !== "GET") return json(405, { error: "Méthode non autorisée." });
-  const children = await tx.$queryRaw<Array<{ studentId: string; firstName: string; lastName: string; admissionNumber: string; enrollmentId: string | null; schoolClassId: string | null; academicYearId: string | null; className: string | null; academicYear: string | null }>>`
-    SELECT DISTINCT s."id" AS "studentId",s."firstName",s."lastName",s."admissionNumber",
+  const children = await tx.$queryRaw<Array<{ studentId: string; firstName: string; lastName: string; studentCode: string; enrollmentId: string | null; schoolClassId: string | null; academicYearId: string | null; className: string | null; academicYear: string | null }>>`
+    SELECT DISTINCT s."id" AS "studentId",s."firstName",s."lastName",s."studentCode",
       e."id" AS "enrollmentId",e."schoolClassId",e."academicYearId",cl."name" AS "className",ay."name" AS "academicYear"
     FROM public."ParentPortalLink" l
     JOIN public."StudentGuardian" sg ON sg."organizationId"=l."organizationId" AND sg."guardianId"=l."guardianId"

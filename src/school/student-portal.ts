@@ -39,8 +39,8 @@ const unlink:TenantRoute=async(request,context,tx)=>{
 };
 const summary:TenantRoute=async(request,context,tx)=>{
  if(request.method!=="GET")return json(405,{error:"Méthode non autorisée."});
- const students=await tx.$queryRaw<Array<{studentId:string;firstName:string;lastName:string;admissionNumber:string;dateOfBirth:string|null;className:string|null;academicYear:string|null;enrollmentId:string|null;schoolClassId:string|null;academicYearId:string|null}>>`
-  SELECT s."id" AS "studentId",s."firstName",s."lastName",s."admissionNumber",s."dateOfBirth"::text AS "dateOfBirth",
+ const students=await tx.$queryRaw<Array<{studentId:string;firstName:string;lastName:string;studentCode:string;dateOfBirth:string|null;className:string|null;academicYear:string|null;enrollmentId:string|null;schoolClassId:string|null;academicYearId:string|null}>>`
+  SELECT s."id" AS "studentId",s."firstName",s."lastName",s."studentCode",s."dateOfBirth"::text AS "dateOfBirth",
    cl."name" AS "className",ay."name" AS "academicYear",e."id" AS "enrollmentId",e."schoolClassId",e."academicYearId"
   FROM public."StudentPortalLink" l
   JOIN public."Student" s ON s."organizationId"=l."organizationId" AND s."id"=l."studentId"

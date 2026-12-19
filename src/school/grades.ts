@@ -60,11 +60,11 @@ const gradesList:TenantRoute=async(r,c,tx)=>{
  const assessments=await tx.$queryRaw<Array<{id:string;classId:string;yearId:string;maxPoints:string;status:string;title:string;subjectName:string;period:string;coefficient:string}>> `SELECT a."id",a."schoolClassId" AS "classId",a."academicYearId" AS "yearId",a."maxPoints"::text AS "maxPoints",a."status"::text AS "status",a."title",s."name" AS "subjectName",a."period",a."coefficient"::text AS "coefficient"
  FROM public."Assessment" a JOIN public."Subject" s ON s."organizationId"=a."organizationId" AND s."id"=a."subjectId" WHERE a."organizationId"=${c.organizationId}::uuid AND a."id"=${id}::uuid`;
  if(!assessments.length)return json(404,{error:"Évaluation introuvable."});
- const rows=await tx.$queryRaw<unknown[]> `SELECT e."id" AS "enrollmentId",st."admissionNumber",st."firstName",st."lastName",g."id" AS "gradeId",g."points",g."comment"
+ const rows=await tx.$queryRaw<unknown[]> `SELECT e."id" AS "enrollmentId",st."studentCode",st."firstName",st."lastName",g."id" AS "gradeId",g."points",g."comment"
  FROM public."StudentEnrollment" e JOIN public."Student" st ON st."organizationId"=e."organizationId" AND st."id"=e."studentId"
  LEFT JOIN public."Grade" g ON g."organizationId"=e."organizationId" AND g."assessmentId"=${id}::uuid AND g."enrollmentId"=e."id"
  WHERE e."organizationId"=${c.organizationId}::uuid AND e."schoolClassId"=${assessments[0].classId}::uuid AND e."academicYearId"=${assessments[0].yearId}::uuid AND e."status"='ACTIVE'
- ORDER BY st."lastName",st."firstName",st."admissionNumber"`;
+ ORDER BY st."lastName",st."firstName",st."studentCode"`;
  return json(200,{assessment:assessments[0],students:rows});
 };
 const gradesSave:TenantRoute=async(r,c,tx)=>{
@@ -99,7 +99,7 @@ const publish:TenantRoute=async(r,c,tx)=>{
 const averagesList:TenantRoute=async(r,c,tx)=>{
  const p=new URL(r.url).searchParams,classId=p.get("classId"),yearId=p.get("academicYearId"),period=p.get("period");
  if(!classId||!UUID.test(classId)||!yearId||!UUID.test(yearId)||(period!==null&&(period.trim().length<1||period.length>40)))return json(400,{error:"Classe et année scolaire obligatoires."});
- const rows=await tx.$queryRaw<unknown[]> `SELECT e."id" AS "enrollmentId",st."admissionNumber",st."firstName",st."lastName",s."id" AS "subjectId",s."name" AS "subjectName",
+ const rows=await tx.$queryRaw<unknown[]> `SELECT e."id" AS "enrollmentId",st."studentCode",st."firstName",st."lastName",s."id" AS "subjectId",s."name" AS "subjectName",
  ROUND((SUM((g."points"/a."maxPoints")*20*a."coefficient")/NULLIF(SUM(a."coefficient"),0))::numeric,2) AS "averageOn20",
  COUNT(g."id")::int AS "assessmentsCount"
  FROM public."StudentEnrollment" e JOIN public."Student" st ON st."organizationId"=e."organizationId" AND st."id"=e."studentId"
@@ -107,7 +107,7 @@ const averagesList:TenantRoute=async(r,c,tx)=>{
  JOIN public."Assessment" a ON a."organizationId"=g."organizationId" AND a."id"=g."assessmentId" AND a."status"='PUBLISHED'
  JOIN public."Subject" s ON s."organizationId"=a."organizationId" AND s."id"=a."subjectId"
  WHERE e."organizationId"=${c.organizationId}::uuid AND e."schoolClassId"=${classId}::uuid AND e."academicYearId"=${yearId}::uuid AND e."status"='ACTIVE' AND a."schoolClassId"=${classId}::uuid AND a."academicYearId"=${yearId}::uuid AND (${period}::text IS NULL OR a."period"=${period})
- GROUP BY e."id",st."admissionNumber",st."firstName",st."lastName",s."id",s."name"
+ GROUP BY e."id",st."studentCode",st."firstName",st."lastName",s."id",s."name"
  ORDER BY st."lastName",st."firstName",s."name"`;
  const overall=await tx.$queryRaw<unknown[]> `SELECT e."id" AS "enrollmentId",
  ROUND((SUM((g."points"/a."maxPoints")*20*a."coefficient")/NULLIF(SUM(a."coefficient"),0))::numeric,2) AS "overallAverageOn20",

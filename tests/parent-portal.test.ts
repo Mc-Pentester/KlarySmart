@@ -20,7 +20,7 @@ function fixture(granted=1, options:{guardianExists?:boolean;membershipExists?:b
   if(q.includes('FROM public."ParentPortalLink" l') && q.includes('JOIN public."User" u'))return [{userId:parentId,email:"parent@example.test",displayName:"Parent Test",status:"ACTIVE",createdAt:"2026-12-13",revokedAt:null}] as T;
   if(q.includes('INSERT INTO public."ParentPortalLink"'))return [] as T;
   if(q.includes('UPDATE public."ParentPortalLink"')){if(q.includes("'REVOKED'"))activeLink=false;return [{id:"80000000-0000-4000-8000-000000000001"}] as T;}
-  if(q.includes('FROM public."ParentPortalLink" l'))return (activeLink && options.studentGuardian!==false && options.studentDeleted!==true?[{studentId:"70000000-0000-4000-8000-000000000001",firstName:"Ana",lastName:"Jean",admissionNumber:"A-01",enrollmentId:"71000000-0000-4000-8000-000000000001",schoolClassId:"72000000-0000-4000-8000-000000000001",academicYearId:"73000000-0000-4000-8000-000000000001",className:"7e A",academicYear:"2026-2027"}]:[]) as T;
+  if(q.includes('FROM public."ParentPortalLink" l'))return (activeLink && options.studentGuardian!==false && options.studentDeleted!==true?[{studentId:"70000000-0000-4000-8000-000000000001",firstName:"Ana",lastName:"Jean",studentCode:"A-01",enrollmentId:"71000000-0000-4000-8000-000000000001",schoolClassId:"72000000-0000-4000-8000-000000000001",academicYearId:"73000000-0000-4000-8000-000000000001",className:"7e A",academicYear:"2026-2027"}]:[]) as T;
   return [] as T;
  }};
  const db:TenantDatabase={$transaction:async<T>(cb:(transaction:TenantTransaction)=>Promise<T>)=>cb(tx)};
