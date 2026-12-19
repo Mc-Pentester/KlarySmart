@@ -34,6 +34,13 @@ BEGIN
 END;
 $$;
 
+-- The migrator is deliberately NOBYPASSRLS. Temporarily delegate only the
+-- Student backfill/check to the existing NOLOGIN BYPASSRLS role. This role is
+-- SETtable only by the migrator; application roles are explicitly excluded by
+-- scripts/postgres/provision-migration-roles.sql. RLS remains enabled and forced.
+GRANT SELECT, UPDATE ON TABLE public."Student" TO klarysmart_auth_definer;
+SET LOCAL ROLE klarysmart_auth_definer;
+
 UPDATE public."Student"
 SET "studentCode" = public.student_identification_code("id");
 
@@ -48,6 +55,9 @@ BEGIN
     RAISE EXCEPTION 'Student identification code collision detected; migration rolled back without changing student records.';
   END IF;
 END $$;
+
+RESET ROLE;
+REVOKE SELECT, UPDATE ON TABLE public."Student" FROM klarysmart_auth_definer;
 
 -- Old application instances and already queued offline creates are also
 -- covered: inserts that do not yet send studentCode receive the canonical

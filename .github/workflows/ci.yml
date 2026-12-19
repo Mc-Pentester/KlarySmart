@@ -36,6 +36,11 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Validate Prisma schema
+        run: npx prisma validate
+        env:
+          DATABASE_URL: postgresql://klarysmart_runtime:runtime-ci-only@localhost:5432/klarysmart?schema=public
+          DIRECT_URL: postgresql://klarysmart_migrator:migrator-ci-only@localhost:5432/klarysmart?schema=public
       - name: Provision isolated database roles
         run: |
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "CREATE ROLE klarysmart_provisioner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
@@ -49,11 +54,6 @@ jobs:
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE klarysmart TO klarysmart_migrator, klarysmart_runtime, klarysmart_onboarding_service, klarysmart_platform_service, klarysmart_auth_service"
       - name: Provision the dedicated migration role contract
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f scripts/postgres/provision-migration-roles.sql
-      - name: Validate Prisma schema
-        run: npx prisma validate
-        env:
-          DATABASE_URL: postgresql://klarysmart_runtime:runtime-ci-only@localhost:5432/klarysmart?schema=public
-          DIRECT_URL: postgresql://klarysmart_migrator:migrator-ci-only@localhost:5432/klarysmart?schema=public
       - name: Verify migrator schema ACL with its dedicated login
         run: |
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 <<'SQL'
@@ -154,9 +154,9 @@ jobs:
           SYNC_WORKER_ENUM_DATABASE_URL: postgresql://klarysmart_sync_scheduler:scheduler-ci-only@localhost:5432/klarysmart?schema=public
       - name: Prepare populated legacy student database fixture
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f tests/prepare_legacy_student_migration.sql
-      - name: Apply student identification backfill and diagnose null codes
+      - name: Apply student identification backfill as forced-RLS migrator
         run: |
-          psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f prisma/migrations/20261219000100_student_identification_code/migration.sql
+          PGPASSWORD=migrator-ci-only psql "postgresql://klarysmart_migrator:migrator-ci-only@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f prisma/migrations/20261219000100_student_identification_code/migration.sql
           psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 <<'SQL'
           SELECT count(*) AS total_students,
                  count(*) FILTER (WHERE "studentCode" IS NULL) AS null_student_codes
