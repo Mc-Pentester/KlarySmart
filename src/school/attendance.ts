@@ -58,13 +58,13 @@ const list: TenantRoute = async (request, context, tx) => {
   const params = new URL(request.url).searchParams; const classId = params.get("classId"); const date = params.get("date");
   if (!classId || !UUID.test(classId) || !validDate(date)) return json(400, { error: "Classe et date valides obligatoires." });
   const rows = await tx.$queryRaw<unknown[]> `
-    SELECT e."id" AS "enrollmentId", s."id" AS "studentId", s."admissionNumber", s."firstName", s."lastName",
+    SELECT e."id" AS "enrollmentId", s."id" AS "studentId", s."studentCode", s."firstName", s."lastName",
       ar."id" AS "attendanceId", ar."status"::text AS "status", ar."reason", ar."updatedAt"
     FROM public."StudentEnrollment" e
     JOIN public."Student" s ON s."organizationId" = e."organizationId" AND s."id" = e."studentId"
     LEFT JOIN public."AttendanceRecord" ar ON ar."organizationId" = e."organizationId" AND ar."enrollmentId" = e."id" AND ar."attendanceDate" = ${date}::date
     WHERE e."organizationId" = ${context.organizationId}::uuid AND e."schoolClassId" = ${classId}::uuid AND e."status" = 'ACTIVE'
-    ORDER BY s."lastName", s."firstName", s."admissionNumber"`;
+    ORDER BY s."lastName", s."firstName", s."studentCode"`;
   const counts = await tx.$queryRaw<Array<{ total: number; present: number; absent: number; late: number; excused: number; unmarked: number }>> `
     SELECT count(*)::int AS total,
       count(*) FILTER (WHERE ar."status" = 'PRESENT')::int AS present,
