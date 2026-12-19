@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { clearRememberedSyncScope, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { clearRememberedSyncScope, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 import { studentIdentificationCode } from "../src/sync/student-code.js";
 
@@ -9,18 +9,24 @@ const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", stud
 class MemoryStore implements SyncClientStore {
   value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
   records = new Map<string, LocalStudent>();
+  campusRecords = new Map<string, LocalCampus>();
   async state() { return this.value; }
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
   async students() { return [...this.records.values()]; }
+  async campuses() { return [...this.campusRecords.values()]; }
   async upsertStudent(row: LocalStudent) { this.records.set(row.id, row); }
   async removeStudent(id: string) { this.records.delete(id); }
-  async applySnapshot(rows: LocalStudent[], cursor: string) {
+  async applySnapshot(rows: LocalStudent[], cursor: string, campuses: LocalCampus[] = []) {
     this.records = new Map(rows.map(row => [row.id, row]));
+    this.campusRecords = new Map(campuses.map(row => [row.id, row]));
     this.value = { ...this.value!, cursor, initialized: true };
   }
   async applyChanges(changes: SyncChange[], cursor: string) {
     for (const change of changes) {
-      if (change.data.tombstone) this.records.delete(change.entityId);
+      if (change.entityType === "campus" && change.data.campus) {
+        const current = this.campusRecords.get(change.entityId);
+        if (!current || current.syncVersion < change.changeVersion) this.campusRecords.set(change.entityId, change.data.campus);
+      } else if (change.data.tombstone) this.records.delete(change.entityId);
       else if (change.data.student) {
         const current = this.records.get(change.entityId);
         if (!current || current.syncVersion < change.changeVersion) this.records.set(change.entityId, change.data.student);
@@ -78,7 +84,7 @@ nodeTest("PWA sync registers device, applies encrypted-store snapshot and resume
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); calls.push({ url, init });
     if (url.endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
-    if (url.endsWith("/snapshot")) return response({ students: [student], cursor: "snapshot-cursor", complete: true });
+    if (url.endsWith("/snapshot")) return response({ students: [student], campuses: [], cursor: "snapshot-cursor", complete: true });
     if (url.endsWith("/push")) return response({ accepted: 1, operations: [] }, 202);
     if (url.endsWith("/pull")) {
       pullCount++;
@@ -435,4 +441,26 @@ nodeTest("PWA sync does not automatically retry authentication or permanent clie
   await new Promise(resolve => setTimeout(resolve, 30));
   stop();
   assert.equal(syncCalls, 1, "authentication failures must wait for re-authentication, not loop");
+});
+
+nodeTest("PWA sync applies campus snapshot and campus Pull changes without disturbing students", async () => {
+  const store = new MemoryStore();
+  const campus: LocalCampus = { id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL",
+    syncVersion: 1, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z" };
+  const fetcher = async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
+    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [campus], cursor: "snapshot-campus", complete: true });
+    if (String(input).endsWith("/pull")) return response({ changes: [{ entityType: "campus", entityId: campus.id, changeVersion: 2,
+      data: { campus: { ...campus, name: "Campus Nord", syncVersion: 2, updatedAt: "2026-12-09T00:00:00.000Z" } } }],
+      nextCursor: "campus-pull", hasMore: false });
+    throw new Error("Unexpected endpoint");
+  };
+  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(new EmptyQueue()),
+    () => "70000000-0000-4000-8000-000000000099");
+  const summary = await client.syncOnce();
+  assert.equal(summary.snapshotApplied, true);
+  assert.deepEqual(await client.localStudents(), [student]);
+  assert.equal((await store.campuses())[0].name, "Campus Nord");
+  assert.equal((await store.campuses())[0].syncVersion, 2);
+  assert.equal(store.value?.cursor, "campus-pull");
 });
