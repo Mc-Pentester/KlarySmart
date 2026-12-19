@@ -12,23 +12,33 @@ export interface LocalStudent {
   status: string;
   syncVersion: number;
 }
+export interface LocalCampus {
+  id: string;
+  name: string;
+  code: string;
+  syncVersion: number;
+  createdAt: string;
+  updatedAt: string;
+}
 interface ClientState {
   deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean;
   awaiting?: Array<{ aggregateId: string; version: number }>;
 }
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
+interface StoredCampus { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 export interface SyncClientStore {
   state(): Promise<ClientState | null>;
   saveState(state: ClientState): Promise<void>;
   students(): Promise<LocalStudent[]>;
+  campuses(): Promise<LocalCampus[]>;
   upsertStudent(student: LocalStudent): Promise<void>;
   removeStudent(studentId: string): Promise<void>;
-  applySnapshot(students: LocalStudent[], cursor: string): Promise<void>;
+  applySnapshot(students: LocalStudent[], cursor: string, campuses?: LocalCampus[]): Promise<void>;
   applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
 }
 export interface SyncChange {
   entityType: string; entityId: string; changeVersion: number;
-  data: { student?: LocalStudent; tombstone?: { id: string; version: number; deletedAt: string } };
+  data: { student?: LocalStudent; campus?: LocalCampus; tombstone?: { id: string; version: number; deletedAt: string } };
 }
 export interface SyncSummary {
   registered: boolean; snapshotApplied: boolean; pushed: number; blocked: number;
@@ -71,6 +81,19 @@ function contextFor(student: LocalStudent) {
   return { idempotencyKey: student.id, aggregateType: "student", aggregateId: student.id,
     sequence: student.syncVersion, baseVersion: student.syncVersion - 1 };
 }
+function normalizeCampus(value: unknown): LocalCampus | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const campus = value as Record<string, unknown>;
+  if (typeof campus.id !== "string" || typeof campus.name !== "string" || typeof campus.code !== "string" ||
+      !Number.isSafeInteger(campus.syncVersion) || (campus.syncVersion as number) < 1 ||
+      typeof campus.createdAt !== "string" || Number.isNaN(Date.parse(campus.createdAt)) ||
+      typeof campus.updatedAt !== "string" || Number.isNaN(Date.parse(campus.updatedAt))) return null;
+  return campus as unknown as LocalCampus;
+}
+function contextForCampus(campus: LocalCampus) {
+  return { idempotencyKey: campus.id, aggregateType: "campus", aggregateId: campus.id,
+    sequence: campus.syncVersion, baseVersion: campus.syncVersion - 1 };
+}
 
 export class IndexedDbSyncClientStore implements SyncClientStore {
   private db?: Promise<IDBDatabase>;
@@ -87,7 +110,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(this.databaseName, 4);
+      const request = this.factory.open(this.databaseName, 5);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("outbox")) {
@@ -96,6 +119,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
           outbox.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
         }
         if (!db.objectStoreNames.contains("students")) db.createObjectStore("students", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("campuses")) db.createObjectStore("campuses", { keyPath: "id" });
         if (!db.objectStoreNames.contains("sync-meta")) db.createObjectStore("sync-meta", { keyPath: "id" });
       };
       request.onsuccess = () => resolve(request.result);
@@ -141,6 +165,20 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }
     return result;
   }
+  async campuses(): Promise<LocalCampus[]> {
+    const db = await this.open();
+    const rows = await new Promise<StoredCampus[]>((resolve, reject) => {
+      const req = db.transaction("campuses", "readonly").objectStore("campuses").getAll();
+      req.onsuccess = () => resolve(req.result as StoredCampus[]); req.onerror = () => reject(req.error);
+    });
+    const result: LocalCampus[] = [];
+    for (const row of rows) {
+      const value = await this.cipher.decrypt(row.payload, row.context);
+      const campus = normalizeCampus(value);
+      if (campus) result.push(campus);
+    }
+    return result;
+  }
   async upsertStudent(student: LocalStudent): Promise<void> {
     if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
     const context = contextFor(student);
@@ -169,17 +207,23 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       tx.onabort = () => reject(tx.error);
     });
   }
-  async applySnapshot(students: LocalStudent[], cursor: string): Promise<void> {
-    if (students.length > 5000 || students.some(s => !isStudent(s))) throw new Error("Snapshot étudiant invalide ou trop volumineux.");
+  async applySnapshot(students: LocalStudent[], cursor: string, campuses: LocalCampus[] = []): Promise<void> {
+    if (students.length > 5000 || students.some(s => !isStudent(s)) || campuses.length > 5000 || campuses.some(c => !normalizeCampus(c))) throw new Error("Snapshot initial invalide ou trop volumineux.");
     const encrypted = await Promise.all(students.map(async student => ({
       id: student.id, version: student.syncVersion, context: contextFor(student),
       payload: await this.cipher.encrypt(student as unknown as Record<string, unknown>, contextFor(student)),
     } satisfies StoredStudent)));
+    const encryptedCampuses = await Promise.all(campuses.map(async campus => ({
+      id: campus.id, version: campus.syncVersion, context: contextForCampus(campus),
+      payload: await this.cipher.encrypt(campus as unknown as Record<string, unknown>, contextForCampus(campus)),
+    } satisfies StoredCampus)));
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["students", "sync-meta"], "readwrite");
+      const tx = db.transaction(["students", "campuses", "sync-meta"], "readwrite");
       const store = tx.objectStore("students"); store.clear();
       for (const row of encrypted) store.put(row);
+      const campusStore = tx.objectStore("campuses"); campusStore.clear();
+      for (const row of encryptedCampuses) campusStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
       get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor, initialized: true } });
@@ -188,9 +232,25 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
   async applyChanges(changes: SyncChange[], cursor: string): Promise<void> {
     const current = new Map((await this.readStored()).map(row => [row.id, row]));
+    const campusCurrent = new Map((await this.readStoredCampuses()).map(row => [row.id, row]));
     const writes: StoredStudent[] = []; const deletes: string[] = [];
+    const campusWrites: StoredCampus[] = []; const campusDeletes: string[] = [];
     for (const change of changes) {
-      if (change.entityType !== "student" || !Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1) continue;
+      if (!Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1) throw new Error("Événement de synchronisation invalide; curseur conservé.");
+      if (change.entityType === "campus") {
+        const existingCampus = campusCurrent.get(change.entityId);
+        if (existingCampus && existingCampus.version >= change.changeVersion) continue;
+        if (change.data?.tombstone) {
+          if (change.data.tombstone.id === change.entityId && change.data.tombstone.version === change.changeVersion) campusDeletes.push(change.entityId);
+          else throw new Error("Suppression de campus invalide; curseur conservé.");
+        } else if (change.data?.campus && normalizeCampus(change.data.campus) && change.data.campus.id === change.entityId && change.data.campus.syncVersion === change.changeVersion) {
+          const campus = change.data.campus; const context = contextForCampus(campus);
+          campusWrites.push({ id: campus.id, version: campus.syncVersion, context,
+            payload: await this.cipher.encrypt(campus as unknown as Record<string, unknown>, context) });
+        } else throw new Error("Donnée campus invalide; curseur conservé.");
+        continue;
+      }
+      if (change.entityType !== "student") throw new Error("Type d’entité non pris en charge; curseur conservé.");
       const existing = current.get(change.entityId);
       if (existing && existing.version >= change.changeVersion) continue;
       if (change.data?.tombstone) {
@@ -200,18 +260,28 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         const student = change.data.student; const context = contextFor(student);
         writes.push({ id: student.id, version: student.syncVersion, context,
           payload: await this.cipher.encrypt(student as unknown as Record<string, unknown>, context) });
-      }
+      } else throw new Error("Donnée élève invalide; curseur conservé.");
     }
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["students", "sync-meta"], "readwrite");
+      const tx = db.transaction(["students", "campuses", "sync-meta"], "readwrite");
       const store = tx.objectStore("students");
       for (const id of deletes) store.delete(id);
       for (const row of writes) store.put(row);
+      const campusStore = tx.objectStore("campuses");
+      for (const id of campusDeletes) campusStore.delete(id);
+      for (const row of campusWrites) campusStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
       get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor } });
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
+    });
+  }
+  private async readStoredCampuses(): Promise<StoredCampus[]> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const req = db.transaction("campuses", "readonly").objectStore("campuses").getAll();
+      req.onsuccess = () => resolve(req.result as StoredCampus[]); req.onerror = () => reject(req.error);
     });
   }
   private async readStored(): Promise<StoredStudent[]> {
