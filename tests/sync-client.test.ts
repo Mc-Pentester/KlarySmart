@@ -23,9 +23,12 @@ class MemoryStore implements SyncClientStore {
   }
   async applyChanges(changes: SyncChange[], cursor: string) {
     for (const change of changes) {
-      if (change.entityType === "campus" && change.data.campus) {
+      if (change.entityType === "campus") {
         const current = this.campusRecords.get(change.entityId);
-        if (!current || current.syncVersion < change.changeVersion) this.campusRecords.set(change.entityId, change.data.campus);
+        if (current && current.syncVersion >= change.changeVersion) continue;
+        if (change.data.tombstone) this.campusRecords.delete(change.entityId);
+        else if (change.data.campus) this.campusRecords.set(change.entityId, change.data.campus);
+        else throw new Error("Invalid campus change");
       } else if (change.data.tombstone) this.records.delete(change.entityId);
       else if (change.data.student) {
         const current = this.records.get(change.entityId);
@@ -463,4 +466,18 @@ nodeTest("PWA sync applies campus snapshot and campus Pull changes without distu
   assert.equal((await store.campuses())[0].name, "Campus Nord");
   assert.equal((await store.campuses())[0].syncVersion, 2);
   assert.equal(store.value?.cursor, "campus-pull");
+});
+
+nodeTest("PWA sync applies campus tombstones without changing student records", async () => {
+  const store = new MemoryStore();
+  const campus: LocalCampus = { id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL",
+    syncVersion: 1, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z" };
+  store.records.set(student.id, student);
+  store.campusRecords.set(campus.id, campus);
+  store.value = { deviceKey: "device-key", deviceId: "70000000-0000-4000-8000-000000000001", cursor: "before-delete", initialized: true };
+  await store.applyChanges([{ entityType: "campus", entityId: campus.id, changeVersion: 2,
+    data: { tombstone: { id: campus.id, version: 2, deletedAt: "2026-12-19T12:00:00.000Z" } } }], "after-delete");
+  assert.deepEqual(await store.campuses(), []);
+  assert.deepEqual(await store.students(), [student]);
+  assert.equal(store.value?.cursor, "after-delete");
 });
