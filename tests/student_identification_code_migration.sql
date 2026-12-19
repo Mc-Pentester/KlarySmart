@@ -1,4 +1,7 @@
 DO $$
+DECLARE
+  student_rls_enabled boolean;
+  student_rls_forced boolean;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
@@ -37,5 +40,25 @@ BEGIN
       AND indexname = 'Student_organizationId_studentCode_key'
   ) THEN
     RAISE EXCEPTION 'Tenant-scoped unique studentCode index is missing';
+  END IF;
+
+  SELECT c.relrowsecurity, c.relforcerowsecurity
+    INTO student_rls_enabled, student_rls_forced
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND c.relname = 'Student';
+
+  IF student_rls_enabled IS DISTINCT FROM TRUE
+     OR student_rls_forced IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'Student RLS must remain enabled and forced after identifier migration';
+  END IF;
+
+  IF has_table_privilege(
+       'klarysmart_auth_definer', 'public."Student"', 'SELECT'
+     )
+     OR has_table_privilege(
+       'klarysmart_auth_definer', 'public."Student"', 'UPDATE'
+     ) THEN
+    RAISE EXCEPTION 'Temporary BYPASSRLS backfill grants were not revoked';
   END IF;
 END $$;
