@@ -169,6 +169,7 @@ const deleteClass:TenantRoute=async(r,c,tx)=>{
  if(!rows.length)return json(404,{error:"Classe active introuvable."});
  const tombstone=rows[0];
  await recordCatalogChange(tx,c.organizationId,"school_class",tombstone.id,tombstone.syncVersion,{...tombstone});
+ await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'school_class.deleted','SchoolClass',${tombstone.id}::uuid,jsonb_build_object('syncVersion',${tombstone.syncVersion}))`;
  return json(200,{deleted:true,schoolClass:tombstone});
 };
 const listEnrollments:TenantRoute=async(r,c,tx)=>{
