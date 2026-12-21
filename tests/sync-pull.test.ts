@@ -14,7 +14,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
 const changeId = "80000000-0000-4000-8000-000000000001";
 
-function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
   const queries: string[] = [];
   const executions: string[] = [];
   const values: unknown[][] = [];
@@ -23,7 +23,10 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       const sql = parts.join("?"); queries.push(sql); values.push(params);
       if (sql.includes("set_config")) return [] as T;
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
-      if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) return [{ allowed: options.campusAllowed !== false }] as T;
+      if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) {
+        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read"));
+        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : options.campusAllowed !== false }] as T;
+      }
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
       if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
@@ -215,4 +218,16 @@ test("academic-year-only snapshot avoids reading or replacing student and campus
   assert.equal(f.queries.some(sql => sql.includes('FROM public."Student"')), false);
   assert.equal(f.queries.some(sql => sql.includes('FROM public."Campus"')), false);
   assert.ok(f.queries.some(sql => sql.includes('FROM public."AcademicYear"')));
+});
+
+
+test("academic-year-only snapshot requires academic_year.read", async () => {
+  const f = fixture([], { academicYearAllowed: false });
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId, academicYearsOnly: true }),
+  }));
+  assert.equal(response.status, 403);
+  assert.equal(f.queries.some(sql => sql.includes("lock_sync_journal_state")), false);
 });
