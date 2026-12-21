@@ -209,7 +209,7 @@ test("catalog soft-delete routes enforce PostgreSQL permissions, tenant isolatio
     assert.ok(blockedRows.every((row) => row.deletedAt === null), "blocked class deletions must leave rows unchanged");
     const deniedAudit = await admin.$queryRaw<Array<{ count: number }>>`
       SELECT count(*)::int AS count FROM public."AuditEvent"
-      WHERE "organizationId"=${organizationA}::uuid AND "entityId"=${classProtected}::uuid
+      WHERE "organizationId"=${organizationA}::uuid AND "entityId"=${classProtected}
         AND "action"='school_class.deleted'
     `;
     assert.equal(deniedAudit[0]?.count, 0, "denied requests must not create audit records");
