@@ -552,7 +552,7 @@ export class PwaSyncClient {
       const snapshot = await this.json<{ students: LocalStudent[]; campuses: LocalCampus[]; academicYears: LocalAcademicYear[]; cursor: string; complete: boolean }>("/api/school/sync/snapshot", { deviceId: state.deviceId });
       if (!snapshot.complete || !Array.isArray(snapshot.students) || !Array.isArray(snapshot.campuses) || !Array.isArray(snapshot.academicYears) || typeof snapshot.cursor !== "string") throw new Error("Snapshot initial incomplet.");
       await this.store.applySnapshot(snapshot.students, snapshot.cursor, snapshot.campuses, snapshot.academicYears);
-      state = { ...state, cursor: snapshot.cursor, initialized: true }; await this.store.saveState(state);
+      state = { ...state, cursor: snapshot.cursor, initialized: true, academicYearsInitialized: true }; await this.store.saveState(state);
       snapshotApplied = true;
     } else if (!state.academicYearsInitialized) {
       const snapshot = await this.json<{ academicYears: LocalAcademicYear[] }>("/api/school/sync/snapshot", {
