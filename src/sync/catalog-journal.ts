@@ -21,7 +21,7 @@ export async function recordCatalogChange(
     INSERT INTO public."SyncOperation" ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","receivedAt","completedAt")
     VALUES (${operationId}::uuid,${organizationId}::uuid,NULL,${randomUUID()},${payloadHash},'PUSH'::"SyncOperationType",'COMPLETED'::"SyncOperationStatus",now(),now())
   `;
-  await tx.$executeRaw`
+  await tx.$executeRaw!`
     INSERT INTO public."SyncChange" ("id","organizationId","operationId","entityType","entityId","changeVersion","metadata","createdAt")
     VALUES (${randomUUID()}::uuid,${organizationId}::uuid,${operationId}::uuid,${entityType},${entityId},${changeVersion}::integer,${JSON.stringify(payload)}::jsonb,now())
   `;
