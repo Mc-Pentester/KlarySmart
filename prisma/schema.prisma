@@ -448,6 +448,8 @@ model SchoolClass {
   @@unique([organizationId, id, academicYearId])
   @@unique([organizationId, academicYearId, code])
   @@index([organizationId, academicYearId, campusId])
+  @@index([organizationId, updatedAt, id])
+  @@index([organizationId, deletedAt, id])
 }
 
 model StudentEnrollment {
@@ -516,6 +518,8 @@ model Subject {
   @@unique([organizationId, id])
   @@unique([organizationId, code])
   @@index([organizationId, name])
+  @@index([organizationId, updatedAt, id])
+  @@index([organizationId, deletedAt, id])
 }
 
 model ClassSubject {
