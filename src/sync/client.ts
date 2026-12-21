@@ -120,6 +120,24 @@ function normalizeAcademicYear(value: unknown): LocalAcademicYear | null {
       typeof year.updatedAt !== "string" || Number.isNaN(Date.parse(year.updatedAt))) return null;
   return year as unknown as LocalAcademicYear;
 }
+function normalizeSchoolClass(value: unknown): LocalSchoolClass | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.academicYearId !== "string" || (typeof row.campusId !== "string" && row.campusId !== null) || typeof row.name !== "string" || typeof row.code !== "string" || typeof row.educationStage !== "string" || typeof row.gradeLevel !== "string" || (typeof row.capacity !== "number" && row.capacity !== null) || !Number.isSafeInteger(row.syncVersion) || (row.syncVersion as number) < 1 || typeof row.createdAt !== "string" || Number.isNaN(Date.parse(row.createdAt)) || typeof row.updatedAt !== "string" || Number.isNaN(Date.parse(row.updatedAt))) return null;
+  return row as unknown as LocalSchoolClass;
+}
+function normalizeSubject(value: unknown): LocalSubject | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.code !== "string" || typeof row.name !== "string" || !Number.isSafeInteger(row.syncVersion) || (row.syncVersion as number) < 1 || typeof row.createdAt !== "string" || Number.isNaN(Date.parse(row.createdAt)) || typeof row.updatedAt !== "string" || Number.isNaN(Date.parse(row.updatedAt))) return null;
+  return row as unknown as LocalSubject;
+}
+function normalizeClassSubject(value: unknown): LocalClassSubject | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.schoolClassId !== "string" || typeof row.academicYearId !== "string" || typeof row.subjectId !== "string" || !Number.isSafeInteger(row.syncVersion) || (row.syncVersion as number) < 1 || typeof row.createdAt !== "string" || Number.isNaN(Date.parse(row.createdAt)) || typeof row.updatedAt !== "string" || Number.isNaN(Date.parse(row.updatedAt))) return null;
+  return row as unknown as LocalClassSubject;
+}
 function contextForAcademicYear(year: LocalAcademicYear) {
   return { idempotencyKey: year.id, aggregateType: "academic_year", aggregateId: year.id,
     sequence: year.syncVersion, baseVersion: year.syncVersion - 1 };
