@@ -157,7 +157,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     }
   } else state = verified;
 
-  const canReadCampus = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
+  const canReadCampus = await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
   const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
   const rows = await tx.$queryRaw<ChangeRow[]>`
     SELECT change."id", change."entityType", change."entityId", change."changeVersion",
@@ -266,7 +266,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   `;
-  const canReadCampus = await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
+  const canReadCampus = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
   const campuses = canReadCampus ? await tx.$queryRaw<SnapshotCampusRow[]>`
     SELECT "id", "name", "code", "syncVersion", "createdAt", "updatedAt"
     FROM public."Campus"
