@@ -533,8 +533,8 @@ model ClassSubject {
   updatedAt      DateTime @updatedAt
   @@id([organizationId, schoolClassId, academicYearId, subjectId])
   @@index([organizationId, subjectId])
-  @@index([organizationId, updatedAt, schoolClassId, academicYearId, subjectId])
-  @@index([organizationId, deletedAt, schoolClassId, academicYearId, subjectId])
+  @@index([organizationId, updatedAt, schoolClassId, academicYearId, subjectId], map: "ClassSubject_organizationId_updatedAt_idx")
+  @@index([organizationId, deletedAt, schoolClassId, academicYearId, subjectId], map: "ClassSubject_organizationId_deletedAt_idx")
 }
 
 model Assessment {
