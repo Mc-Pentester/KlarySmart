@@ -6,9 +6,9 @@ ALTER TABLE public."AcademicYear"
 ALTER TABLE public."AcademicYear"
   ADD CONSTRAINT "AcademicYear_syncVersion_positive" CHECK ("syncVersion" >= 1);
 
-CREATE INDEX "AcademicYear_sync_active_snapshot_idx"
-  ON public."AcademicYear" ("organizationId", "updatedAt", "id")
-  WHERE "deletedAt" IS NULL;
+-- Keep the Prisma-declared index in sync with the schema (Prisma cannot model partial indexes).
+CREATE INDEX "AcademicYear_organizationId_updatedAt_id_idx"
+  ON public."AcademicYear" ("organizationId", "updatedAt", "id");
 
 CREATE INDEX "AcademicYear_sync_tombstone_idx"
   ON public."AcademicYear" ("organizationId", "deletedAt", "id")
