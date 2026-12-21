@@ -126,6 +126,7 @@ test("catalog soft-delete routes enforce PostgreSQL permissions, tenant isolatio
       (${foreignSubject}::uuid,${organizationB}::uuid,'DEL-FOREIGN','Foreign Subject')`;
     await admin.$executeRaw`INSERT INTO public."ClassSubject" ("organizationId","schoolClassId","academicYearId","subjectId") VALUES
       (${organizationA}::uuid,${classProtected}::uuid,${yearA}::uuid,${subjectProtected}::uuid),
+      (${organizationA}::uuid,${classWithAssessment}::uuid,${yearA}::uuid,${subjectWithAssessment}::uuid),
       (${organizationA}::uuid,${classLinkSuccess}::uuid,${yearA}::uuid,${subjectLinkSuccess}::uuid),
       (${organizationA}::uuid,${classLinkProtected}::uuid,${yearA}::uuid,${subjectLinkProtected}::uuid)`;
     await admin.$executeRaw`INSERT INTO public."Assessment"
@@ -213,8 +214,8 @@ test("catalog soft-delete routes enforce PostgreSQL permissions, tenant isolatio
     `;
     assert.equal(deniedAudit[0]?.count, 0, "denied requests must not create audit records");
   } finally {
-    await admin.$executeRaw`DELETE FROM public."ClassSubject" WHERE "organizationId" IN (${organizationA}::uuid,${organizationB}::uuid)`;
     await admin.$executeRaw`DELETE FROM public."Assessment" WHERE "organizationId" IN (${organizationA}::uuid,${organizationB}::uuid)`;
+    await admin.$executeRaw`DELETE FROM public."ClassSubject" WHERE "organizationId" IN (${organizationA}::uuid,${organizationB}::uuid)`;
     await admin.$executeRaw`DELETE FROM public."Subject" WHERE "id" IN (${subjectSuccess}::uuid,${subjectProtected}::uuid,${subjectWithAssessment}::uuid,${subjectLinkSuccess}::uuid,${subjectLinkProtected}::uuid,${foreignSubject}::uuid)`;
     await admin.$executeRaw`DELETE FROM public."MembershipRole" WHERE "organizationId" IN (${organizationA}::uuid,${organizationB}::uuid)`;
     await admin.$executeRaw`DELETE FROM public."RolePermission" WHERE "roleId" IN (${roleA}::uuid,${roleDenied}::uuid)`;
