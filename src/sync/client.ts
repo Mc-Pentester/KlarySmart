@@ -42,11 +42,11 @@ export interface SyncClientStore {
   campuses(): Promise<LocalCampus[]>;
   academicYears(): Promise<LocalAcademicYear[]>;
   catalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}>;
-  applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[]):Promise<void>;
+  applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[],catalogComplete?:boolean):Promise<void>;
   upsertStudent(student: LocalStudent): Promise<void>;
   removeStudent(studentId: string): Promise<void>;
   removeCampus(campusId: string): Promise<void>;
-  applySnapshot(students: LocalStudent[], cursor: string, campuses?: LocalCampus[], academicYears?: LocalAcademicYear[], classes?:LocalSchoolClass[], subjects?:LocalSubject[], classSubjects?:LocalClassSubject[]): Promise<void>;
+  applySnapshot(students: LocalStudent[], cursor: string, campuses?: LocalCampus[], academicYears?: LocalAcademicYear[], classes?:LocalSchoolClass[], subjects?:LocalSubject[], classSubjects?:LocalClassSubject[], catalogComplete?:boolean): Promise<void>;
   applyAcademicYearSnapshot(academicYears: LocalAcademicYear[]): Promise<void>;
   applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
 }
