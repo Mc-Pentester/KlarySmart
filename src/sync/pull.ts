@@ -165,7 +165,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     INNER JOIN public."SyncOperation" operation
       ON operation."organizationId" = change."organizationId" AND operation."id" = change."operationId"
     WHERE change."organizationId" = ${context.organizationId}::uuid
-      AND (change."entityType" = 'student' OR (${canReadCampus}::boolean AND change."entityType" = 'campus'))
+      AND (change."entityType" = 'student' OR (${canReadCampus}::boolean AND change."entityType" IN ('campus', 'academic_year')))
       AND operation."operationType" = 'PUSH'::"SyncOperationType"
       AND operation."status" = 'COMPLETED'::"SyncOperationStatus"
       AND change."sequence" > ${state.sequence}::bigint
@@ -178,7 +178,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
           AND unsupported_operation."id" = unsupported."operationId"
         WHERE unsupported."organizationId" = ${context.organizationId}::uuid
           AND unsupported."sequence" > ${state.sequence}::bigint
-          AND (unsupported."entityType" NOT IN ('student', 'campus') OR (NOT ${canReadCampus}::boolean AND unsupported."entityType" = 'campus'))
+          AND (unsupported."entityType" NOT IN ('student', 'campus', 'academic_year') OR (NOT ${canReadCampus}::boolean AND unsupported."entityType" IN ('campus', 'academic_year')))
           AND unsupported_operation."operationType" = 'PUSH'::"SyncOperationType"
           AND unsupported_operation."status" = 'COMPLETED'::"SyncOperationStatus"
       ), 9223372036854775807::bigint)
@@ -229,6 +229,7 @@ export function createSyncPullHandler(
 
 type SnapshotStudentRow = { id: string; studentCode: string; firstName: string; lastName: string; dateOfBirth: Date | string | null; campusId: string | null; status: string; syncVersion: number };
 type SnapshotCampusRow = { id: string; name: string; code: string; syncVersion: number; createdAt: Date | string; updatedAt: Date | string };
+type SnapshotAcademicYearRow = { id: string; name: string; startsOn: Date | string; endsOn: Date | string; status: string; syncVersion: number; createdAt: Date | string; updatedAt: Date | string };
 
 const snapshotRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
@@ -265,14 +266,21 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   ` : [];
-  if (students.length > 5000 || campuses.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
+  const academicYears = canReadCampus ? await tx.$queryRaw<SnapshotAcademicYearRow[]>`
+    SELECT "id", "name", "startsOn", "endsOn", "status"::text AS "status", "syncVersion", "createdAt", "updatedAt"
+    FROM public."AcademicYear"
+    WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL
+    ORDER BY "id" ASC
+    LIMIT 5001
+  ` : [];
+  if (students.length > 5000 || campuses.length > 5000 || academicYears.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
   await tx.$executeRaw!`
     UPDATE public."Device" SET "lastSeenAt" = now()
     WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
       AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
   `;
   const cursor = signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: String(highWater[0]?.sequence ?? 0) }, secret);
-  return json(200, { students, campuses, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true });
+  return json(200, { students, campuses, academicYears, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true });
 };
 
 export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
