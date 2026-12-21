@@ -53,7 +53,7 @@ function fixture(options: FixtureOptions = {}) {
       if (query.includes("COUNT(*)::int AS \"count\"") && query.includes("FROM public.\"Grade\"")) return [{ count: opts.existingGrades }] as T;
       if (query.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (query.includes('FROM public."MembershipRole"')) return [{ grantedCount: opts.permissionCount }] as T;
-      if (query.includes('FROM public."SchoolClass" cl')) return (opts.classExists ? [{ id: classId }] : []) as T;
+      if (query.includes('FROM public."SchoolClass"')) return (opts.classExists ? [{ id: classId }] : []) as T;
       if (query.includes('FROM public."ClassSubject"') && query.includes('"subjectId"')) return (opts.subjectLinked ? [{ id: subjectId }] : []) as T;
       if (query.includes('FROM public."Subject"')) return [{ id: subjectId }] as T;
       if (query.includes('FROM public."Assessment"') && query.includes("FOR UPDATE")) {
@@ -67,10 +67,11 @@ function fixture(options: FixtureOptions = {}) {
       if (query.includes('INSERT INTO public."AuditEvent"')) { inserted.push("audit"); return [] as T; }
       if (query.includes('UPDATE public."Assessment"')) { inserted.push("publish"); return [{ id: assessmentId, status: "PUBLISHED" }] as T; }
       if (query.includes('INSERT INTO public."Subject"')) { inserted.push("subject"); return [{ id: subjectId, code: "MAT", name: "Mathématiques", syncVersion:1, createdAt:"2026-12-20T00:00:00.000Z", updatedAt:"2026-12-20T00:00:00.000Z" }] as T; }
+      if (query.includes('INSERT INTO public."ClassSubject"')) return [{organizationId:principal.organizationId,schoolClassId:classId,academicYearId:yearId,subjectId,syncVersion:1,createdAt:"2026-12-20T00:00:00.000Z",updatedAt:"2026-12-20T00:00:00.000Z"}] as T;
       if (query.includes('INSERT INTO public."Assessment"')) { inserted.push("assessment"); return [{ id: assessmentId }] as T; }
       return [] as T;
     },
-    $executeRaw: async () => 1,
+    $executeRaw: async (strings:TemplateStringsArray,...params:unknown[]) => { queries.push(strings.join("?")); values.push(params); return 1; },
   };
   const database: TenantDatabase = {
     $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>) => callback(tx),
@@ -184,6 +185,21 @@ test("published averages use assessment coefficients and stay within the selecte
   assert.ok(f.values.some((params) => params.includes(principal.organizationId)));
 });
 
+test("subject creation journals a versioned catalog event atomically", async () => {
+  const f = fixture();
+  const response = await f.handlers.subjectCreate(request("POST","/api/school/subjects",{code:"MAT",name:"Mathématiques"}));
+  assert.equal(response.status,201);
+  assert.ok(f.queries.some(query=>query.includes('INSERT INTO public."SyncOperation"')));
+  assert.ok(f.queries.some(query=>query.includes('INSERT INTO public."SyncChange"')));
+});
+test("class-subject assignment journals its composite identity", async () => {
+  const f = fixture();
+  const response = await f.handlers.classSubjectAssign(request("POST","/api/school/class-subjects",{classId,academicYearId:yearId,subjectId}));
+  assert.equal(response.status,201);
+  const journal = f.queries.findIndex(query=>query.includes('INSERT INTO public."SyncChange"'));
+  assert.ok(journal>=0);
+  assert.ok(f.values[journal].includes([classId,yearId,subjectId].join(":")));
+});
 test("subject creation rejects foreign-origin requests", async () => {
   const f = fixture();
   const response = await f.handlers.subjectCreate(request("POST", "/api/school/subjects", { code: "MAT", name: "Mathématiques" }, "https://attacker.example"));
