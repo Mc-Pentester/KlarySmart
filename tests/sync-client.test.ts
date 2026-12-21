@@ -539,3 +539,31 @@ nodeTest("PWA sync stores academic-year snapshot and applies journal updates and
   assert.deepEqual(await client.localStudents(), [student]);
   assert.equal(store.value?.cursor, "year-delete");
 });
+
+
+nodeTest("existing initialized clients refresh only academic years without resetting their cursor or student cache", async () => {
+  const store = new MemoryStore();
+  const year: LocalAcademicYear = { id: "50000000-0000-4000-8000-000000000002", name: "2025-2026",
+    startsOn: "2025-08-01T00:00:00.000Z", endsOn: "2026-06-30T00:00:00.000Z", status: "CLOSED",
+    syncVersion: 3, createdAt: "2025-07-01T00:00:00.000Z", updatedAt: "2026-06-30T00:00:00.000Z" };
+  store.value = { deviceKey: "device-key", deviceId: "70000000-0000-4000-8000-000000000001",
+    cursor: "existing-cursor", initialized: true };
+  store.records.set(student.id, student);
+  const calls: Array<{ url: string; body?: Record<string, unknown> }> = [];
+  const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
+    calls.push({ url, body });
+    if (url.endsWith("/snapshot")) return response({ students: [], campuses: [], academicYears: [year], cursor: "ignored-snapshot-cursor", complete: true });
+    if (url.endsWith("/pull")) return response({ changes: [], nextCursor: "after-existing-cursor", hasMore: false });
+    throw new Error("Unexpected endpoint");
+  };
+  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(new EmptyQueue()));
+  await client.syncOnce();
+  assert.equal(calls[0].url.endsWith("/snapshot"), true);
+  assert.equal(calls[0].body?.academicYearsOnly, true);
+  assert.equal((await client.localAcademicYears())[0].id, year.id);
+  assert.deepEqual(await client.localStudents(), [student]);
+  assert.equal(store.value?.cursor, "after-existing-cursor");
+  assert.equal(store.value?.academicYearsInitialized, true);
+});
