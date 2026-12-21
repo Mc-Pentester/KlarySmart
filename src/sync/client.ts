@@ -367,6 +367,8 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const writes: StoredStudent[] = []; const deletes: string[] = [];
     const campusWrites: StoredCampus[] = []; const campusDeletes: string[] = [];
     const academicYearWrites: StoredAcademicYear[] = []; const academicYearDeletes: string[] = [];
+    const catalogCurrent = new Map((await this.readStoredCatalog()).map(row => [row.id,row]));
+    const catalogWrites: StoredCatalog[] = []; const catalogDeletes: string[] = [];
     for (const change of changes) {
       if (!Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1) throw new Error("Événement de synchronisation invalide; curseur conservé.");
       if (change.entityType === "academic_year") {
@@ -395,6 +397,25 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         } else throw new Error("Donnée campus invalide; curseur conservé.");
         continue;
       }
+      if (change.entityType === "school_class" || change.entityType === "subject" || change.entityType === "class_subject") {
+        const catalogId = change.entityType + ":" + change.entityId;
+        const existing = catalogCurrent.get(catalogId);
+        if (existing && existing.version >= change.changeVersion) continue;
+        if (change.data?.tombstone) {
+          if (change.data.tombstone.id === change.entityId && change.data.tombstone.version === change.changeVersion) catalogDeletes.push(catalogId);
+          else throw new Error("Tombstone du catalogue scolaire invalide; curseur conservé.");
+        } else {
+          const value = change.entityType === "school_class" ? change.data?.schoolClass : change.entityType === "subject" ? change.data?.subject : change.data?.classSubject;
+          const valid = change.entityType === "school_class" ? normalizeSchoolClass(value) : change.entityType === "subject" ? normalizeSubject(value) : normalizeClassSubject(value);
+          const expectedId = change.entityType === "class_subject" && value && typeof value === "object"
+            ? [(value as LocalClassSubject).schoolClassId,(value as LocalClassSubject).academicYearId,(value as LocalClassSubject).subjectId].join(":")
+            : (value as {id?:string}|undefined)?.id;
+          if (!value || !valid || expectedId !== change.entityId || (value as {syncVersion:number}).syncVersion !== change.changeVersion) throw new Error("Donnée du catalogue scolaire invalide; curseur conservé.");
+          const context = {idempotencyKey:change.entityType+":"+change.entityId,aggregateType:change.entityType,aggregateId:change.entityId,sequence:change.changeVersion,baseVersion:change.changeVersion-1};
+          catalogWrites.push({id:catalogId,entityType:change.entityType,entityId:change.entityId,version:change.changeVersion,context,payload:await this.cipher.encrypt(value as unknown as Record<string,unknown>,context)});
+        }
+        continue;
+      }
       if (change.entityType !== "student") throw new Error("Type d’entité non pris en charge; curseur conservé.");
       const existing = current.get(change.entityId);
       if (existing && existing.version >= change.changeVersion) continue;
@@ -409,7 +430,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["students", "campuses", "academic-years", "sync-meta"], "readwrite");
+      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "sync-meta"], "readwrite");
       const store = tx.objectStore("students");
       for (const id of deletes) store.delete(id);
       for (const row of writes) store.put(row);
@@ -419,11 +440,18 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       const academicYearStore = tx.objectStore("academic-years");
       for (const id of academicYearDeletes) academicYearStore.delete(id);
       for (const row of academicYearWrites) academicYearStore.put(row);
+      const catalogStore = tx.objectStore("school-catalog");
+      for (const id of catalogDeletes) catalogStore.delete(id);
+      for (const row of catalogWrites) catalogStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
       get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor } });
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
+  }
+  private async readStoredCatalog(): Promise<StoredCatalog[]> {
+    const db = await this.open();
+    return new Promise((resolve,reject)=>{const req=db.transaction("school-catalog","readonly").objectStore("school-catalog").getAll();req.onsuccess=()=>resolve(req.result as StoredCatalog[]);req.onerror=()=>reject(req.error);});
   }
   private async readStoredAcademicYears(): Promise<StoredAcademicYear[]> {
     const db = await this.open();
