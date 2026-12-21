@@ -23,7 +23,11 @@ class MemoryStore implements SyncClientStore {
     this.records = new Map(rows.map(row => [row.id, row]));
     this.campusRecords = new Map(campuses.map(row => [row.id, row]));
     this.academicYearRecords = new Map(academicYears.map(row => [row.id, row]));
-    this.value = { ...this.value!, cursor, initialized: true };
+    this.value = { ...this.value!, cursor, initialized: true, academicYearsInitialized: true };
+  }
+  async applyAcademicYearSnapshot(years: LocalAcademicYear[]) {
+    this.academicYearRecords = new Map(years.map(row => [row.id, row]));
+    this.value = { ...this.value!, academicYearsInitialized: true };
   }
   async applyChanges(changes: SyncChange[], cursor: string) {
     for (const change of changes) {
@@ -123,7 +127,7 @@ nodeTest("PWA sync registers device, applies encrypted-store snapshot and resume
 nodeTest("PWA sync applies tombstones and persists each page cursor before requesting the next", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
-    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true };
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true, academicYearsInitialized: true };
   store.records.set(student.id, student);
   const seenCursors: unknown[] = [];
   let page = 0;
@@ -164,7 +168,7 @@ nodeTest("PWA sync refuses an incomplete or oversized initial snapshot", async (
 nodeTest("student create mutations are stored in the outbox and update the local replica", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
-    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true, academicYearsInitialized: true };
   const queue = new EmptyQueue();
   const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue), 
     () => "70000000-0000-4000-8000-000000000088");
@@ -186,7 +190,7 @@ nodeTest("student create mutations are stored in the outbox and update the local
 nodeTest("student creation rejects a duplicate student identification code locally", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
-    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true, academicYearsInitialized: true };
   store.records.set(student.id, { ...student, studentCode: "KLS-23456789" });
   const queue = new EmptyQueue();
   const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue),
@@ -202,7 +206,7 @@ nodeTest("student creation rejects a duplicate student identification code local
 nodeTest("student updates keep their own admission number without treating the same record as a duplicate", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
-    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true, academicYearsInitialized: true };
   store.records.set(student.id, student);
   const queue = new EmptyQueue();
   const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue));
@@ -214,7 +218,7 @@ nodeTest("student updates keep their own admission number without treating the s
 nodeTest("student deletion is queued durably and removed from the local replica", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
-    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true };
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "snapshot-cursor", initialized: true, academicYearsInitialized: true };
   store.records.set(student.id, student);
   const queue = new EmptyQueue();
   const client = new PwaSyncClient(store, async () => response({}), new SyncOutbox(queue),
@@ -231,7 +235,7 @@ nodeTest("student deletion is queued durably and removed from the local replica"
 nodeTest("PENDING server operation stays in the local outbox until completion", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
-    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true };
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true, academicYearsInitialized: true };
   const queue = new EmptyQueue();
   let now = 1_000_000;
   let pushCount = 0;
@@ -271,7 +275,7 @@ nodeTest("PENDING server operation stays in the local outbox until completion", 
 nodeTest("FAILED server operation blocks but preserves the local outbox and student", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
-    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true };
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true, academicYearsInitialized: true };
   const queue = new EmptyQueue();
   const fetcher = async (input: RequestInfo | URL) => {
     if (String(input).endsWith("/push")) return response({ accepted: 1, operations: [
@@ -294,7 +298,7 @@ nodeTest("FAILED server operation blocks but preserves the local outbox and stud
 nodeTest("accepted Push stays pending until the worker change is observed by Pull", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
-    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true };
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true, academicYearsInitialized: true };
   const queue = new EmptyQueue();
   let pullCount = 0;
   const fetcher = async (input: RequestInfo | URL) => {
@@ -321,7 +325,7 @@ nodeTest("accepted Push stays pending until the worker change is observed by Pul
 nodeTest("accepted Push acknowledgement survives a failed Pull request", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
-    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true };
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true, academicYearsInitialized: true };
   const queue = new EmptyQueue();
   let failPull = true;
   const fetcher = async (input: RequestInfo | URL) => {
@@ -484,7 +488,7 @@ nodeTest("PWA sync applies campus tombstones without changing student records", 
     syncVersion: 1, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z" };
   store.records.set(student.id, student);
   store.campusRecords.set(campus.id, campus);
-  store.value = { deviceKey: "device-key", deviceId: "70000000-0000-4000-8000-000000000001", cursor: "before-delete", initialized: true };
+  store.value = { deviceKey: "device-key", deviceId: "70000000-0000-4000-8000-000000000001", cursor: "before-delete", initialized: true, academicYearsInitialized: true };
   await store.applyChanges([{ entityType: "campus", entityId: campus.id, changeVersion: 2,
     data: { tombstone: { id: campus.id, version: 2, deletedAt: "2026-12-19T12:00:00.000Z" } } }], "after-delete");
   assert.deepEqual(await store.campuses(), []);
