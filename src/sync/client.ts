@@ -243,6 +243,28 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }
     return result;
   }
+  async catalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}> {
+    const db = await this.open();
+    const rows = await new Promise<StoredCatalog[]>((resolve,reject) => { const req=db.transaction("school-catalog","readonly").objectStore("school-catalog").getAll(); req.onsuccess=()=>resolve(req.result as StoredCatalog[]); req.onerror=()=>reject(req.error); });
+    const result = {classes:[] as LocalSchoolClass[],subjects:[] as LocalSubject[],classSubjects:[] as LocalClassSubject[]};
+    for (const row of rows) {
+      const value = await this.cipher.decrypt(row.payload,row.context);
+      if (row.entityType === "school_class" && normalizeSchoolClass(value)) result.classes.push(value as LocalSchoolClass);
+      else if (row.entityType === "subject" && normalizeSubject(value)) result.subjects.push(value as LocalSubject);
+      else if (row.entityType === "class_subject" && normalizeClassSubject(value)) result.classSubjects.push(value as LocalClassSubject);
+    }
+    return result;
+  }
+  async applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[]):Promise<void> {
+    if(classes.length>5000||subjects.length>5000||classSubjects.length>5000||classes.some(x=>!normalizeSchoolClass(x))||subjects.some(x=>!normalizeSubject(x))||classSubjects.some(x=>!normalizeClassSubject(x))) throw new Error("Snapshot du catalogue scolaire invalide ou trop volumineux.");
+    const rows:StoredCatalog[]=[];
+    const add=async(entityType:StoredCatalog["entityType"],entityId:string,version:number,value:Record<string,unknown>)=>{const context={idempotencyKey:entityType+":"+entityId,aggregateType:entityType,aggregateId:entityId,sequence:version,baseVersion:version-1};rows.push({id:entityType+":"+entityId,entityType,entityId,version,context,payload:await this.cipher.encrypt(value,context)});};
+    for(const row of classes) await add("school_class",row.id,row.syncVersion,row as unknown as Record<string,unknown>);
+    for(const row of subjects) await add("subject",row.id,row.syncVersion,row as unknown as Record<string,unknown>);
+    for(const row of classSubjects) await add("class_subject",[row.schoolClassId,row.academicYearId,row.subjectId].join(":"),row.syncVersion,row as unknown as Record<string,unknown>);
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{const tx=db.transaction(["school-catalog","sync-meta"],"readwrite");const store=tx.objectStore("school-catalog");store.clear();for(const row of rows)store.put(row);const meta=tx.objectStore("sync-meta"),get=meta.get("state");get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),catalogInitialized:true}});tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
+  }
   async upsertStudent(student: LocalStudent): Promise<void> {
     if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
     const context = contextFor(student);
