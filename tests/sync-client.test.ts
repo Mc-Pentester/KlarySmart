@@ -107,10 +107,14 @@ nodeTest("remembered offline sync scope is validated and can be cleared", () => 
 nodeTest("PWA sync registers device, applies encrypted-store snapshot and resumes Pull", async () => {
   const store = new MemoryStore(), calls: Array<{ url: string; init?: RequestInit }> = [];
   let pullCount = 0;
+  const timestamp = "2026-07-01T00:00:00.000Z";
+  const schoolClass: LocalSchoolClass = {id:"51000000-0000-4000-8000-000000000001",academicYearId:"50000000-0000-4000-8000-000000000001",campusId:null,name:"6e A",code:"6A",educationStage:"SECONDARY",gradeLevel:"6",capacity:30,syncVersion:1,createdAt:timestamp,updatedAt:timestamp};
+  const subject: LocalSubject = {id:"52000000-0000-4000-8000-000000000001",code:"MATH",name:"Mathématiques",syncVersion:1,createdAt:timestamp,updatedAt:timestamp};
+  const classSubject: LocalClassSubject = {schoolClassId:schoolClass.id,academicYearId:schoolClass.academicYearId,subjectId:subject.id,syncVersion:1,createdAt:timestamp,updatedAt:timestamp};
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); calls.push({ url, init });
     if (url.endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
-    if (url.endsWith("/snapshot")) return response({ students: [student], campuses: [], academicYears: [], classes: [], subjects: [], classSubjects: [], cursor: "snapshot-cursor", complete: true });
+    if (url.endsWith("/snapshot")) return response({ students: [student], campuses: [], academicYears: [], classes: [schoolClass], subjects: [subject], classSubjects: [classSubject], cursor: "snapshot-cursor", complete: true });
     if (url.endsWith("/push")) return response({ accepted: 1, operations: [] }, 202);
     if (url.endsWith("/pull")) {
       pullCount++;
@@ -129,6 +133,11 @@ nodeTest("PWA sync registers device, applies encrypted-store snapshot and resume
   assert.equal(store.value?.cursor, "pull-cursor");
   assert.equal(store.value?.initialized, true);
   assert.equal((await store.students())[0].firstName, "Marie-Claire");
+  const localCatalog = await client.localSchoolCatalog();
+  assert.deepEqual(localCatalog.classes, [schoolClass]);
+  assert.deepEqual(localCatalog.subjects, [subject]);
+  assert.deepEqual(localCatalog.classSubjects, [classSubject]);
+  assert.equal(store.value?.catalogInitialized, true);
   assert.ok(calls.every(call => call.init?.credentials === "same-origin" && call.init?.cache === "no-store"));
   assert.deepEqual(calls.map(call => call.url.split("/").pop()), ["devices", "snapshot", "pull"]);
 });
