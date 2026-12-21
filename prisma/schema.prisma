@@ -436,6 +436,8 @@ model SchoolClass {
   educationStage String @default("GENERAL") @db.VarChar(30)
   gradeLevel     String @db.VarChar(40)
   capacity       Int?
+  syncVersion    Int      @default(1)
+  deletedAt      DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -507,6 +509,8 @@ model Subject {
   organizationId String   @db.Uuid
   code           String   @db.VarChar(32)
   name           String   @db.VarChar(120)
+  syncVersion    Int      @default(1)
+  deletedAt      DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   @@unique([organizationId, id])
@@ -519,9 +523,14 @@ model ClassSubject {
   schoolClassId  String   @db.Uuid
   academicYearId String   @db.Uuid
   subjectId      String   @db.Uuid
+  syncVersion    Int      @default(1)
+  deletedAt      DateTime?
   createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
   @@id([organizationId, schoolClassId, academicYearId, subjectId])
   @@index([organizationId, subjectId])
+  @@index([organizationId, updatedAt, schoolClassId, academicYearId, subjectId])
+  @@index([organizationId, deletedAt, schoolClassId, academicYearId, subjectId])
 }
 
 model Assessment {
