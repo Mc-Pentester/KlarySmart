@@ -33,7 +33,7 @@ class MemoryStore implements SyncClientStore {
   }
   async applyAcademicYearSnapshot(years: LocalAcademicYear[]) {
     this.academicYearRecords = new Map(years.map(row => [row.id, row]));
-    this.value = { ...this.value!, academicYearsInitialized: true };
+    this.value = { ...this.value!, academicYearsInitialized: true, catalogInitialized: true };
   }
   async applyChanges(changes: SyncChange[], cursor: string) {
     for (const change of changes) {
