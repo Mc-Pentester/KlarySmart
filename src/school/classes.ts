@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
-import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
+import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute, type TenantTransaction } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
 
 type Obj=Record<string,unknown>;
@@ -18,9 +18,30 @@ function sameOrigin(r:Request){const o=r.headers.get("Origin");try{return !!o&&o
 function validDate(v:unknown):v is string {if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const d=new Date(v+"T00:00:00Z");return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v;}
 function idFrom(r:Request,segment:string):string|null{const m=new URL(r.url).pathname.match(new RegExp("/"+segment+"/("+UUID.source.slice(1,-1)+")$","i"));return m?.[1]??null;}
 
+type AcademicYearSyncRow = { id: string; name: string; startsOn: Date | string; endsOn: Date | string; status: string; syncVersion: number; createdAt: Date | string; updatedAt: Date | string };
+
+async function recordAcademicYearChange(tx: TenantTransaction, organizationId: string, year: AcademicYearSyncRow): Promise<void> {
+ const operationId = randomUUID();
+ const idempotencyKey = randomUUID();
+ const payloadHash = createHash("sha256").update(JSON.stringify({ id: year.id, name: year.name, startsOn: year.startsOn, endsOn: year.endsOn, status: year.status, syncVersion: year.syncVersion })).digest("hex");
+ await tx.$executeRaw!`
+  INSERT INTO public."SyncOperation" ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","receivedAt","completedAt")
+  VALUES (${operationId}::uuid,${organizationId}::uuid,NULL,${idempotencyKey},${payloadHash},'PUSH'::"SyncOperationType",'COMPLETED'::"SyncOperationStatus",now(),now())
+ `;
+ await tx.$executeRaw!`
+  INSERT INTO public."SyncChange" ("id","organizationId","operationId","entityType","entityId","changeVersion","metadata","createdAt")
+  VALUES (${randomUUID()}::uuid,${organizationId}::uuid,${operationId}::uuid,'academic_year',${year.id}::uuid,${year.syncVersion}::integer,
+   jsonb_build_object('academicYear',jsonb_build_object('id',${year.id}::uuid,'name',${year.name}::text,
+    'startsOn',${(year.startsOn instanceof Date ? year.startsOn.toISOString().slice(0,10) : String(year.startsOn).slice(0,10))}::text,
+    'endsOn',${(year.endsOn instanceof Date ? year.endsOn.toISOString().slice(0,10) : String(year.endsOn).slice(0,10))}::text,
+    'status',${year.status}::text,'syncVersion',${year.syncVersion}::integer,
+    'createdAt',${(year.createdAt instanceof Date ? year.createdAt.toISOString() : year.createdAt)}::text,
+    'updatedAt',${(year.updatedAt instanceof Date ? year.updatedAt.toISOString() : year.updatedAt)}::text)),now())
+ `;
+}
 const listYears:TenantRoute=async(_r,c,tx)=>{const rows=await tx.$queryRaw<unknown[]> `
- SELECT "id","name","startsOn","endsOn","status"::text AS "status","createdAt"
- FROM public."AcademicYear" WHERE "organizationId"=${c.organizationId}::uuid
+ SELECT "id","name","startsOn","endsOn","status"::text AS "status","syncVersion","createdAt","updatedAt"
+ FROM public."AcademicYear" WHERE "organizationId"=${c.organizationId}::uuid AND "deletedAt" IS NULL
  ORDER BY "startsOn" DESC,"name" DESC`;return json(200,{academicYears:rows});};
 const createYear:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
@@ -30,8 +51,10 @@ const createYear:TenantRoute=async(r,c,tx)=>{
  INSERT INTO public."AcademicYear" ("id","organizationId","name","startsOn","endsOn","status")
  VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${name},${b.startsOn}::date,${b.endsOn}::date,'PLANNED')
  ON CONFLICT ("organizationId","name") DO NOTHING
- RETURNING "id","name","startsOn","endsOn","status"::text AS "status"`;
- return rows.length?json(201,{academicYear:rows[0]}):json(409,{error:"Cette année scolaire existe déjà."});
+ RETURNING "id","name","startsOn","endsOn","status"::text AS "status","syncVersion","createdAt","updatedAt"`;
+ if(!rows.length)return json(409,{error:"Cette année scolaire existe déjà."});
+ await recordAcademicYearChange(tx,c.organizationId,rows[0] as AcademicYearSyncRow);
+ return json(201,{academicYear:rows[0]});
 };
 const closeYear:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
@@ -44,12 +67,26 @@ const closeYear:TenantRoute=async(r,c,tx)=>{
   if(!target.length)return json(404,{error:"Année scolaire introuvable."});
   if(target[0].status==="ACTIVE")return json(200,{academicYear:target[0]});
   if(target[0].status!=="PLANNED")return json(409,{error:"Seule une année planifiée peut être activée."});
-  await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='CLOSED',"updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'`;
-  const activated=await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='ACTIVE',"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='PLANNED' RETURNING "id","name","status"::text AS "status"`;
-  return activated.length?json(200,{academicYear:activated[0]}):json(409,{error:"Activation impossible; rechargez les années scolaires."});
+  const previous=await tx.$queryRaw<AcademicYearSyncRow[]> `UPDATE public."AcademicYear"
+   SET "status"='CLOSED',"syncVersion"="syncVersion"+1,"updatedAt"=now()
+   WHERE "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' AND "deletedAt" IS NULL
+   RETURNING "id","name","startsOn","endsOn","status"::text AS "status","syncVersion","createdAt","updatedAt"`;
+  for(const year of previous)await recordAcademicYearChange(tx,c.organizationId,year);
+  const activated=await tx.$queryRaw<AcademicYearSyncRow[]> `UPDATE public."AcademicYear"
+   SET "status"='ACTIVE',"syncVersion"="syncVersion"+1,"updatedAt"=now()
+   WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='PLANNED' AND "deletedAt" IS NULL
+   RETURNING "id","name","startsOn","endsOn","status"::text AS "status","syncVersion","createdAt","updatedAt"`;
+  if(!activated.length)return json(409,{error:"Activation impossible; rechargez les années scolaires."});
+  await recordAcademicYearChange(tx,c.organizationId,activated[0]);
+  return json(200,{academicYear:activated[0]});
  }
- const rows=await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='CLOSED',"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status" IN ('ACTIVE','PLANNED') RETURNING "id","name","status"::text AS "status"`;
- return rows.length?json(200,{academicYear:rows[0]}):json(404,{error:"Année scolaire introuvable ou déjà clôturée."});
+ const rows=await tx.$queryRaw<AcademicYearSyncRow[]> `UPDATE public."AcademicYear"
+  SET "status"='CLOSED',"syncVersion"="syncVersion"+1,"updatedAt"=now()
+  WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status" IN ('ACTIVE','PLANNED') AND "deletedAt" IS NULL
+  RETURNING "id","name","startsOn","endsOn","status"::text AS "status","syncVersion","createdAt","updatedAt"`;
+ if(!rows.length)return json(404,{error:"Année scolaire introuvable ou déjà clôturée."});
+ await recordAcademicYearChange(tx,c.organizationId,rows[0]);
+ return json(200,{academicYear:rows[0]});
 };
 const listClasses:TenantRoute=async(r,c,tx)=>{
  const params=new URL(r.url).searchParams;const year=params.get("academicYearId");if(year&&!UUID.test(year))return json(400,{error:"Année scolaire invalide."});
