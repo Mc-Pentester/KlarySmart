@@ -114,6 +114,8 @@ jobs:
         run: npm run build
       - name: Run authentication unit tests
         run: npm run test:auth
+      - name: Run catalog soft-delete route tests
+        run: npx tsx --test tests/catalog-soft-delete.test.ts
       - name: Run architecture contract tests
         run: python -m unittest discover -s tests -v
       - name: Verify PostgreSQL tenant isolation and authorization
