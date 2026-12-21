@@ -197,3 +197,22 @@ test("pull delivers authorized academic-year changes in journal order", async ()
   assert.ok(query?.includes("'academic_year'"));
   assert.ok(query?.includes("MIN(unsupported."));
 });
+
+
+test("academic-year-only snapshot avoids reading or replacing student and campus data", async () => {
+  const f = fixture();
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId, academicYearsOnly: true }),
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { students: unknown[]; campuses: unknown[]; academicYears: Array<{ name: string }>; complete: boolean };
+  assert.deepEqual(body.students, []);
+  assert.deepEqual(body.campuses, []);
+  assert.equal(body.academicYears[0].name, "2026-2027");
+  assert.equal(body.complete, true);
+  assert.equal(f.queries.some(sql => sql.includes('FROM public."Student"')), false);
+  assert.equal(f.queries.some(sql => sql.includes('FROM public."Campus"')), false);
+  assert.ok(f.queries.some(sql => sql.includes('FROM public."AcademicYear"')));
+});
