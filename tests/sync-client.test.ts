@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { clearRememberedSyncScope, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { clearRememberedSyncScope, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 import { studentIdentificationCode } from "../src/sync/student-code.js";
 
@@ -10,21 +10,30 @@ class MemoryStore implements SyncClientStore {
   value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
   records = new Map<string, LocalStudent>();
   campusRecords = new Map<string, LocalCampus>();
+  academicYearRecords = new Map<string, LocalAcademicYear>();
   async state() { return this.value; }
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
   async students() { return [...this.records.values()]; }
   async campuses() { return [...this.campusRecords.values()]; }
+  async academicYears() { return [...this.academicYearRecords.values()]; }
   async upsertStudent(row: LocalStudent) { this.records.set(row.id, row); }
   async removeStudent(id: string) { this.records.delete(id); }
   async removeCampus(id: string) { this.campusRecords.delete(id); }
-  async applySnapshot(rows: LocalStudent[], cursor: string, campuses: LocalCampus[] = []) {
+  async applySnapshot(rows: LocalStudent[], cursor: string, campuses: LocalCampus[] = [], academicYears: LocalAcademicYear[] = []) {
     this.records = new Map(rows.map(row => [row.id, row]));
     this.campusRecords = new Map(campuses.map(row => [row.id, row]));
+    this.academicYearRecords = new Map(academicYears.map(row => [row.id, row]));
     this.value = { ...this.value!, cursor, initialized: true };
   }
   async applyChanges(changes: SyncChange[], cursor: string) {
     for (const change of changes) {
-      if (change.entityType === "campus") {
+      if (change.entityType === "academic_year") {
+        const current = this.academicYearRecords.get(change.entityId);
+        if (current && current.syncVersion >= change.changeVersion) continue;
+        if (change.data.tombstone) this.academicYearRecords.delete(change.entityId);
+        else if (change.data.academicYear) this.academicYearRecords.set(change.entityId, change.data.academicYear);
+        else throw new Error("Invalid academic year change");
+      } else if (change.entityType === "campus") {
         const current = this.campusRecords.get(change.entityId);
         if (current && current.syncVersion >= change.changeVersion) continue;
         if (change.data.tombstone) this.campusRecords.delete(change.entityId);
@@ -88,7 +97,7 @@ nodeTest("PWA sync registers device, applies encrypted-store snapshot and resume
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); calls.push({ url, init });
     if (url.endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
-    if (url.endsWith("/snapshot")) return response({ students: [student], campuses: [], cursor: "snapshot-cursor", complete: true });
+    if (url.endsWith("/snapshot")) return response({ students: [student], campuses: [], academicYears: [], cursor: "snapshot-cursor", complete: true });
     if (url.endsWith("/push")) return response({ accepted: 1, operations: [] }, 202);
     if (url.endsWith("/pull")) {
       pullCount++;
@@ -453,7 +462,7 @@ nodeTest("PWA sync applies campus snapshot and campus Pull changes without distu
     syncVersion: 1, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z" };
   const fetcher = async (input: RequestInfo | URL) => {
     if (String(input).endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
-    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [campus], cursor: "snapshot-campus", complete: true });
+    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [campus], academicYears: [], cursor: "snapshot-campus", complete: true });
     if (String(input).endsWith("/pull")) return response({ changes: [{ entityType: "campus", entityId: campus.id, changeVersion: 2,
       data: { campus: { ...campus, name: "Campus Nord", syncVersion: 2, updatedAt: "2026-12-09T00:00:00.000Z" } } }],
       nextCursor: "campus-pull", hasMore: false });
