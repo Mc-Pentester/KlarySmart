@@ -17,7 +17,7 @@ export async function recordCatalogChange(
   const payloadKey = entityType === "school_class" ? "schoolClass" : entityType === "class_subject" ? "classSubject" : "subject";
   const payload = { [payloadKey]: data };
   const payloadHash = createHash("sha256").update(JSON.stringify({ entityType, entityId, changeVersion, payload })).digest("hex");
-  await tx.$executeRaw`
+  await tx.$executeRaw!`
     INSERT INTO public."SyncOperation" ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","receivedAt","completedAt")
     VALUES (${operationId}::uuid,${organizationId}::uuid,NULL,${randomUUID()},${payloadHash},'PUSH'::"SyncOperationType",'COMPLETED'::"SyncOperationStatus",now(),now())
   `;
