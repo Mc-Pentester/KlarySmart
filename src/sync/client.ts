@@ -249,9 +249,9 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const result = {classes:[] as LocalSchoolClass[],subjects:[] as LocalSubject[],classSubjects:[] as LocalClassSubject[]};
     for (const row of rows) {
       const value = await this.cipher.decrypt(row.payload,row.context);
-      if (row.entityType === "school_class" && normalizeSchoolClass(value)) result.classes.push(value as LocalSchoolClass);
-      else if (row.entityType === "subject" && normalizeSubject(value)) result.subjects.push(value as LocalSubject);
-      else if (row.entityType === "class_subject" && normalizeClassSubject(value)) result.classSubjects.push(value as LocalClassSubject);
+      if (row.entityType === "school_class" && normalizeSchoolClass(value)) result.classes.push(value as unknown as LocalSchoolClass);
+      else if (row.entityType === "subject" && normalizeSubject(value)) result.subjects.push(value as unknown as LocalSubject);
+      else if (row.entityType === "class_subject" && normalizeClassSubject(value)) result.classSubjects.push(value as unknown as LocalClassSubject);
     }
     return result;
   }
