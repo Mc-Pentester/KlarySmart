@@ -25,7 +25,7 @@ export interface LocalAcademicYear {
   syncVersion: number; createdAt: string; updatedAt: string;
 }
 interface ClientState {
-  deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean;
+  deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean;
   awaiting?: Array<{ aggregateId: string; version: number }>;
 }
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
@@ -41,6 +41,7 @@ export interface SyncClientStore {
   removeStudent(studentId: string): Promise<void>;
   removeCampus(campusId: string): Promise<void>;
   applySnapshot(students: LocalStudent[], cursor: string, campuses?: LocalCampus[], academicYears?: LocalAcademicYear[]): Promise<void>;
+  applyAcademicYearSnapshot(academicYears: LocalAcademicYear[]): Promise<void>;
   applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
 }
 export interface SyncChange {
@@ -280,7 +281,26 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       for (const row of encryptedAcademicYears) academicYearStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
-      get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor, initialized: true } });
+      get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor, initialized: true, academicYearsInitialized: true } });
+      tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
+    });
+  }
+  async applyAcademicYearSnapshot(academicYears: LocalAcademicYear[]): Promise<void> {
+    if (academicYears.length > 5000 || academicYears.some(year => !normalizeAcademicYear(year))) {
+      throw new Error("Snapshot des années académiques invalide ou trop volumineux.");
+    }
+    const encrypted = await Promise.all(academicYears.map(async year => ({
+      id: year.id, version: year.syncVersion, context: contextForAcademicYear(year),
+      payload: await this.cipher.encrypt(year as unknown as Record<string, unknown>, contextForAcademicYear(year)),
+    } satisfies StoredAcademicYear)));
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(["academic-years", "sync-meta"], "readwrite");
+      const store = tx.objectStore("academic-years"); store.clear();
+      for (const row of encrypted) store.put(row);
+      const meta = tx.objectStore("sync-meta");
+      const get = meta.get("state");
+      get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), academicYearsInitialized: true } });
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
   }
@@ -534,6 +554,13 @@ export class PwaSyncClient {
       await this.store.applySnapshot(snapshot.students, snapshot.cursor, snapshot.campuses, snapshot.academicYears);
       state = { ...state, cursor: snapshot.cursor, initialized: true }; await this.store.saveState(state);
       snapshotApplied = true;
+    } else if (!state.academicYearsInitialized) {
+      const snapshot = await this.json<{ academicYears: LocalAcademicYear[] }>("/api/school/sync/snapshot", {
+        deviceId: state.deviceId, academicYearsOnly: true,
+      });
+      if (!Array.isArray(snapshot.academicYears)) throw new Error("Snapshot des années académiques incomplet.");
+      await this.store.applyAcademicYearSnapshot(snapshot.academicYears);
+      state = (await this.store.state()) ?? { ...state, academicYearsInitialized: true };
     }
     const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
