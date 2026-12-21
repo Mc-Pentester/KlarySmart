@@ -564,6 +564,9 @@ export class PwaSyncClient {
   async localAcademicYears(): Promise<LocalAcademicYear[]> {
     return this.store.academicYears();
   }
+  async localSchoolCatalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}> {
+    return this.store.catalog();
+  }
   async removeLocalCampus(campusId: string): Promise<void> {
     await this.store.removeCampus(campusId);
   }
@@ -633,10 +636,10 @@ export class PwaSyncClient {
     }
     let snapshotApplied = false;
     if (!state.initialized) {
-      const snapshot = await this.json<{ students: LocalStudent[]; campuses: LocalCampus[]; academicYears: LocalAcademicYear[]; cursor: string; complete: boolean }>("/api/school/sync/snapshot", { deviceId: state.deviceId });
-      if (!snapshot.complete || !Array.isArray(snapshot.students) || !Array.isArray(snapshot.campuses) || !Array.isArray(snapshot.academicYears) || typeof snapshot.cursor !== "string") throw new Error("Snapshot initial incomplet.");
-      await this.store.applySnapshot(snapshot.students, snapshot.cursor, snapshot.campuses, snapshot.academicYears);
-      state = { ...state, cursor: snapshot.cursor, initialized: true, academicYearsInitialized: true }; await this.store.saveState(state);
+      const snapshot = await this.json<{ students: LocalStudent[]; campuses: LocalCampus[]; academicYears: LocalAcademicYear[]; classes:LocalSchoolClass[]; subjects:LocalSubject[]; classSubjects:LocalClassSubject[]; cursor: string; complete: boolean }>("/api/school/sync/snapshot", { deviceId: state.deviceId });
+      if (!snapshot.complete || !Array.isArray(snapshot.students) || !Array.isArray(snapshot.campuses) || !Array.isArray(snapshot.academicYears) || !Array.isArray(snapshot.classes) || !Array.isArray(snapshot.subjects) || !Array.isArray(snapshot.classSubjects) || typeof snapshot.cursor !== "string") throw new Error("Snapshot initial incomplet.");
+      await this.store.applySnapshot(snapshot.students, snapshot.cursor, snapshot.campuses, snapshot.academicYears, snapshot.classes, snapshot.subjects, snapshot.classSubjects);
+      state = { ...state, cursor: snapshot.cursor, initialized: true, academicYearsInitialized: true, catalogInitialized: true }; await this.store.saveState(state);
       snapshotApplied = true;
     } else if (!state.academicYearsInitialized) {
       const snapshot = await this.json<{ academicYears: LocalAcademicYear[] }>("/api/school/sync/snapshot", {
@@ -645,6 +648,13 @@ export class PwaSyncClient {
       if (!Array.isArray(snapshot.academicYears)) throw new Error("Snapshot des années académiques incomplet.");
       await this.store.applyAcademicYearSnapshot(snapshot.academicYears);
       state = (await this.store.state()) ?? { ...state, academicYearsInitialized: true };
+    } else if (!state.catalogInitialized) {
+      const snapshot = await this.json<{ classes:LocalSchoolClass[]; subjects:LocalSubject[]; classSubjects:LocalClassSubject[] }>("/api/school/sync/snapshot", {
+        deviceId: state.deviceId, catalogOnly: true,
+      });
+      if (!Array.isArray(snapshot.classes) || !Array.isArray(snapshot.subjects) || !Array.isArray(snapshot.classSubjects)) throw new Error("Snapshot du catalogue scolaire incomplet.");
+      await this.store.applyCatalogSnapshot(snapshot.classes, snapshot.subjects, snapshot.classSubjects);
+      state = (await this.store.state()) ?? { ...state, catalogInitialized: true };
     }
     const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
