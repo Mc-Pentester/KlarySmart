@@ -33,6 +33,41 @@ const subjectCreate:TenantRoute=async(r,c,tx)=>{
  await recordCatalogChange(tx,c.organizationId,"subject",String(subject.id),Number(subject.syncVersion),{...subject});
  return json(201,{subject});
 };
+const subjectDelete:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="DELETE")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const id=pathId(r,"subjects");if(!id)return json(400,{error:"Identifiant de matière invalide."});
+ const locked=await tx.$queryRaw<Array<{id:string;syncVersion:number;deletedAt:Date|null}>> `
+ SELECT "id","syncVersion","deletedAt" FROM public."Subject" WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid FOR UPDATE`;
+ if(!locked.length||locked[0].deletedAt)return json(404,{error:"Matière active introuvable."});
+ const refs=await tx.$queryRaw<Array<{links:number;assessments:number}>> `
+ SELECT (SELECT count(*)::int FROM public."ClassSubject" WHERE "organizationId"=${c.organizationId}::uuid AND "subjectId"=${id}::uuid AND "deletedAt" IS NULL) AS "links",
+ (SELECT count(*)::int FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "subjectId"=${id}::uuid) AS "assessments"`;
+ if(!refs[0]||refs[0].links>0||refs[0].assessments>0)return json(409,{error:"Suppression impossible : cette matière est encore affectée à une classe ou utilisée dans une évaluation."});
+ const rows=await tx.$queryRaw<Array<{id:string;syncVersion:number;deletedAt:Date;updatedAt:Date}>> `
+ UPDATE public."Subject" SET "deletedAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
+ WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "deletedAt" IS NULL
+ RETURNING "id","syncVersion","deletedAt","updatedAt"`;
+ if(!rows.length)return json(404,{error:"Matière active introuvable."});
+ const tombstone=rows[0];await recordCatalogChange(tx,c.organizationId,"subject",tombstone.id,tombstone.syncVersion,{...tombstone});
+ return json(200,{deleted:true,subject:tombstone});
+};
+const classSubjectDelete:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="DELETE")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const b=await body(r);if(!b||Object.keys(b).sort().join(",")!=="academicYearId,classId,subjectId"||typeof b.classId!=="string"||!UUID.test(b.classId)||typeof b.academicYearId!=="string"||!UUID.test(b.academicYearId)||typeof b.subjectId!=="string"||!UUID.test(b.subjectId))return json(400,{error:"Affectation de matière invalide."});
+ const locked=await tx.$queryRaw<Array<{syncVersion:number;deletedAt:Date|null}>> `
+ SELECT "syncVersion","deletedAt" FROM public."ClassSubject" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid FOR UPDATE`;
+ if(!locked.length||locked[0].deletedAt)return json(404,{error:"Affectation active introuvable."});
+ const used=await tx.$queryRaw<Array<{count:number}>> `SELECT count(*)::int AS "count" FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid`;
+ if((used[0]?.count??0)>0)return json(409,{error:"Cette matière ne peut pas être retirée : elle est utilisée dans une évaluation."});
+ const rows=await tx.$queryRaw<Array<{schoolClassId:string;academicYearId:string;subjectId:string;syncVersion:number;deletedAt:Date;updatedAt:Date}>> `
+ UPDATE public."ClassSubject" SET "deletedAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
+ WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid AND "deletedAt" IS NULL
+ RETURNING "schoolClassId","academicYearId","subjectId","syncVersion","deletedAt","updatedAt"`;
+ if(!rows.length)return json(404,{error:"Affectation active introuvable."});
+ const tombstone=rows[0],entityId=[tombstone.schoolClassId,tombstone.academicYearId,tombstone.subjectId].join(":");
+ await recordCatalogChange(tx,c.organizationId,"class_subject",entityId,tombstone.syncVersion,{...tombstone});
+ return json(200,{deleted:true,classSubject:tombstone});
+};
 const assessmentList:TenantRoute=async(r,c,tx)=>{
  const p=new URL(r.url).searchParams,classId=p.get("classId"),yearId=p.get("academicYearId"),period=p.get("period");
  if(!classId||!UUID.test(classId)||!yearId||!UUID.test(yearId)|| (period!==null&&(period.trim().length<1||period.length>40)))return json(400,{error:"Classe et année scolaire valides obligatoires."});
@@ -150,5 +185,5 @@ export function createGradeRouteHandlers(auth:Pick<AuthHttpService,"authenticate
   const permission=existing[0]?.count>0?"grade.update":"grade.create";
   return requirePermissions([permission],gradesSave)(r,c,tx);
  };
- return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),classSubjectsList:protect("subject.read",classSubjectsList),classSubjectAssign:protect("subject.update",classSubjectAssign),assessmentsList:protect("assessment.read",assessmentList),averagesList:protect("grade.read",averagesList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:createTenantContextMiddleware(auth,database,gradesSaveAuthorized),publish:protect("grade.publish",publish)};
+ return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),subjectDelete:protect("subject.delete",subjectDelete),classSubjectsList:protect("subject.read",classSubjectsList),classSubjectAssign:protect("subject.update",classSubjectAssign),classSubjectDelete:protect("class_subject.delete",classSubjectDelete),assessmentsList:protect("assessment.read",assessmentList),averagesList:protect("grade.read",averagesList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:createTenantContextMiddleware(auth,database,gradesSaveAuthorized),publish:protect("grade.publish",publish)};
 }
