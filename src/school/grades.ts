@@ -49,6 +49,7 @@ const subjectDelete:TenantRoute=async(r,c,tx)=>{
  RETURNING "id","syncVersion","deletedAt","updatedAt"`;
  if(!rows.length)return json(404,{error:"Matière active introuvable."});
  const tombstone=rows[0];await recordCatalogChange(tx,c.organizationId,"subject",tombstone.id,tombstone.syncVersion,{...tombstone});
+ await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'subject.deleted','Subject',${tombstone.id}::uuid,jsonb_build_object('syncVersion',${tombstone.syncVersion}))`;
  return json(200,{deleted:true,subject:tombstone});
 };
 const classSubjectDelete:TenantRoute=async(r,c,tx)=>{
@@ -66,6 +67,7 @@ const classSubjectDelete:TenantRoute=async(r,c,tx)=>{
  if(!rows.length)return json(404,{error:"Affectation active introuvable."});
  const tombstone=rows[0],entityId=[tombstone.schoolClassId,tombstone.academicYearId,tombstone.subjectId].join(":");
  await recordCatalogChange(tx,c.organizationId,"class_subject",entityId,tombstone.syncVersion,{...tombstone});
+ await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'class_subject.deleted','ClassSubject',${entityId},jsonb_build_object('schoolClassId',${tombstone.schoolClassId},'academicYearId',${tombstone.academicYearId},'subjectId',${tombstone.subjectId},'syncVersion',${tombstone.syncVersion}))`;
  return json(200,{deleted:true,classSubject:tombstone});
 };
 const assessmentList:TenantRoute=async(r,c,tx)=>{
