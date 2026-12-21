@@ -52,7 +52,7 @@ VALUES
 INSERT INTO public."SyncInboxOperation"
  ("id","organizationId","deviceId","idempotencyKey","aggregateType","aggregateId","sequence","baseVersion","operationKind","payloadHash","payload")
 VALUES
- ('aa000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','a4000000-0000-4000-8000-000000000001','campus-sync-student-outbox-preservation-0001','student','a7000000-0000-4000-8000-000000000001',1,0,'CREATE',repeat('c',64),'{"firstName":"Student","lastName":"Preserve"}'::jsonb);
+ ('aa000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','a4000000-0000-4000-8000-000000000001','aa000000-0000-4000-8000-000000000002','student','a7000000-0000-4000-8000-000000000001',1,0,'CREATE',repeat('c',64),'{"firstName":"Student","lastName":"Preserve"}'::jsonb);
 
 SET LOCAL ROLE klarysmart_runtime;
 SELECT set_config('app.current_organization_id','a1000000-0000-4000-8000-000000000001',true);
