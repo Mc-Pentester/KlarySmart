@@ -11,8 +11,8 @@ import type { TenantDatabase, TenantTransaction } from "../src/auth/tenant-conte
 const enabled = process.env.CATALOG_SOFT_DELETE_POSTGRES_INTEGRATION === "1";
 const databaseUrl = process.env.DATABASE_URL;
 const origin = "https://school.example.test";
-const tokenA = "catalog-route-user-token-abcdefghijklmnopqrstuvwxyz";
-const tokenDenied = "catalog-route-denied-token-abcdefghijklmnopqrstuvwxyz";
+const tokenA = "catalog-A-abcdefghijklmnopqrstuvwxyz0123456789ab";
+const tokenDenied = "catalog-D-abcdefghijklmnopqrstuvwxyz0123456789ab";
 
 test("catalog soft-delete routes enforce PostgreSQL permissions, tenant isolation, dependencies and atomic journal/audit writes", { skip: !enabled }, async () => {
   if (!databaseUrl) throw new Error("DATABASE_URL is required for the catalog soft-delete PostgreSQL integration test.");
