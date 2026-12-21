@@ -175,3 +175,25 @@ test("campus events remain a cursor barrier for members without campus.read", as
   const query = f.queries.find(sql => sql.includes('FROM public."SyncChange"'));
   assert.ok(query?.includes("NOT ?::boolean"));
 });
+
+ 
+test("pull delivers authorized academic-year changes in journal order", async () => {
+  const yearId = "50000000-0000-4000-8000-000000000001";
+  const academicYear = { id: yearId, name: "2026-2027", startsOn: "2026-08-01T00:00:00.000Z",
+    endsOn: "2027-06-30T00:00:00.000Z", status: "ACTIVE", syncVersion: 2,
+    createdAt: "2026-07-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z" };
+  const f = fixture([{ id: "80000000-0000-4000-8000-000000000021", sequence: 5n,
+    entityType: "academic_year", entityId: yearId, changeVersion: 2,
+    metadata: { academicYear }, createdAt: new Date("2026-08-01T00:00:00.000Z") }]);
+  const response = await f.handler(request({ deviceId }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { changes: Array<{ entityType: string; entityId: string; changeVersion: number; data: { academicYear?: typeof academicYear } }> };
+  assert.equal(body.changes.length, 1);
+  assert.equal(body.changes[0].entityType, "academic_year");
+  assert.equal(body.changes[0].entityId, yearId);
+  assert.equal(body.changes[0].changeVersion, 2);
+  assert.equal(body.changes[0].data.academicYear?.status, "ACTIVE");
+  const query = f.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("'academic_year'"));
+  assert.ok(query?.includes("MIN(unsupported."));
+});
