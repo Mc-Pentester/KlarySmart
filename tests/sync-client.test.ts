@@ -20,16 +20,16 @@ class MemoryStore implements SyncClientStore {
   async campuses() { return [...this.campusRecords.values()]; }
   async academicYears() { return [...this.academicYearRecords.values()]; }
   async catalog() { return { classes:[...this.classRecords.values()], subjects:[...this.subjectRecords.values()], classSubjects:[...this.classSubjectRecords.values()] }; }
-  async applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[]) { this.classRecords=new Map(classes.map(x=>[x.id,x]));this.subjectRecords=new Map(subjects.map(x=>[x.id,x]));this.classSubjectRecords=new Map(classSubjects.map(x=>[[x.schoolClassId,x.academicYearId,x.subjectId].join(":"),x]));this.value={...this.value!,catalogInitialized:true}; }
+  async applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[],catalogComplete = true) { this.classRecords=new Map(classes.map(x=>[x.id,x]));this.subjectRecords=new Map(subjects.map(x=>[x.id,x]));this.classSubjectRecords=new Map(classSubjects.map(x=>[[x.schoolClassId,x.academicYearId,x.subjectId].join(":"),x]));this.value={...this.value!,catalogInitialized:catalogComplete}; }
   async upsertStudent(row: LocalStudent) { this.records.set(row.id, row); }
   async removeStudent(id: string) { this.records.delete(id); }
   async removeCampus(id: string) { this.campusRecords.delete(id); }
-  async applySnapshot(rows: LocalStudent[], cursor: string, campuses: LocalCampus[] = [], academicYears: LocalAcademicYear[] = [], classes:LocalSchoolClass[] = [], subjects:LocalSubject[] = [], classSubjects:LocalClassSubject[] = []) {
+  async applySnapshot(rows: LocalStudent[], cursor: string, campuses: LocalCampus[] = [], academicYears: LocalAcademicYear[] = [], classes:LocalSchoolClass[] = [], subjects:LocalSubject[] = [], classSubjects:LocalClassSubject[] = [], catalogComplete = true) {
     this.records = new Map(rows.map(row => [row.id, row]));
     this.campusRecords = new Map(campuses.map(row => [row.id, row]));
     this.academicYearRecords = new Map(academicYears.map(row => [row.id, row]));
     this.classRecords = new Map(classes.map(row => [row.id,row])); this.subjectRecords = new Map(subjects.map(row => [row.id,row])); this.classSubjectRecords = new Map(classSubjects.map(row => [[row.schoolClassId,row.academicYearId,row.subjectId].join(":"),row]));
-    this.value = { ...this.value!, cursor, initialized: true, academicYearsInitialized: true, catalogInitialized:true };
+    this.value = { ...this.value!, cursor, initialized: true, academicYearsInitialized: true, catalogInitialized:catalogComplete };
   }
   async applyAcademicYearSnapshot(years: LocalAcademicYear[]) {
     this.academicYearRecords = new Map(years.map(row => [row.id, row]));
@@ -114,7 +114,7 @@ nodeTest("PWA sync registers device, applies encrypted-store snapshot and resume
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); calls.push({ url, init });
     if (url.endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
-    if (url.endsWith("/snapshot")) return response({ students: [student], campuses: [], academicYears: [], classes: [schoolClass], subjects: [subject], classSubjects: [classSubject], cursor: "snapshot-cursor", complete: true });
+    if (url.endsWith("/snapshot")) return response({ students: [student], campuses: [], academicYears: [], classes: [schoolClass], subjects: [subject], classSubjects: [classSubject], cursor: "snapshot-cursor", complete: true, catalogComplete: true });
     if (url.endsWith("/push")) return response({ accepted: 1, operations: [] }, 202);
     if (url.endsWith("/pull")) {
       pullCount++;
@@ -484,7 +484,7 @@ nodeTest("PWA sync applies campus snapshot and campus Pull changes without distu
     syncVersion: 1, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z" };
   const fetcher = async (input: RequestInfo | URL) => {
     if (String(input).endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
-    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [campus], academicYears: [], classes: [], subjects: [], classSubjects: [], cursor: "snapshot-campus", complete: true });
+    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [campus], academicYears: [], classes: [], subjects: [], classSubjects: [], cursor: "snapshot-campus", complete: true, catalogComplete: true });
     if (String(input).endsWith("/pull")) return response({ changes: [{ entityType: "campus", entityId: campus.id, changeVersion: 2,
       data: { campus: { ...campus, name: "Campus Nord", syncVersion: 2, updatedAt: "2026-12-09T00:00:00.000Z" } } }],
       nextCursor: "campus-pull", hasMore: false });
@@ -535,7 +535,7 @@ nodeTest("PWA sync stores academic-year snapshot and applies journal updates and
     syncVersion: 1, createdAt: "2026-07-01T00:00:00.000Z", updatedAt: "2026-07-01T00:00:00.000Z" };
   const fetcher = async (input: RequestInfo | URL) => {
     if (String(input).endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
-    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [], academicYears: [year], classes: [], subjects: [], classSubjects: [], cursor: "snapshot-year", complete: true });
+    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [], academicYears: [year], classes: [], subjects: [], classSubjects: [], cursor: "snapshot-year", complete: true, catalogComplete: true });
     if (String(input).endsWith("/pull")) return response({ changes: [
       { entityType: "academic_year", entityId: year.id, changeVersion: 2,
         data: { academicYear: { ...year, status: "ACTIVE", syncVersion: 2, updatedAt: "2026-08-01T00:00:00.000Z" } },
