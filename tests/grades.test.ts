@@ -66,10 +66,11 @@ function fixture(options: FixtureOptions = {}) {
       if (query.includes('INSERT INTO public."Grade"')) { inserted.push("grade"); return [{ id: "c0000000-0000-4000-8000-000000000001" }] as T; }
       if (query.includes('INSERT INTO public."AuditEvent"')) { inserted.push("audit"); return [] as T; }
       if (query.includes('UPDATE public."Assessment"')) { inserted.push("publish"); return [{ id: assessmentId, status: "PUBLISHED" }] as T; }
-      if (query.includes('INSERT INTO public."Subject"')) { inserted.push("subject"); return [{ id: subjectId, code: "MAT", name: "Mathématiques" }] as T; }
+      if (query.includes('INSERT INTO public."Subject"')) { inserted.push("subject"); return [{ id: subjectId, code: "MAT", name: "Mathématiques", syncVersion:1, createdAt:"2026-12-20T00:00:00.000Z", updatedAt:"2026-12-20T00:00:00.000Z" }] as T; }
       if (query.includes('INSERT INTO public."Assessment"')) { inserted.push("assessment"); return [{ id: assessmentId }] as T; }
       return [] as T;
     },
+    $executeRaw: async () => 1,
   };
   const database: TenantDatabase = {
     $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>) => callback(tx),
