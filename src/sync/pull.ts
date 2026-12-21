@@ -267,7 +267,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   const highWater = await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
     SELECT public.lock_sync_journal_state(${context.organizationId}::uuid) AS "sequence"
   `;
-  const students = academicYearsOnly ? [] : await tx.$queryRaw<SnapshotStudentRow[]>`
+  const students = academicYearsOnly || catalogOnly ? [] : await tx.$queryRaw<SnapshotStudentRow[]>`
     SELECT "id", "studentCode", "firstName", "lastName", "dateOfBirth", "campusId",
       "status"::text AS "status", "syncVersion"
     FROM public."Student"
