@@ -51,8 +51,10 @@ const createYear:TenantRoute=async(r,c,tx)=>{
  INSERT INTO public."AcademicYear" ("id","organizationId","name","startsOn","endsOn","status")
  VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${name},${b.startsOn}::date,${b.endsOn}::date,'PLANNED')
  ON CONFLICT ("organizationId","name") DO NOTHING
- RETURNING "id","name","startsOn","endsOn","status"::text AS "status"`;
- return rows.length?json(201,{academicYear:rows[0]}):json(409,{error:"Cette année scolaire existe déjà."});
+ RETURNING "id","name","startsOn","endsOn","status"::text AS "status","syncVersion","createdAt","updatedAt"`;
+ if(!rows.length)return json(409,{error:"Cette année scolaire existe déjà."});
+ await recordAcademicYearChange(tx,c.organizationId,rows[0] as AcademicYearSyncRow);
+ return json(201,{academicYear:rows[0]});
 };
 const closeYear:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
@@ -65,12 +67,26 @@ const closeYear:TenantRoute=async(r,c,tx)=>{
   if(!target.length)return json(404,{error:"Année scolaire introuvable."});
   if(target[0].status==="ACTIVE")return json(200,{academicYear:target[0]});
   if(target[0].status!=="PLANNED")return json(409,{error:"Seule une année planifiée peut être activée."});
-  await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='CLOSED',"updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'`;
-  const activated=await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='ACTIVE',"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='PLANNED' RETURNING "id","name","status"::text AS "status"`;
-  return activated.length?json(200,{academicYear:activated[0]}):json(409,{error:"Activation impossible; rechargez les années scolaires."});
+  const previous=await tx.$queryRaw<AcademicYearSyncRow[]> `UPDATE public."AcademicYear"
+   SET "status"='CLOSED',"syncVersion"="syncVersion"+1,"updatedAt"=now()
+   WHERE "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' AND "deletedAt" IS NULL
+   RETURNING "id","name","startsOn","endsOn","status"::text AS "status","syncVersion","createdAt","updatedAt"`;
+  for(const year of previous)await recordAcademicYearChange(tx,c.organizationId,year);
+  const activated=await tx.$queryRaw<AcademicYearSyncRow[]> `UPDATE public."AcademicYear"
+   SET "status"='ACTIVE',"syncVersion"="syncVersion"+1,"updatedAt"=now()
+   WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='PLANNED' AND "deletedAt" IS NULL
+   RETURNING "id","name","startsOn","endsOn","status"::text AS "status","syncVersion","createdAt","updatedAt"`;
+  if(!activated.length)return json(409,{error:"Activation impossible; rechargez les années scolaires."});
+  await recordAcademicYearChange(tx,c.organizationId,activated[0]);
+  return json(200,{academicYear:activated[0]});
  }
- const rows=await tx.$queryRaw<unknown[]> `UPDATE public."AcademicYear" SET "status"='CLOSED',"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status" IN ('ACTIVE','PLANNED') RETURNING "id","name","status"::text AS "status"`;
- return rows.length?json(200,{academicYear:rows[0]}):json(404,{error:"Année scolaire introuvable ou déjà clôturée."});
+ const rows=await tx.$queryRaw<AcademicYearSyncRow[]> `UPDATE public."AcademicYear"
+  SET "status"='CLOSED',"syncVersion"="syncVersion"+1,"updatedAt"=now()
+  WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status" IN ('ACTIVE','PLANNED') AND "deletedAt" IS NULL
+  RETURNING "id","name","startsOn","endsOn","status"::text AS "status","syncVersion","createdAt","updatedAt"`;
+ if(!rows.length)return json(404,{error:"Année scolaire introuvable ou déjà clôturée."});
+ await recordAcademicYearChange(tx,c.organizationId,rows[0]);
+ return json(200,{academicYear:rows[0]});
 };
 const listClasses:TenantRoute=async(r,c,tx)=>{
  const params=new URL(r.url).searchParams;const year=params.get("academicYearId");if(year&&!UUID.test(year))return json(400,{error:"Année scolaire invalide."});
