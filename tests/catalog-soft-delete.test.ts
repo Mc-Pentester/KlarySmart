@@ -78,7 +78,7 @@ function fixture(options: Options = {}) {
 function request(method: string, path: string, body?: unknown) {
   return new Request(origin + path, {
     method,
-    headers: { Cookie: cookie, ...(body === undefined ? {} : { "Content-Type": "application/json", Origin: origin }) },
+    headers: { Cookie: cookie, Origin: origin, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }
