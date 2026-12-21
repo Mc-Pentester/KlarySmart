@@ -159,8 +159,8 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
 
   const canReadCampus = await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
   const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
-  const canReadClasses = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
-  const canReadSubjects = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
+  const canReadClasses = await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
+  const canReadSubjects = await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
   const canReadClassSubjects = canReadClasses && canReadSubjects && canReadAcademicYear;
   const rows = await tx.$queryRaw<ChangeRow[]>`
     SELECT change."id", change."entityType", change."entityId", change."changeVersion",
@@ -290,8 +290,8 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   ` : [];
-  const canReadClasses = await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
-  const canReadSubjects = await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
+  const canReadClasses = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
+  const canReadSubjects = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
   const classes = canReadClasses ? await tx.$queryRaw<SnapshotSchoolClassRow>`
     SELECT "id","academicYearId","campusId","name","code","educationStage","gradeLevel","capacity","syncVersion","createdAt","updatedAt"
     FROM public."SchoolClass" WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL ORDER BY "id" ASC LIMIT 5001
