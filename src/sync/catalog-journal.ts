@@ -14,7 +14,8 @@ export async function recordCatalogChange(
     throw new Error("Métadonnées de réplication du catalogue invalides.");
   }
   const operationId = randomUUID();
-  const payload = { [entityType]: data };
+  const payloadKey = entityType === "school_class" ? "schoolClass" : entityType === "class_subject" ? "classSubject" : "subject";
+  const payload = { [payloadKey]: data };
   const payloadHash = createHash("sha256").update(JSON.stringify({ entityType, entityId, changeVersion, payload })).digest("hex");
   await tx.$executeRaw`
     INSERT INTO public."SyncOperation" ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","receivedAt","completedAt")
