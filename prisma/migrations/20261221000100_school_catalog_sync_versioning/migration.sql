@@ -18,15 +18,12 @@ ALTER TABLE public."ClassSubject"
 CREATE INDEX "SchoolClass_organizationId_updatedAt_id_idx"
   ON public."SchoolClass" ("organizationId", "updatedAt", "id");
 CREATE INDEX "SchoolClass_organizationId_deletedAt_id_idx"
-  ON public."SchoolClass" ("organizationId", "deletedAt", "id")
-  WHERE "deletedAt" IS NOT NULL;
+  ON public."SchoolClass" ("organizationId", "deletedAt", "id");
 CREATE INDEX "Subject_organizationId_updatedAt_id_idx"
   ON public."Subject" ("organizationId", "updatedAt", "id");
 CREATE INDEX "Subject_organizationId_deletedAt_id_idx"
-  ON public."Subject" ("organizationId", "deletedAt", "id")
-  WHERE "deletedAt" IS NOT NULL;
+  ON public."Subject" ("organizationId", "deletedAt", "id");
 CREATE INDEX "ClassSubject_organizationId_updatedAt_idx"
   ON public."ClassSubject" ("organizationId", "updatedAt", "schoolClassId", "academicYearId", "subjectId");
 CREATE INDEX "ClassSubject_organizationId_deletedAt_idx"
-  ON public."ClassSubject" ("organizationId", "deletedAt", "schoolClassId", "academicYearId", "subjectId")
-  WHERE "deletedAt" IS NOT NULL;
+  ON public."ClassSubject" ("organizationId", "deletedAt", "schoolClassId", "academicYearId", "subjectId");
