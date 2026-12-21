@@ -649,7 +649,7 @@ export class PwaSyncClient {
       await this.store.applyAcademicYearSnapshot(snapshot.academicYears);
       state = (await this.store.state()) ?? { ...state, academicYearsInitialized: true };
     } else if (!state.catalogInitialized) {
-      const snapshot = await this.json<{ classes:LocalSchoolClass[]; subjects:LocalSubject[]; classSubjects:LocalClassSubject[]; catalogComplete: boolean }("/api/school/sync/snapshot", {
+      const snapshot = await this.json<{ classes:LocalSchoolClass[]; subjects:LocalSubject[]; classSubjects:LocalClassSubject[]; catalogComplete: boolean }>("/api/school/sync/snapshot", {
         deviceId: state.deviceId, catalogOnly: true,
       });
       if (!Array.isArray(snapshot.classes) || !Array.isArray(snapshot.subjects) || !Array.isArray(snapshot.classSubjects)) throw new Error("Snapshot du catalogue scolaire incomplet.");
