@@ -49,7 +49,7 @@ test("Campus HTTP handlers enforce persisted permissions and tenant isolation on
   const makeHandlers = (identity: AuthPrincipal) => {
     const auth: Pick<AuthHttpService, "authenticate"> = {
       async authenticate(token: string) {
-        return token === "campus-integration-session-token" ? identity : null;
+        return token === "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN" ? identity : null;
       },
     };
     return createCampusRouteHandlers(auth, database);
@@ -60,7 +60,7 @@ test("Campus HTTP handlers enforce persisted permissions and tenant isolation on
     {
       method,
       headers: {
-        Cookie: "__Host-klarysmart_session=campus-integration-session-token",
+        Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",
         ...(method === "GET" ? {} : { Origin: "https://school.example.test" }),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
@@ -112,7 +112,7 @@ test("Campus HTTP handlers enforce persisted permissions and tenant isolation on
     const listed = await handlersA.list(request("GET", "/api/school/campuses"));
     assert.equal(listed.status, 200);
     const listedBody = await listed.json() as { campuses: Array<{ id: string }> };
-    assert.deepEqual(listedBody.campuses.map((campus) => campus.id), [campusA, protectedCampus].sort(),
+    assert.deepEqual(listedBody.campuses.map((campus) => campus.id).sort(), [campusA, protectedCampus].sort(),
       "tenant A must only receive its own active campuses");
 
     const crossTenantRename = await handlersA.rename(
