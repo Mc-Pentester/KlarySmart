@@ -14,7 +14,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
 const changeId = "80000000-0000-4000-8000-000000000001";
 
-function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
   const queries: string[] = [];
   const executions: string[] = [];
   const values: unknown[][] = [];
@@ -24,8 +24,8 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes("set_config")) return [] as T;
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) {
-        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read"));
-        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : options.campusAllowed !== false }] as T;
+        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read"));
+        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : options.campusAllowed !== false }] as T;
       }
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
@@ -177,6 +177,33 @@ test("pull includes authorized campus changes in journal order", async () => {
   assert.equal(body.changes[0].data.campus?.name, "Campus Nord");
 });
 
+test("pull delivers school classes, subjects and class-subject links in journal order", async () => {
+  const classId = "51000000-0000-4000-8000-000000000001";
+  const subjectId = "52000000-0000-4000-8000-000000000001";
+  const yearId = "50000000-0000-4000-8000-000000000001";
+  const createdAt = new Date("2026-12-12T00:00:00.000Z");
+  const rows = [
+    { id:"80000000-0000-4000-8000-000000000031", sequence:7n, entityType:"school_class", entityId:classId, changeVersion:1, metadata:{schoolClass:{id:classId,academicYearId:yearId,campusId:null,name:"6e A",code:"6A",educationStage:"SECONDARY",gradeLevel:"6",capacity:30,syncVersion:1,createdAt:createdAt.toISOString(),updatedAt:createdAt.toISOString()}}, createdAt },
+    { id:"80000000-0000-4000-8000-000000000032", sequence:8n, entityType:"subject", entityId:subjectId, changeVersion:1, metadata:{subject:{id:subjectId,code:"MATH",name:"Mathématiques",syncVersion:1,createdAt:createdAt.toISOString(),updatedAt:createdAt.toISOString()}}, createdAt },
+    { id:"80000000-0000-4000-8000-000000000033", sequence:9n, entityType:"class_subject", entityId:[classId,yearId,subjectId].join(":"), changeVersion:1, metadata:{classSubject:{schoolClassId:classId,academicYearId:yearId,subjectId,syncVersion:1,createdAt:createdAt.toISOString(),updatedAt:createdAt.toISOString()}}, createdAt },
+  ];
+  const f = fixture(rows);
+  const response = await f.handler(request({deviceId}));
+  assert.equal(response.status,200);
+  const body = await response.json() as {changes:Array<{entityType:string;entityId:string;data:Record<string,unknown>}>};
+  assert.deepEqual(body.changes.map(change=>change.entityType),["school_class","subject","class_subject"]);
+  assert.equal((body.changes[0].data.schoolClass as {id:string}).id,classId);
+  assert.equal((body.changes[1].data.subject as {id:string}).id,subjectId);
+  assert.equal((body.changes[2].data.classSubject as {subjectId:string}).subjectId,subjectId);
+});
+test("catalog events remain cursor barriers when their read permission is missing", async () => {
+  const f = fixture([], { classAllowed:false });
+  const response = await f.handler(request({deviceId}));
+  assert.equal(response.status,200);
+  const query = f.queries.find(sql=>sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("NOT ?::boolean"));
+  assert.ok(query?.includes("unsupported.\"entityType\" = 'school_class'"));
+});
 test("campus events remain a cursor barrier for members without campus.read", async () => {
   const f = fixture([], { campusAllowed: false });
   const response = await f.handler(request({ deviceId }));
