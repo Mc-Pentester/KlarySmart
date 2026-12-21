@@ -103,7 +103,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public."Campus" WHERE "id"='a6000000-0000-4000-8000-000000000001'::uuid AND "name"='Campus Nord' AND "syncVersion"=2) THEN
     RAISE EXCEPTION 'Renamed campus is not visible in tenant snapshot';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public."SyncChange" WHERE "entityType"='campus' AND "entityId"='a6000000-0000-4000-8000-000000000001'::uuid AND "changeVersion"=2 AND "metadata"->'campus'->>'name'='Campus Nord') THEN
+  IF NOT EXISTS (SELECT 1 FROM public."SyncChange" WHERE "entityType"='campus' AND "entityId"='a6000000-0000-4000-8000-000000000001' AND "changeVersion"=2 AND "metadata"->'campus'->>'name'='Campus Nord') THEN
     RAISE EXCEPTION 'Campus rename event is missing from Pull journal';
   END IF;
 END $rename_visible$;
@@ -140,7 +140,7 @@ BEGIN
   SELECT count(*) INTO v_count FROM public."Campus" WHERE "deletedAt" IS NULL;
   IF v_count <> 0 THEN RAISE EXCEPTION 'Soft-deleted campus remains in active snapshot'; END IF;
   SELECT "metadata" INTO v_tombstone FROM public."SyncChange"
-   WHERE "entityType"='campus' AND "entityId"='a6000000-0000-4000-8000-000000000001'::uuid
+   WHERE "entityType"='campus' AND "entityId"='a6000000-0000-4000-8000-000000000001'
    ORDER BY "changeVersion" DESC LIMIT 1;
   IF v_tombstone->'tombstone'->>'id' <> 'a6000000-0000-4000-8000-000000000001'
      OR (v_tombstone->'tombstone'->>'version')::integer <> 3
