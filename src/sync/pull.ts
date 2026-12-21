@@ -158,9 +158,9 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
   } else state = verified;
 
   const canReadCampus = await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
-  const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
-  const canReadClasses = await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
-  const canReadSubjects = await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
+  const canReadAcademicYear = !catalogOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
+  const canReadClasses = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
+  const canReadSubjects = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
   const canReadClassSubjects = canReadClasses && canReadSubjects && canReadAcademicYear;
   const rows = await tx.$queryRaw<ChangeRow[]>`
     SELECT change."id", change."entityType", change."entityId", change."changeVersion",
