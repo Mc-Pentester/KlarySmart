@@ -204,7 +204,7 @@ const assignStudent:TenantRoute=async(r,c,tx)=>{
  const classes=await tx.$queryRaw<Array<{id:string;academicYearId:string;capacity:number|null;enrolledCount:number}>> `
  SELECT cl."id",cl."academicYearId",cl."capacity",(SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE' AND (${b.replaceEnrollmentId??null}::uuid IS NULL OR e."id"<>${b.replaceEnrollmentId??null}::uuid)) AS "enrolledCount"
  FROM public."SchoolClass" cl JOIN public."AcademicYear" ay ON ay."organizationId"=cl."organizationId" AND ay."id"=cl."academicYearId"
- WHERE cl."id"=${b.schoolClassId}::uuid AND cl."organizationId"=${c.organizationId}::uuid AND ay."status"='ACTIVE' FOR UPDATE OF cl`;
+ WHERE cl."id"=${b.schoolClassId}::uuid AND cl."organizationId"=${c.organizationId}::uuid AND cl."deletedAt" IS NULL AND ay."status"='ACTIVE' FOR UPDATE OF cl`;
  if(!classes.length)return json(404,{error:"Classe ou année scolaire active introuvable."});
  const cls=classes[0];
  if(b.replaceEnrollmentId){
