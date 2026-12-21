@@ -57,7 +57,7 @@ const classSubjectDelete:TenantRoute=async(r,c,tx)=>{
  const locked=await tx.$queryRaw<Array<{syncVersion:number;deletedAt:Date|null}>> `
  SELECT "syncVersion","deletedAt" FROM public."ClassSubject" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid FOR UPDATE`;
  if(!locked.length||locked[0].deletedAt)return json(404,{error:"Affectation active introuvable."});
- const used=await tx.$queryRaw<Array<{count:number}>> `SELECT count(*)::int AS "count" FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid AND "deletedAt" IS NULL`;
+ const used=await tx.$queryRaw<Array<{count:number}>> `SELECT count(*)::int AS "count" FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid`;
  if((used[0]?.count??0)>0)return json(409,{error:"Cette matière ne peut pas être retirée : elle est utilisée dans une évaluation."});
  const rows=await tx.$queryRaw<Array<{schoolClassId:string;academicYearId:string;subjectId:string;syncVersion:number;deletedAt:Date;updatedAt:Date}>> `
  UPDATE public."ClassSubject" SET "deletedAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
