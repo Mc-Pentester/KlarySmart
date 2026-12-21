@@ -252,6 +252,8 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     FOR SHARE
   `;
   if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
+  const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
+  if (academicYearsOnly && !canReadAcademicYear) return json(403, { error: "Permission de lecture des années académiques requise." });
   // This row lock is held until the snapshot transaction commits. The SyncChange trigger
   // allocates every new sequence by updating the same row, so no write can slip between
   // the snapshot contents and its high-water cursor.
@@ -274,7 +276,6 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   ` : [];
-  const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
   const academicYears = canReadAcademicYear ? await tx.$queryRaw<SnapshotAcademicYearRow[]>`
     SELECT "id", "name", "startsOn", "endsOn", "status"::text AS "status", "syncVersion", "createdAt", "updatedAt"
     FROM public."AcademicYear"
