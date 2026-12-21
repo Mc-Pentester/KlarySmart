@@ -475,7 +475,7 @@ nodeTest("PWA sync applies campus snapshot and campus Pull changes without distu
     syncVersion: 1, createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z" };
   const fetcher = async (input: RequestInfo | URL) => {
     if (String(input).endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
-    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [campus], academicYears: [], cursor: "snapshot-campus", complete: true });
+    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [campus], academicYears: [], classes: [], subjects: [], classSubjects: [], cursor: "snapshot-campus", complete: true });
     if (String(input).endsWith("/pull")) return response({ changes: [{ entityType: "campus", entityId: campus.id, changeVersion: 2,
       data: { campus: { ...campus, name: "Campus Nord", syncVersion: 2, updatedAt: "2026-12-09T00:00:00.000Z" } } }],
       nextCursor: "campus-pull", hasMore: false });
