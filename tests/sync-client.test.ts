@@ -504,3 +504,34 @@ nodeTest("confirmed campus deletion removes only that encrypted replica record",
   assert.deepEqual(await client.localCampuses(), []);
   assert.deepEqual(await client.localStudents(), [student]);
 });
+
+
+nodeTest("PWA sync stores academic-year snapshot and applies journal updates and tombstones", async () => {
+  const store = new MemoryStore();
+  const year: LocalAcademicYear = { id: "50000000-0000-4000-8000-000000000001", name: "2026-2027",
+    startsOn: "2026-08-01T00:00:00.000Z", endsOn: "2027-06-30T00:00:00.000Z", status: "PLANNED",
+    syncVersion: 1, createdAt: "2026-07-01T00:00:00.000Z", updatedAt: "2026-07-01T00:00:00.000Z" };
+  const fetcher = async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
+    if (String(input).endsWith("/snapshot")) return response({ students: [student], campuses: [], academicYears: [year], cursor: "snapshot-year", complete: true });
+    if (String(input).endsWith("/pull")) return response({ changes: [
+      { entityType: "academic_year", entityId: year.id, changeVersion: 2,
+        data: { academicYear: { ...year, status: "ACTIVE", syncVersion: 2, updatedAt: "2026-08-01T00:00:00.000Z" } },
+        },
+    ], nextCursor: "year-pull", hasMore: false });
+    throw new Error("Unexpected endpoint");
+  };
+  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(new EmptyQueue()),
+    () => "70000000-0000-4000-8000-000000000099");
+  const summary = await client.syncOnce();
+  assert.equal(summary.snapshotApplied, true);
+  assert.equal((await client.localAcademicYears())[0].status, "ACTIVE");
+  assert.equal((await client.localAcademicYears())[0].syncVersion, 2);
+  assert.deepEqual(await client.localStudents(), [student]);
+  assert.equal(store.value?.cursor, "year-pull");
+  await store.applyChanges([{ entityType: "academic_year", entityId: year.id, changeVersion: 3,
+    data: { tombstone: { id: year.id, version: 3, deletedAt: "2026-12-20T12:00:00.000Z" } } }], "year-delete");
+  assert.deepEqual(await client.localAcademicYears(), []);
+  assert.deepEqual(await client.localStudents(), [student]);
+  assert.equal(store.value?.cursor, "year-delete");
+});
