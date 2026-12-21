@@ -105,6 +105,7 @@ test("subject deletion creates a tombstone only when no links or assessments rem
   assert.equal(response.status, 200);
   assert.ok(f.queries.some((q) => q.includes('UPDATE public."Subject"') && q.includes('"deletedAt"=now()')));
   assert.equal(f.queries.filter((q) => q.includes('INSERT INTO public."SyncChange"')).length, 1);
+  assert.equal(f.queries.filter((q) => q.includes('INSERT INTO public."AuditEvent"')).length, 1);
   const metadata = f.values.flat().find((value) => typeof value === "string" && value.includes('"tombstone"'));
   assert.deepEqual(JSON.parse(String(metadata)).tombstone, { id: subjectId, version: 4, deletedAt: "2026-12-21T00:00:00.000Z" });
 });
@@ -116,6 +117,7 @@ test("class-subject unlink creates a composite-identity tombstone", async () => 
   assert.equal(response.status, 200);
   assert.ok(f.queries.some((q) => q.includes('UPDATE public."ClassSubject"') && q.includes('"deletedAt"=now()')));
   assert.equal(f.queries.filter((q) => q.includes('INSERT INTO public."SyncChange"')).length, 1);
+  assert.equal(f.queries.filter((q) => q.includes('INSERT INTO public."AuditEvent"')).length, 1);
   const metadata = f.values.flat().find((value) => typeof value === "string" && value.includes('"tombstone"'));
   assert.deepEqual(JSON.parse(String(metadata)).tombstone, { id: [classId, yearId, subjectId].join(":"), version: 5, deletedAt: "2026-12-21T00:00:00.000Z" });
 });
