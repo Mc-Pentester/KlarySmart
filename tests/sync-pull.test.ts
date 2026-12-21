@@ -213,6 +213,26 @@ test("campus events remain a cursor barrier for members without campus.read", as
 });
 
  
+test("catalog-only snapshot avoids replacing students, campuses, years and the shared cursor", async () => {
+  const f = fixture();
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method:"POST",
+    headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+    body:JSON.stringify({deviceId,catalogOnly:true}),
+  }));
+  assert.equal(response.status,200);
+  const body = await response.json() as {students:unknown[];campuses:unknown[];academicYears:unknown[];classes:unknown[];subjects:unknown[];classSubjects:unknown[];catalogOnly:boolean};
+  assert.deepEqual(body.students,[]);
+  assert.deepEqual(body.campuses,[]);
+  assert.deepEqual(body.academicYears,[]);
+  assert.equal(body.classes.length,1);
+  assert.equal(body.subjects.length,1);
+  assert.equal(body.classSubjects.length,1);
+  assert.equal(body.catalogOnly,true);
+  assert.equal(f.queries.some(sql=>sql.includes('FROM public."Student"')),false);
+  assert.equal(f.queries.some(sql=>sql.includes('FROM public."Campus"')),false);
+  assert.equal(f.queries.some(sql=>sql.includes('FROM public."AcademicYear"')),false);
+});
 test("pull delivers authorized academic-year changes in journal order", async () => {
   const yearId = "50000000-0000-4000-8000-000000000001";
   const academicYear = { id: yearId, name: "2026-2027", startsOn: "2026-08-01T00:00:00.000Z",
