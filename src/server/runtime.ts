@@ -154,6 +154,7 @@ export function handleAcademicYearClose(request:Request):Promise<Response>{retur
 export function handleClassesList(request:Request):Promise<Response>{return getRuntime().classes.classesList(request);}
 export function handleClassCreate(request:Request):Promise<Response>{return getRuntime().classes.classCreate(request);}
 export function handleClassUpdate(request:Request):Promise<Response>{return getRuntime().classes.classUpdate(request);}
+export function handleClassDelete(request:Request):Promise<Response>{return getRuntime().classes.classDelete(request);}
 export function handleEnrollmentsList(request:Request):Promise<Response>{return getRuntime().classes.enrollmentsList(request);}
 export function handleEnrollmentCreate(request:Request):Promise<Response>{return getRuntime().classes.enrollmentCreate(request);}
 export function handleEnrollmentWithdraw(request:Request):Promise<Response>{return getRuntime().classes.enrollmentWithdraw(request);}
@@ -174,6 +175,8 @@ export function handleAttendanceUpdate(request: Request): Promise<Response> { re
 
 export function handleSubjectsList(request: Request): Promise<Response> { return getRuntime().grades.subjectsList(request); }
 export function handleSubjectCreate(request: Request): Promise<Response> { return getRuntime().grades.subjectCreate(request); }
+export function handleSubjectDelete(request: Request): Promise<Response> { return getRuntime().grades.subjectDelete(request); }
+export function handleClassSubjectDelete(request: Request): Promise<Response> { return getRuntime().grades.classSubjectDelete(request); }
 export function handleAssessmentsList(request: Request): Promise<Response> { return getRuntime().grades.assessmentsList(request); }
 export function handleAssessmentCreate(request: Request): Promise<Response> { return getRuntime().grades.assessmentCreate(request); }
 export function handleAssessmentGradesList(request: Request): Promise<Response> { return getRuntime().grades.gradesList(request); }
