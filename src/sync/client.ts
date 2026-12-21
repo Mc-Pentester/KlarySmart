@@ -457,6 +457,9 @@ export class PwaSyncClient {
   async localCampuses(): Promise<LocalCampus[]> {
     return this.store.campuses();
   }
+  async localAcademicYears(): Promise<LocalAcademicYear[]> {
+    return this.store.academicYears();
+  }
   async removeLocalCampus(campusId: string): Promise<void> {
     await this.store.removeCampus(campusId);
   }
