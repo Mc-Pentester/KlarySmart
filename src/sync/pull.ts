@@ -311,7 +311,8 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
       AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
   `;
   const cursor = signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: String(highWater[0]?.sequence ?? 0) }, secret);
-  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly });
+  const catalogComplete = canReadClasses && canReadSubjects && canReadAcademicYear;
+  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, catalogComplete });
 };
 
 export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
