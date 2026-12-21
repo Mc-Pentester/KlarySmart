@@ -29,6 +29,7 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
       if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
       if (sql.includes('FROM public."Campus"')) return [{ id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL", syncVersion: 1, createdAt: new Date("2026-12-08T00:00:00.000Z"), updatedAt: new Date("2026-12-08T00:00:00.000Z") }] as T;
+      if (sql.includes('FROM public."AcademicYear"')) return [{ id: "50000000-0000-4000-8000-000000000001", name: "2026-2027", startsOn: new Date("2026-08-01T00:00:00.000Z"), endsOn: new Date("2027-06-30T00:00:00.000Z"), status: "ACTIVE", syncVersion: 2, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-08-01T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."SyncChange"')) return rows as T;
       throw new Error("Unexpected SQL: " + sql);
     },
@@ -66,7 +67,7 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.ok(query?.includes('change."sequence" > ?::bigint'));
   assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
-  assert.ok(query?.includes("NOT IN ('student', 'campus')"));
+  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year')"));
   assert.ok(query?.includes('MIN(unsupported."sequence")'),
     "the pull cursor must stop before the first completed event the client cannot apply");
   assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
@@ -137,10 +138,13 @@ test("initial snapshot locks the tenant journal and returns a resumable high-wat
     body: JSON.stringify({ deviceId }),
   }));
   assert.equal(response.status, 200);
-  const body = await response.json() as { students: Array<{ id: string }>; campuses: Array<{ id: string; code: string }>; cursor: string; snapshotSequence: string; complete: boolean };
+  const body = await response.json() as { students: Array<{ id: string }>; campuses: Array<{ id: string; code: string }>; academicYears: Array<{ id: string; name: string; status: string }>; cursor: string; snapshotSequence: string; complete: boolean };
   assert.equal(body.students.length, 1);
   assert.equal(body.campuses.length, 1);
   assert.equal(body.campuses[0].code, "CENTRAL");
+  assert.equal(body.academicYears.length, 1);
+  assert.equal(body.academicYears[0].name, "2026-2027");
+  assert.equal(body.academicYears[0].status, "ACTIVE");
   assert.equal(body.snapshotSequence, "2");
   assert.equal(body.complete, true);
   assert.ok(body.cursor.length > 20);
@@ -148,6 +152,7 @@ test("initial snapshot locks the tenant journal and returns a resumable high-wat
   const studentIndex = f.queries.findIndex(sql => sql.includes('FROM public."Student"'));
   assert.ok(lockIndex >= 0 && studentIndex > lockIndex);
   assert.ok(f.queries[studentIndex].includes('"deletedAt" IS NULL'));
+  assert.ok(f.queries.some(sql => sql.includes('FROM public."AcademicYear"') && sql.includes('"deletedAt" IS NULL')));
   assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
 });
 
