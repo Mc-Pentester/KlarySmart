@@ -107,7 +107,7 @@ const listClasses:TenantRoute=async(r,c,tx)=>{
  AND (${search}='' OR cl."name" ILIKE '%'||${search}||'%' OR cl."code" ILIKE '%'||${search}||'%' OR cl."gradeLevel" ILIKE '%'||${search}||'%')
  ORDER BY ay."startsOn" DESC,cl."educationStage",cl."gradeLevel",cl."name" LIMIT ${limit} OFFSET ${(page-1)*limit}`;
  const totals=await tx.$queryRaw<Array<{count:number}>>`SELECT count(*)::int AS "count" FROM public."SchoolClass" cl
- WHERE cl."organizationId"=${c.organizationId}::uuid AND (${year}::uuid IS NULL OR cl."academicYearId"=${year}::uuid)
+ WHERE cl."organizationId"=${c.organizationId}::uuid AND cl."deletedAt" IS NULL AND (${year}::uuid IS NULL OR cl."academicYearId"=${year}::uuid)
  AND (${stage}::text IS NULL OR cl."educationStage"=${stage})
  AND (${grade}::text IS NULL OR cl."gradeLevel"=${grade})
  AND (${search}='' OR cl."name" ILIKE '%'||${search}||'%' OR cl."code" ILIKE '%'||${search}||'%' OR cl."gradeLevel" ILIKE '%'||${search}||'%')`;
