@@ -89,6 +89,7 @@ test("class deletion creates a versioned tombstone and journal entry", async () 
   assert.equal(response.status, 200);
   assert.ok(f.queries.some((q) => q.includes('UPDATE public."SchoolClass"') && q.includes('"deletedAt"=now()')));
   assert.equal(f.queries.filter((q) => q.includes('INSERT INTO public."SyncChange"')).length, 1);
+  assert.equal(f.queries.filter((q) => q.includes('INSERT INTO public."AuditEvent"')).length, 1);
   const metadata = f.values.flat().find((value) => typeof value === "string" && value.includes('"tombstone"'));
   assert.deepEqual(JSON.parse(String(metadata)).tombstone, { id: classId, version: 3, deletedAt: "2026-12-21T00:00:00.000Z" });
 });
