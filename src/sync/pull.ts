@@ -157,7 +157,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     }
   } else state = verified;
 
-  const canReadCampus = await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
+  const canReadCampus = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
   const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
   const rows = await tx.$queryRaw<ChangeRow[]>`
     SELECT change."id", change."entityType", change."entityId", change."changeVersion",
@@ -236,8 +236,15 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
   const body = await readBody(request);
-  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body as Record<string, unknown>).length !== 1 || typeof (body as Record<string, unknown>).deviceId !== "string" || !UUID.test((body as Record<string, unknown>).deviceId as string)) return json(400, { error: "Requête de snapshot invalide." });
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly"].includes(key)) ||
+      typeof (body as Record<string, unknown>).deviceId !== "string" ||
+      !UUID.test((body as Record<string, unknown>).deviceId as string) ||
+      ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true)) {
+    return json(400, { error: "Requête de snapshot invalide." });
+  }
   const deviceId = (body as { deviceId: string }).deviceId;
+  const academicYearsOnly = (body as { academicYearsOnly?: boolean }).academicYearsOnly === true;
   const devices = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM public."Device"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
@@ -251,7 +258,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   const highWater = await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
     SELECT public.lock_sync_journal_state(${context.organizationId}::uuid) AS "sequence"
   `;
-  const students = await tx.$queryRaw<SnapshotStudentRow[]>`
+  const students = academicYearsOnly ? [] : await tx.$queryRaw<SnapshotStudentRow[]>`
     SELECT "id", "studentCode", "firstName", "lastName", "dateOfBirth", "campusId",
       "status"::text AS "status", "syncVersion"
     FROM public."Student"
