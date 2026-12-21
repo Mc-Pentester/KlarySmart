@@ -1,11 +1,23 @@
 BEGIN;
 
+INSERT INTO public."Organization" ("id","name","slug","updatedAt")
+VALUES ('21000000-0000-4000-8000-000000000001','Catalog Sync School','catalog-sync-school',now());
+
+INSERT INTO public."AcademicYear" ("id","organizationId","name","startsOn","endsOn","status")
+VALUES ('22000000-0000-4000-8000-000000000001','21000000-0000-4000-8000-000000000001','2026-2027','2026-09-01','2027-06-30','ACTIVE');
+
+INSERT INTO public."SchoolClass" ("id","organizationId","academicYearId","name","code","gradeLevel")
+VALUES ('23000000-0000-4000-8000-000000000001','21000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000001','Sixième A','6A','6');
+
+INSERT INTO public."Subject" ("id","organizationId","code","name")
+VALUES ('24000000-0000-4000-8000-000000000001','21000000-0000-4000-8000-000000000001','MAT','Mathématiques');
+
 INSERT INTO public."ClassSubject" ("organizationId","schoolClassId","academicYearId","subjectId")
 VALUES (
-  '10000000-0000-4000-8000-000000000001'::uuid,
-  '51000000-0000-4000-8000-000000000001'::uuid,
-  '50000000-0000-4000-8000-000000000001'::uuid,
-  '52000000-0000-4000-8000-000000000001'::uuid
+  '21000000-0000-4000-8000-000000000001'::uuid,
+  '23000000-0000-4000-8000-000000000001'::uuid,
+  '22000000-0000-4000-8000-000000000001'::uuid,
+  '24000000-0000-4000-8000-000000000001'::uuid
 );
 
 UPDATE public."ClassSubject"
