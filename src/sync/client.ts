@@ -24,29 +24,35 @@ export interface LocalAcademicYear {
   id: string; name: string; startsOn: string; endsOn: string; status: "PLANNED" | "ACTIVE" | "CLOSED";
   syncVersion: number; createdAt: string; updatedAt: string;
 }
+export interface LocalSchoolClass { id:string; academicYearId:string; campusId:string|null; name:string; code:string; educationStage:string; gradeLevel:string; capacity:number|null; syncVersion:number; createdAt:string; updatedAt:string; }
+export interface LocalSubject { id:string; code:string; name:string; syncVersion:number; createdAt:string; updatedAt:string; }
+export interface LocalClassSubject { schoolClassId:string; academicYearId:string; subjectId:string; syncVersion:number; createdAt:string; updatedAt:string; }
 interface ClientState {
-  deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean;
+  deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean;
   awaiting?: Array<{ aggregateId: string; version: number }>;
 }
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 interface StoredCampus { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 interface StoredAcademicYear { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
+interface StoredCatalog { id:string; entityType:"school_class"|"subject"|"class_subject"; entityId:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
 export interface SyncClientStore {
   state(): Promise<ClientState | null>;
   saveState(state: ClientState): Promise<void>;
   students(): Promise<LocalStudent[]>;
   campuses(): Promise<LocalCampus[]>;
   academicYears(): Promise<LocalAcademicYear[]>;
+  catalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}>;
+  applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[],catalogComplete?:boolean):Promise<void>;
   upsertStudent(student: LocalStudent): Promise<void>;
   removeStudent(studentId: string): Promise<void>;
   removeCampus(campusId: string): Promise<void>;
-  applySnapshot(students: LocalStudent[], cursor: string, campuses?: LocalCampus[], academicYears?: LocalAcademicYear[]): Promise<void>;
+  applySnapshot(students: LocalStudent[], cursor: string, campuses?: LocalCampus[], academicYears?: LocalAcademicYear[], classes?:LocalSchoolClass[], subjects?:LocalSubject[], classSubjects?:LocalClassSubject[], catalogComplete?:boolean): Promise<void>;
   applyAcademicYearSnapshot(academicYears: LocalAcademicYear[]): Promise<void>;
   applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
 }
 export interface SyncChange {
   entityType: string; entityId: string; changeVersion: number;
-  data: { student?: LocalStudent; campus?: LocalCampus; academicYear?: LocalAcademicYear; tombstone?: { id: string; version: number; deletedAt: string } };
+  data: { student?: LocalStudent; campus?: LocalCampus; academicYear?: LocalAcademicYear; schoolClass?:LocalSchoolClass; subject?:LocalSubject; classSubject?:LocalClassSubject; tombstone?: { id: string; version: number; deletedAt: string } };
 }
 export interface SyncSummary {
   registered: boolean; snapshotApplied: boolean; pushed: number; blocked: number;
@@ -114,6 +120,24 @@ function normalizeAcademicYear(value: unknown): LocalAcademicYear | null {
       typeof year.updatedAt !== "string" || Number.isNaN(Date.parse(year.updatedAt))) return null;
   return year as unknown as LocalAcademicYear;
 }
+function normalizeSchoolClass(value: unknown): LocalSchoolClass | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.academicYearId !== "string" || (typeof row.campusId !== "string" && row.campusId !== null) || typeof row.name !== "string" || typeof row.code !== "string" || typeof row.educationStage !== "string" || typeof row.gradeLevel !== "string" || (typeof row.capacity !== "number" && row.capacity !== null) || !Number.isSafeInteger(row.syncVersion) || (row.syncVersion as number) < 1 || typeof row.createdAt !== "string" || Number.isNaN(Date.parse(row.createdAt)) || typeof row.updatedAt !== "string" || Number.isNaN(Date.parse(row.updatedAt))) return null;
+  return row as unknown as LocalSchoolClass;
+}
+function normalizeSubject(value: unknown): LocalSubject | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.code !== "string" || typeof row.name !== "string" || !Number.isSafeInteger(row.syncVersion) || (row.syncVersion as number) < 1 || typeof row.createdAt !== "string" || Number.isNaN(Date.parse(row.createdAt)) || typeof row.updatedAt !== "string" || Number.isNaN(Date.parse(row.updatedAt))) return null;
+  return row as unknown as LocalSubject;
+}
+function normalizeClassSubject(value: unknown): LocalClassSubject | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.schoolClassId !== "string" || typeof row.academicYearId !== "string" || typeof row.subjectId !== "string" || !Number.isSafeInteger(row.syncVersion) || (row.syncVersion as number) < 1 || typeof row.createdAt !== "string" || Number.isNaN(Date.parse(row.createdAt)) || typeof row.updatedAt !== "string" || Number.isNaN(Date.parse(row.updatedAt))) return null;
+  return row as unknown as LocalClassSubject;
+}
 function contextForAcademicYear(year: LocalAcademicYear) {
   return { idempotencyKey: year.id, aggregateType: "academic_year", aggregateId: year.id,
     sequence: year.syncVersion, baseVersion: year.syncVersion - 1 };
@@ -134,7 +158,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(this.databaseName, 6);
+      const request = this.factory.open(this.databaseName, 7);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("outbox")) {
@@ -145,6 +169,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         if (!db.objectStoreNames.contains("students")) db.createObjectStore("students", { keyPath: "id" });
         if (!db.objectStoreNames.contains("campuses")) db.createObjectStore("campuses", { keyPath: "id" });
         if (!db.objectStoreNames.contains("academic-years")) db.createObjectStore("academic-years", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("school-catalog")) db.createObjectStore("school-catalog", { keyPath: "id" });
         if (!db.objectStoreNames.contains("sync-meta")) db.createObjectStore("sync-meta", { keyPath: "id" });
       };
       request.onsuccess = () => resolve(request.result);
@@ -218,6 +243,28 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }
     return result;
   }
+  async catalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}> {
+    const db = await this.open();
+    const rows = await new Promise<StoredCatalog[]>((resolve,reject) => { const req=db.transaction("school-catalog","readonly").objectStore("school-catalog").getAll(); req.onsuccess=()=>resolve(req.result as StoredCatalog[]); req.onerror=()=>reject(req.error); });
+    const result = {classes:[] as LocalSchoolClass[],subjects:[] as LocalSubject[],classSubjects:[] as LocalClassSubject[]};
+    for (const row of rows) {
+      const value = await this.cipher.decrypt(row.payload,row.context);
+      if (row.entityType === "school_class" && normalizeSchoolClass(value)) result.classes.push(value as unknown as LocalSchoolClass);
+      else if (row.entityType === "subject" && normalizeSubject(value)) result.subjects.push(value as unknown as LocalSubject);
+      else if (row.entityType === "class_subject" && normalizeClassSubject(value)) result.classSubjects.push(value as unknown as LocalClassSubject);
+    }
+    return result;
+  }
+  async applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[],catalogComplete = true):Promise<void> {
+    if(classes.length>5000||subjects.length>5000||classSubjects.length>5000||classes.some(x=>!normalizeSchoolClass(x))||subjects.some(x=>!normalizeSubject(x))||classSubjects.some(x=>!normalizeClassSubject(x))) throw new Error("Snapshot du catalogue scolaire invalide ou trop volumineux.");
+    const rows:StoredCatalog[]=[];
+    const add=async(entityType:StoredCatalog["entityType"],entityId:string,version:number,value:Record<string,unknown>)=>{const context={idempotencyKey:entityType+":"+entityId,aggregateType:entityType,aggregateId:entityId,sequence:version,baseVersion:version-1};rows.push({id:entityType+":"+entityId,entityType,entityId,version,context,payload:await this.cipher.encrypt(value,context)});};
+    for(const row of classes) await add("school_class",row.id,row.syncVersion,row as unknown as Record<string,unknown>);
+    for(const row of subjects) await add("subject",row.id,row.syncVersion,row as unknown as Record<string,unknown>);
+    for(const row of classSubjects) await add("class_subject",[row.schoolClassId,row.academicYearId,row.subjectId].join(":"),row.syncVersion,row as unknown as Record<string,unknown>);
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{const tx=db.transaction(["school-catalog","sync-meta"],"readwrite");const store=tx.objectStore("school-catalog");store.clear();for(const row of rows)store.put(row);const meta=tx.objectStore("sync-meta"),get=meta.get("state");get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),catalogInitialized:catalogComplete}});tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
+  }
   async upsertStudent(student: LocalStudent): Promise<void> {
     if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
     const context = contextFor(student);
@@ -256,8 +303,8 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       tx.onabort = () => reject(tx.error);
     });
   }
-  async applySnapshot(students: LocalStudent[], cursor: string, campuses: LocalCampus[] = [], academicYears: LocalAcademicYear[] = []): Promise<void> {
-    if (students.length > 5000 || students.some(s => !isStudent(s)) || campuses.length > 5000 || campuses.some(c => !normalizeCampus(c)) || academicYears.length > 5000 || academicYears.some(y => !normalizeAcademicYear(y))) throw new Error("Snapshot initial invalide ou trop volumineux.");
+  async applySnapshot(students: LocalStudent[], cursor: string, campuses: LocalCampus[] = [], academicYears: LocalAcademicYear[] = [], classes: LocalSchoolClass[] = [], subjects: LocalSubject[] = [], classSubjects: LocalClassSubject[] = [], catalogComplete = true): Promise<void> {
+    if (students.length > 5000 || students.some(s => !isStudent(s)) || campuses.length > 5000 || campuses.some(c => !normalizeCampus(c)) || academicYears.length > 5000 || academicYears.some(y => !normalizeAcademicYear(y)) || classes.length > 5000 || classes.some(y => !normalizeSchoolClass(y)) || subjects.length > 5000 || subjects.some(y => !normalizeSubject(y)) || classSubjects.length > 5000 || classSubjects.some(y => !normalizeClassSubject(y))) throw new Error("Snapshot initial invalide ou trop volumineux.");
     const encrypted = await Promise.all(students.map(async student => ({
       id: student.id, version: student.syncVersion, context: contextFor(student),
       payload: await this.cipher.encrypt(student as unknown as Record<string, unknown>, contextFor(student)),
@@ -270,18 +317,27 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       id: year.id, version: year.syncVersion, context: contextForAcademicYear(year),
       payload: await this.cipher.encrypt(year as unknown as Record<string, unknown>, contextForAcademicYear(year)),
     } satisfies StoredAcademicYear)));
+    const encryptedCatalog: StoredCatalog[] = [];
+    const addCatalog = async (entityType: StoredCatalog["entityType"], entityId: string, version: number, value: Record<string, unknown>) => {
+      const context = { idempotencyKey: entityType + ":" + entityId, aggregateType: entityType, aggregateId: entityId, sequence: version, baseVersion: version - 1 };
+      encryptedCatalog.push({ id: entityType + ":" + entityId, entityType, entityId, version, context, payload: await this.cipher.encrypt(value, context) });
+    };
+    for (const row of classes) await addCatalog("school_class", row.id, row.syncVersion, row as unknown as Record<string, unknown>);
+    for (const row of subjects) await addCatalog("subject", row.id, row.syncVersion, row as unknown as Record<string, unknown>);
+    for (const row of classSubjects) await addCatalog("class_subject", [row.schoolClassId,row.academicYearId,row.subjectId].join(":"), row.syncVersion, row as unknown as Record<string, unknown>);
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["students", "campuses", "academic-years", "sync-meta"], "readwrite");
+      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "sync-meta"], "readwrite");
       const store = tx.objectStore("students"); store.clear();
       for (const row of encrypted) store.put(row);
       const campusStore = tx.objectStore("campuses"); campusStore.clear();
       for (const row of encryptedCampuses) campusStore.put(row);
       const academicYearStore = tx.objectStore("academic-years"); academicYearStore.clear();
       for (const row of encryptedAcademicYears) academicYearStore.put(row);
+      const catalogStore = tx.objectStore("school-catalog"); catalogStore.clear(); for (const row of encryptedCatalog) catalogStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
-      get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor, initialized: true, academicYearsInitialized: true } });
+      get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor, initialized: true, academicYearsInitialized: true, catalogInitialized: catalogComplete } });
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
   }
@@ -311,6 +367,8 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const writes: StoredStudent[] = []; const deletes: string[] = [];
     const campusWrites: StoredCampus[] = []; const campusDeletes: string[] = [];
     const academicYearWrites: StoredAcademicYear[] = []; const academicYearDeletes: string[] = [];
+    const catalogCurrent = new Map((await this.readStoredCatalog()).map(row => [row.id,row]));
+    const catalogWrites: StoredCatalog[] = []; const catalogDeletes: string[] = [];
     for (const change of changes) {
       if (!Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1) throw new Error("Événement de synchronisation invalide; curseur conservé.");
       if (change.entityType === "academic_year") {
@@ -339,6 +397,25 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         } else throw new Error("Donnée campus invalide; curseur conservé.");
         continue;
       }
+      if (change.entityType === "school_class" || change.entityType === "subject" || change.entityType === "class_subject") {
+        const catalogId = change.entityType + ":" + change.entityId;
+        const existing = catalogCurrent.get(catalogId);
+        if (existing && existing.version >= change.changeVersion) continue;
+        if (change.data?.tombstone) {
+          if (change.data.tombstone.id === change.entityId && change.data.tombstone.version === change.changeVersion) catalogDeletes.push(catalogId);
+          else throw new Error("Tombstone du catalogue scolaire invalide; curseur conservé.");
+        } else {
+          const value = change.entityType === "school_class" ? change.data?.schoolClass : change.entityType === "subject" ? change.data?.subject : change.data?.classSubject;
+          const valid = change.entityType === "school_class" ? normalizeSchoolClass(value) : change.entityType === "subject" ? normalizeSubject(value) : normalizeClassSubject(value);
+          const expectedId = change.entityType === "class_subject" && value && typeof value === "object"
+            ? [(value as LocalClassSubject).schoolClassId,(value as LocalClassSubject).academicYearId,(value as LocalClassSubject).subjectId].join(":")
+            : (value as {id?:string}|undefined)?.id;
+          if (!value || !valid || expectedId !== change.entityId || (value as {syncVersion:number}).syncVersion !== change.changeVersion) throw new Error("Donnée du catalogue scolaire invalide; curseur conservé.");
+          const context = {idempotencyKey:change.entityType+":"+change.entityId,aggregateType:change.entityType,aggregateId:change.entityId,sequence:change.changeVersion,baseVersion:change.changeVersion-1};
+          catalogWrites.push({id:catalogId,entityType:change.entityType,entityId:change.entityId,version:change.changeVersion,context,payload:await this.cipher.encrypt(value as unknown as Record<string,unknown>,context)});
+        }
+        continue;
+      }
       if (change.entityType !== "student") throw new Error("Type d’entité non pris en charge; curseur conservé.");
       const existing = current.get(change.entityId);
       if (existing && existing.version >= change.changeVersion) continue;
@@ -353,7 +430,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["students", "campuses", "academic-years", "sync-meta"], "readwrite");
+      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "sync-meta"], "readwrite");
       const store = tx.objectStore("students");
       for (const id of deletes) store.delete(id);
       for (const row of writes) store.put(row);
@@ -363,11 +440,18 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       const academicYearStore = tx.objectStore("academic-years");
       for (const id of academicYearDeletes) academicYearStore.delete(id);
       for (const row of academicYearWrites) academicYearStore.put(row);
+      const catalogStore = tx.objectStore("school-catalog");
+      for (const id of catalogDeletes) catalogStore.delete(id);
+      for (const row of catalogWrites) catalogStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
       get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor } });
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
+  }
+  private async readStoredCatalog(): Promise<StoredCatalog[]> {
+    const db = await this.open();
+    return new Promise((resolve,reject)=>{const req=db.transaction("school-catalog","readonly").objectStore("school-catalog").getAll();req.onsuccess=()=>resolve(req.result as StoredCatalog[]);req.onerror=()=>reject(req.error);});
   }
   private async readStoredAcademicYears(): Promise<StoredAcademicYear[]> {
     const db = await this.open();
@@ -480,6 +564,9 @@ export class PwaSyncClient {
   async localAcademicYears(): Promise<LocalAcademicYear[]> {
     return this.store.academicYears();
   }
+  async localSchoolCatalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}> {
+    return this.store.catalog();
+  }
   async removeLocalCampus(campusId: string): Promise<void> {
     await this.store.removeCampus(campusId);
   }
@@ -549,10 +636,10 @@ export class PwaSyncClient {
     }
     let snapshotApplied = false;
     if (!state.initialized) {
-      const snapshot = await this.json<{ students: LocalStudent[]; campuses: LocalCampus[]; academicYears: LocalAcademicYear[]; cursor: string; complete: boolean }>("/api/school/sync/snapshot", { deviceId: state.deviceId });
-      if (!snapshot.complete || !Array.isArray(snapshot.students) || !Array.isArray(snapshot.campuses) || !Array.isArray(snapshot.academicYears) || typeof snapshot.cursor !== "string") throw new Error("Snapshot initial incomplet.");
-      await this.store.applySnapshot(snapshot.students, snapshot.cursor, snapshot.campuses, snapshot.academicYears);
-      state = { ...state, cursor: snapshot.cursor, initialized: true, academicYearsInitialized: true }; await this.store.saveState(state);
+      const snapshot = await this.json<{ students: LocalStudent[]; campuses: LocalCampus[]; academicYears: LocalAcademicYear[]; classes:LocalSchoolClass[]; subjects:LocalSubject[]; classSubjects:LocalClassSubject[]; cursor: string; complete: boolean; catalogComplete: boolean }>("/api/school/sync/snapshot", { deviceId: state.deviceId });
+      if (!snapshot.complete || !Array.isArray(snapshot.students) || !Array.isArray(snapshot.campuses) || !Array.isArray(snapshot.academicYears) || !Array.isArray(snapshot.classes) || !Array.isArray(snapshot.subjects) || !Array.isArray(snapshot.classSubjects) || typeof snapshot.cursor !== "string") throw new Error("Snapshot initial incomplet.");
+      await this.store.applySnapshot(snapshot.students, snapshot.cursor, snapshot.campuses, snapshot.academicYears, snapshot.classes, snapshot.subjects, snapshot.classSubjects, snapshot.catalogComplete === true);
+      state = { ...state, cursor: snapshot.cursor, initialized: true, academicYearsInitialized: true, catalogInitialized: snapshot.catalogComplete === true }; await this.store.saveState(state);
       snapshotApplied = true;
     } else if (!state.academicYearsInitialized) {
       const snapshot = await this.json<{ academicYears: LocalAcademicYear[] }>("/api/school/sync/snapshot", {
@@ -561,6 +648,13 @@ export class PwaSyncClient {
       if (!Array.isArray(snapshot.academicYears)) throw new Error("Snapshot des années académiques incomplet.");
       await this.store.applyAcademicYearSnapshot(snapshot.academicYears);
       state = (await this.store.state()) ?? { ...state, academicYearsInitialized: true };
+    } else if (!state.catalogInitialized) {
+      const snapshot = await this.json<{ classes:LocalSchoolClass[]; subjects:LocalSubject[]; classSubjects:LocalClassSubject[]; catalogComplete: boolean }>("/api/school/sync/snapshot", {
+        deviceId: state.deviceId, catalogOnly: true,
+      });
+      if (!Array.isArray(snapshot.classes) || !Array.isArray(snapshot.subjects) || !Array.isArray(snapshot.classSubjects)) throw new Error("Snapshot du catalogue scolaire incomplet.");
+      await this.store.applyCatalogSnapshot(snapshot.classes, snapshot.subjects, snapshot.classSubjects, snapshot.catalogComplete === true);
+      state = (await this.store.state()) ?? { ...state, catalogInitialized: snapshot.catalogComplete === true };
     }
     const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {

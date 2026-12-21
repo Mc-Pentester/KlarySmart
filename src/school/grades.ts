@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
 import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
+import { recordCatalogChange } from "../sync/catalog-journal.js";
 
 type Obj = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -18,16 +19,19 @@ function pathId(r:Request, segment:string):string|null { const m=new URL(r.url).
 
 const subjectsList:TenantRoute=async(_r,c,tx)=>{
  const rows=await tx.$queryRaw<unknown[]> `SELECT s."id",s."code",s."name",s."createdAt",
- (SELECT count(*)::int FROM public."ClassSubject" cs WHERE cs."organizationId"=s."organizationId" AND cs."subjectId"=s."id") AS "classCount"
- FROM public."Subject" s WHERE s."organizationId"=${c.organizationId}::uuid ORDER BY s."name"`;
+ (SELECT count(*)::int FROM public."ClassSubject" cs WHERE cs."organizationId"=s."organizationId" AND cs."subjectId"=s."id" AND cs."deletedAt" IS NULL) AS "classCount",s."syncVersion",s."updatedAt"
+ FROM public."Subject" s WHERE s."organizationId"=${c.organizationId}::uuid AND s."deletedAt" IS NULL ORDER BY s."name"`;
  return json(200,{subjects:rows});
 };
 const subjectCreate:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const b=await body(r);if(!b||Object.keys(b).sort().join(",")!=="code,name"||typeof b.code!=="string"||typeof b.name!=="string")return json(400,{error:"Code et nom de matière obligatoires."});
  const code=b.code.trim().toUpperCase(),name=b.name.trim();if(!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code)||name.length<2||name.length>120)return json(400,{error:"Code ou nom de matière invalide."});
- const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."Subject" ("id","organizationId","code","name") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${code},${name}) ON CONFLICT ("organizationId","code") DO NOTHING RETURNING "id","code","name"`;
- return rows.length?json(201,{subject:rows[0]}):json(409,{error:"Ce code de matière existe déjà."});
+ const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."Subject" ("id","organizationId","code","name") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${code},${name}) ON CONFLICT ("organizationId","code") DO NOTHING RETURNING "id","code","name","syncVersion","createdAt","updatedAt"`;
+ if(!rows.length)return json(409,{error:"Ce code de matière existe déjà."});
+ const subject=rows[0] as Record<string,unknown>;
+ await recordCatalogChange(tx,c.organizationId,"subject",String(subject.id),Number(subject.syncVersion),{...subject});
+ return json(201,{subject});
 };
 const assessmentList:TenantRoute=async(r,c,tx)=>{
  const p=new URL(r.url).searchParams,classId=p.get("classId"),yearId=p.get("academicYearId"),period=p.get("period");
@@ -122,17 +126,19 @@ const averagesList:TenantRoute=async(r,c,tx)=>{
 const classSubjectsList:TenantRoute=async(r,c,tx)=>{
  const p=new URL(r.url).searchParams, classId=p.get("classId"), yearId=p.get("academicYearId");
  if(!classId||!UUID.test(classId)||!yearId||!UUID.test(yearId))return json(400,{error:"Classe et année scolaire obligatoires."});
- const rows=await tx.$queryRaw<unknown[]> `SELECT s."id",s."code",s."name" FROM public."ClassSubject" cs JOIN public."Subject" s ON s."organizationId"=cs."organizationId" AND s."id"=cs."subjectId" WHERE cs."organizationId"=${c.organizationId}::uuid AND cs."schoolClassId"=${classId}::uuid AND cs."academicYearId"=${yearId}::uuid ORDER BY s."name"`;
+ const rows=await tx.$queryRaw<unknown[]> `SELECT s."id",s."code",s."name" FROM public."ClassSubject" cs JOIN public."Subject" s ON s."organizationId"=cs."organizationId" AND s."id"=cs."subjectId" WHERE cs."organizationId"=${c.organizationId}::uuid AND cs."schoolClassId"=${classId}::uuid AND cs."academicYearId"=${yearId}::uuid AND cs."deletedAt" IS NULL AND s."deletedAt" IS NULL ORDER BY s."name"`;
  return json(200,{subjects:rows});
 };
 const classSubjectAssign:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const b=await body(r);if(!b||Object.keys(b).sort().join(",")!=="academicYearId,classId,subjectId"||typeof b.classId!=="string"||!UUID.test(b.classId)||typeof b.academicYearId!=="string"||!UUID.test(b.academicYearId)||typeof b.subjectId!=="string"||!UUID.test(b.subjectId))return json(400,{error:"Affectation de matière invalide."});
- const cls=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."SchoolClass" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid`;
- const subject=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Subject" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.subjectId}::uuid`;
+ const cls=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."SchoolClass" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "deletedAt" IS NULL`;
+ const subject=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Subject" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.subjectId}::uuid AND "deletedAt" IS NULL`;
  if(!cls.length||!subject.length)return json(404,{error:"Classe, année ou matière introuvable dans cet établissement."});
- const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."ClassSubject" ("organizationId","schoolClassId","academicYearId","subjectId") VALUES (${c.organizationId}::uuid,${b.classId}::uuid,${b.academicYearId}::uuid,${b.subjectId}::uuid) ON CONFLICT DO NOTHING RETURNING "subjectId"`;
- return json(rows.length?201:200,{assigned:true,created:rows.length===1});
+ const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."ClassSubject" AS existing ("organizationId","schoolClassId","academicYearId","subjectId") VALUES (${c.organizationId}::uuid,${b.classId}::uuid,${b.academicYearId}::uuid,${b.subjectId}::uuid) ON CONFLICT ("organizationId","schoolClassId","academicYearId","subjectId") DO UPDATE SET "deletedAt"=NULL,"syncVersion"=existing."syncVersion"+1,"updatedAt"=now() WHERE existing."deletedAt" IS NOT NULL RETURNING "organizationId","schoolClassId","academicYearId","subjectId","syncVersion","createdAt","updatedAt"`;
+ const created=rows.length===1;
+ if(created){const link=rows[0] as Record<string,unknown>;const entityId=[link.schoolClassId,link.academicYearId,link.subjectId].join(":");await recordCatalogChange(tx,c.organizationId,"class_subject",entityId,Number(link.syncVersion),{...link});}
+ return json(created?201:200,{assigned:true,created});
 };
 
 export function createGradeRouteHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){

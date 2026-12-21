@@ -14,7 +14,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
 const changeId = "80000000-0000-4000-8000-000000000001";
 
-function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; deviceActive?: boolean; secret?: string } = {}) {
   const queries: string[] = [];
   const executions: string[] = [];
   const values: unknown[][] = [];
@@ -24,8 +24,8 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes("set_config")) return [] as T;
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) {
-        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read"));
-        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : options.campusAllowed !== false }] as T;
+        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read"));
+        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : options.campusAllowed !== false }] as T;
       }
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
@@ -33,6 +33,9 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
       if (sql.includes('FROM public."Campus"')) return [{ id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL", syncVersion: 1, createdAt: new Date("2026-12-08T00:00:00.000Z"), updatedAt: new Date("2026-12-08T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AcademicYear"')) return [{ id: "50000000-0000-4000-8000-000000000001", name: "2026-2027", startsOn: new Date("2026-08-01T00:00:00.000Z"), endsOn: new Date("2027-06-30T00:00:00.000Z"), status: "ACTIVE", syncVersion: 2, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-08-01T00:00:00.000Z") }] as T;
+      if (sql.includes('FROM public."SchoolClass"')) return [{ id: "51000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", campusId: null, name: "6e A", code: "6A", educationStage: "SECONDARY", gradeLevel: "6", capacity: 30, syncVersion: 1, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-07-01T00:00:00.000Z") }] as T;
+      if (sql.includes('FROM public."Subject"')) return [{ id: "52000000-0000-4000-8000-000000000001", code: "MATH", name: "Mathématiques", syncVersion: 1, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-07-01T00:00:00.000Z") }] as T;
+      if (sql.includes('FROM public."ClassSubject"')) return [{ schoolClassId: "51000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", subjectId: "52000000-0000-4000-8000-000000000001", syncVersion: 1, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-07-01T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."SyncChange"')) return rows as T;
       throw new Error("Unexpected SQL: " + sql);
     },
@@ -70,7 +73,7 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.ok(query?.includes('change."sequence" > ?::bigint'));
   assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
-  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year')"));
+  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject')"));
   assert.ok(query?.includes('MIN(unsupported."sequence")'),
     "the pull cursor must stop before the first completed event the client cannot apply");
   assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
@@ -141,13 +144,16 @@ test("initial snapshot locks the tenant journal and returns a resumable high-wat
     body: JSON.stringify({ deviceId }),
   }));
   assert.equal(response.status, 200);
-  const body = await response.json() as { students: Array<{ id: string }>; campuses: Array<{ id: string; code: string }>; academicYears: Array<{ id: string; name: string; status: string }>; cursor: string; snapshotSequence: string; complete: boolean };
+  const body = await response.json() as { students: Array<{ id: string }>; campuses: Array<{ id: string; code: string }>; academicYears: Array<{ id: string; name: string; status: string }>; classes:Array<{id:string}>; subjects:Array<{id:string}>; classSubjects:Array<{schoolClassId:string}>; cursor: string; snapshotSequence: string; complete: boolean };
   assert.equal(body.students.length, 1);
   assert.equal(body.campuses.length, 1);
   assert.equal(body.campuses[0].code, "CENTRAL");
   assert.equal(body.academicYears.length, 1);
   assert.equal(body.academicYears[0].name, "2026-2027");
   assert.equal(body.academicYears[0].status, "ACTIVE");
+  assert.equal(body.classes.length, 1);
+  assert.equal(body.subjects.length, 1);
+  assert.equal(body.classSubjects.length, 1);
   assert.equal(body.snapshotSequence, "2");
   assert.equal(body.complete, true);
   assert.ok(body.cursor.length > 20);
@@ -171,6 +177,33 @@ test("pull includes authorized campus changes in journal order", async () => {
   assert.equal(body.changes[0].data.campus?.name, "Campus Nord");
 });
 
+test("pull delivers school classes, subjects and class-subject links in journal order", async () => {
+  const classId = "51000000-0000-4000-8000-000000000001";
+  const subjectId = "52000000-0000-4000-8000-000000000001";
+  const yearId = "50000000-0000-4000-8000-000000000001";
+  const createdAt = new Date("2026-12-12T00:00:00.000Z");
+  const rows = [
+    { id:"80000000-0000-4000-8000-000000000031", sequence:7n, entityType:"school_class", entityId:classId, changeVersion:1, metadata:{schoolClass:{id:classId,academicYearId:yearId,campusId:null,name:"6e A",code:"6A",educationStage:"SECONDARY",gradeLevel:"6",capacity:30,syncVersion:1,createdAt:createdAt.toISOString(),updatedAt:createdAt.toISOString()}}, createdAt },
+    { id:"80000000-0000-4000-8000-000000000032", sequence:8n, entityType:"subject", entityId:subjectId, changeVersion:1, metadata:{subject:{id:subjectId,code:"MATH",name:"Mathématiques",syncVersion:1,createdAt:createdAt.toISOString(),updatedAt:createdAt.toISOString()}}, createdAt },
+    { id:"80000000-0000-4000-8000-000000000033", sequence:9n, entityType:"class_subject", entityId:[classId,yearId,subjectId].join(":"), changeVersion:1, metadata:{classSubject:{schoolClassId:classId,academicYearId:yearId,subjectId,syncVersion:1,createdAt:createdAt.toISOString(),updatedAt:createdAt.toISOString()}}, createdAt },
+  ];
+  const f = fixture(rows);
+  const response = await f.handler(request({deviceId}));
+  assert.equal(response.status,200);
+  const body = await response.json() as {changes:Array<{entityType:string;entityId:string;data:Record<string,unknown>}>};
+  assert.deepEqual(body.changes.map(change=>change.entityType),["school_class","subject","class_subject"]);
+  assert.equal((body.changes[0].data.schoolClass as {id:string}).id,classId);
+  assert.equal((body.changes[1].data.subject as {id:string}).id,subjectId);
+  assert.equal((body.changes[2].data.classSubject as {subjectId:string}).subjectId,subjectId);
+});
+test("catalog events remain cursor barriers when their read permission is missing", async () => {
+  const f = fixture([], { classAllowed:false });
+  const response = await f.handler(request({deviceId}));
+  assert.equal(response.status,200);
+  const query = f.queries.find(sql=>sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("NOT ?::boolean"));
+  assert.ok(query?.includes("unsupported.\"entityType\" = 'school_class'"));
+});
 test("campus events remain a cursor barrier for members without campus.read", async () => {
   const f = fixture([], { campusAllowed: false });
   const response = await f.handler(request({ deviceId }));
@@ -180,6 +213,40 @@ test("campus events remain a cursor barrier for members without campus.read", as
 });
 
  
+test("catalog-only snapshot avoids replacing students, campuses, years and the shared cursor", async () => {
+  const f = fixture();
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method:"POST",
+    headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+    body:JSON.stringify({deviceId,catalogOnly:true}),
+  }));
+  assert.equal(response.status,200);
+  const body = await response.json() as {students:unknown[];campuses:unknown[];academicYears:unknown[];classes:unknown[];subjects:unknown[];classSubjects:unknown[];catalogOnly:boolean};
+  assert.deepEqual(body.students,[]);
+  assert.deepEqual(body.campuses,[]);
+  assert.deepEqual(body.academicYears,[]);
+  assert.equal(body.classes.length,1);
+  assert.equal(body.subjects.length,1);
+  assert.equal(body.classSubjects.length,1);
+  assert.equal(body.catalogOnly,true);
+  assert.equal(f.queries.some(sql=>sql.includes('FROM public."Student"')),false);
+  assert.equal(f.queries.some(sql=>sql.includes('FROM public."Campus"')),false);
+  assert.equal(f.queries.some(sql=>sql.includes('FROM public."AcademicYear"')),false);
+});
+test("catalog snapshot reports incomplete when any catalog read permission is missing", async () => {
+  const f = fixture([], { classAllowed: false });
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method:"POST",
+    headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+    body:JSON.stringify({deviceId,catalogOnly:true}),
+  }));
+  assert.equal(response.status,200);
+  const body = await response.json() as { catalogComplete:boolean; classes:unknown[]; subjects:unknown[]; classSubjects:unknown[] };
+  assert.equal(body.catalogComplete,false);
+  assert.deepEqual(body.classes,[]);
+  assert.equal(body.subjects.length,1);
+  assert.deepEqual(body.classSubjects,[]);
+});
 test("pull delivers authorized academic-year changes in journal order", async () => {
   const yearId = "50000000-0000-4000-8000-000000000001";
   const academicYear = { id: yearId, name: "2026-2027", startsOn: "2026-08-01T00:00:00.000Z",

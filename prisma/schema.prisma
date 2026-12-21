@@ -436,6 +436,8 @@ model SchoolClass {
   educationStage String @default("GENERAL") @db.VarChar(30)
   gradeLevel     String @db.VarChar(40)
   capacity       Int?
+  syncVersion    Int      @default(1)
+  deletedAt      DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -446,6 +448,8 @@ model SchoolClass {
   @@unique([organizationId, id, academicYearId])
   @@unique([organizationId, academicYearId, code])
   @@index([organizationId, academicYearId, campusId])
+  @@index([organizationId, updatedAt, id])
+  @@index([organizationId, deletedAt, id])
 }
 
 model StudentEnrollment {
@@ -507,11 +511,15 @@ model Subject {
   organizationId String   @db.Uuid
   code           String   @db.VarChar(32)
   name           String   @db.VarChar(120)
+  syncVersion    Int      @default(1)
+  deletedAt      DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   @@unique([organizationId, id])
   @@unique([organizationId, code])
   @@index([organizationId, name])
+  @@index([organizationId, updatedAt, id])
+  @@index([organizationId, deletedAt, id])
 }
 
 model ClassSubject {
@@ -519,9 +527,14 @@ model ClassSubject {
   schoolClassId  String   @db.Uuid
   academicYearId String   @db.Uuid
   subjectId      String   @db.Uuid
+  syncVersion    Int      @default(1)
+  deletedAt      DateTime?
   createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
   @@id([organizationId, schoolClassId, academicYearId, subjectId])
   @@index([organizationId, subjectId])
+  @@index([organizationId, updatedAt, schoolClassId, academicYearId, subjectId], map: "ClassSubject_organizationId_updatedAt_idx")
+  @@index([organizationId, deletedAt, schoolClassId, academicYearId, subjectId], map: "ClassSubject_organizationId_deletedAt_idx")
 }
 
 model Assessment {
