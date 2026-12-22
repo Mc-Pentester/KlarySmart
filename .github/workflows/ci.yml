@@ -205,3 +205,12 @@ jobs:
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -X -v ON_ERROR_STOP=1 -f tests/student_identification_code_migration.sql
       - name: Check whitespace
         run: git diff --check
+
+  windows-supervisor:
+    name: Windows supervisor lifecycle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PowerShell syntax, mutex, and process shutdown
+        shell: pwsh
+        run: ./tests/windows/sync-worker-supervisor-smoke.ps1
