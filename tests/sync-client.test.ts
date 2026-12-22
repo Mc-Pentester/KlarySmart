@@ -184,6 +184,31 @@ nodeTest("PWA sync applies enrollment snapshot and encrypted local enrollment re
   assert.deepEqual(await client.localEnrollments(), [enrollment]);
 });
 
+nodeTest("PWA sync purges cached enrollment data after read permission revocation", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
+    deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true,
+    academicYearsInitialized: true, catalogInitialized: true, enrollmentsInitialized: true };
+  store.enrollmentRecords.set("53000000-0000-4000-8000-000000000001", {
+    id: "53000000-0000-4000-8000-000000000001", studentId: student.id,
+    academicYearId: "50000000-0000-4000-8000-000000000001",
+    schoolClassId: "51000000-0000-4000-8000-000000000001", status: "ACTIVE", syncVersion: 1,
+    enrolledAt: "2026-08-01T00:00:00.000Z", withdrawnAt: null,
+    createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z",
+  });
+  const fetcher = async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/push")) return response({ accepted: 0, operations: [] }, 202);
+    if (String(input).endsWith("/pull")) return response({
+      changes: [], nextCursor: "cursor-1", hasMore: false, enrollmentsReadable: false,
+    });
+    throw new Error("Unexpected endpoint");
+  };
+  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(new EmptyQueue()));
+  await client.syncOnce();
+  assert.deepEqual(await client.localEnrollments(), []);
+  assert.equal(store.value?.enrollmentsInitialized, false);
+});
+
 nodeTest("PWA sync retries a permission-gated enrollment snapshot without moving the main cursor", async () => {
   const store = new MemoryStore();
   const enrollment: LocalEnrollment = {
