@@ -116,6 +116,18 @@ export function OfflineEnrollmentManager() {
     } finally { setSaving(false); }
   }
 
+  async function resolveConflict(enrollmentId:string) {
+    if(!client||!isOnline)return;
+    setSaving(true);setError("");setNotice("");
+    try {
+      await client.resolveEnrollmentConflict(enrollmentId);
+      setNotice("Copie locale rechargée depuis le serveur; les opérations rejetées ont été écartées.");
+      await refresh(client);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Impossible de recharger l'inscription depuis le serveur.");
+    } finally { setSaving(false); }
+  }
+
   async function withdraw(enrollmentId: string) {
     if (!client) return;
     setSaving(true); setError(""); setNotice("");
@@ -167,9 +179,11 @@ export function OfflineEnrollmentManager() {
                 <td>{year?.name ?? "Année inconnue"}</td>
                 <td>{enrollment.status === "ACTIVE" ? "Active" : "Retirée"}</td>
                 <td>{syncLabel(enrollment.syncState)}</td>
-                <td>{enrollment.status === "ACTIVE" && enrollment.syncState !== "CONFLICT"
-                  ? <button type="button" className="text-button" disabled={saving} onClick={() => void withdraw(enrollment.id)}>Mettre le retrait en attente</button>
-                  : "—"}</td>
+                <td>{enrollment.syncState === "CONFLICT"
+                  ? <button type="button" className="text-button" disabled={saving || !isOnline} onClick={() => void resolveConflict(enrollment.id)}>Recharger depuis le serveur</button>
+                  : enrollment.status === "ACTIVE"
+                    ? <button type="button" className="text-button" disabled={saving} onClick={() => void withdraw(enrollment.id)}>Mettre le retrait en attente</button>
+                    : "—"}</td>
               </tr>;
             })}
           </tbody>
