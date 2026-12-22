@@ -49,7 +49,6 @@ class MemoryStore implements SyncClientStore {
       } else if (change.entityType === "student_enrollment") {
         const current = this.enrollmentRecords.get(change.entityId);
         if (current && current.syncVersion > change.changeVersion) continue;
-        if (current && current.syncVersion === change.changeVersion) { if(current.syncState==="PENDING")this.enrollmentRecords.set(change.entityId,{...current,syncState:"SYNCED"}); continue; }
         if (change.data.tombstone) this.enrollmentRecords.delete(change.entityId);
         else if (change.data.enrollment) this.enrollmentRecords.set(change.entityId,{...change.data.enrollment,syncState:"SYNCED"});
         else throw new Error("Invalid enrollment change");
