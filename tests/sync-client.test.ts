@@ -21,7 +21,9 @@ class MemoryStore implements SyncClientStore {
   async campuses() { return [...this.campusRecords.values()]; }
   async academicYears() { return [...this.academicYearRecords.values()]; }
   async enrollments() { return [...this.enrollmentRecords.values()]; }
-  async applyEnrollmentSnapshot(rows:LocalEnrollment[],complete:boolean) { this.enrollmentRecords=new Map(rows.map(row=>[row.id,row])); this.value={...this.value!,enrollmentsInitialized:complete}; }
+  async upsertEnrollment(row:LocalEnrollment) { this.enrollmentRecords.set(row.id,row); }
+  async setEnrollmentSyncState(id:string,syncState:"SYNCED"|"CONFLICT") { const row=this.enrollmentRecords.get(id); if(row)this.enrollmentRecords.set(id,{...row,syncState}); }
+  async applyEnrollmentSnapshot(rows:LocalEnrollment[],complete:boolean) { this.enrollmentRecords=new Map(rows.map(row=>[row.id,{...row,syncState:"SYNCED"}])); this.value={...this.value!,enrollmentsInitialized:complete}; }
   async catalog() { return { classes:[...this.classRecords.values()], subjects:[...this.subjectRecords.values()], classSubjects:[...this.classSubjectRecords.values()] }; }
   async applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[],catalogComplete = true) { this.classRecords=new Map(classes.map(x=>[x.id,x]));this.subjectRecords=new Map(subjects.map(x=>[x.id,x]));this.classSubjectRecords=new Map(classSubjects.map(x=>[[x.schoolClassId,x.academicYearId,x.subjectId].join(":"),x]));this.value={...this.value!,catalogInitialized:catalogComplete}; }
   async upsertStudent(row: LocalStudent) { this.records.set(row.id, row); }
@@ -32,7 +34,7 @@ class MemoryStore implements SyncClientStore {
     this.campusRecords = new Map(campuses.map(row => [row.id, row]));
     this.academicYearRecords = new Map(academicYears.map(row => [row.id, row]));
     this.classRecords = new Map(classes.map(row => [row.id,row])); this.subjectRecords = new Map(subjects.map(row => [row.id,row])); this.classSubjectRecords = new Map(classSubjects.map(row => [[row.schoolClassId,row.academicYearId,row.subjectId].join(":"),row]));
-    this.enrollmentRecords = new Map(enrollments.map(row => [row.id,row]));
+    this.enrollmentRecords = new Map(enrollments.map(row => [row.id,{...row,syncState:"SYNCED"}]));
     this.value = { ...this.value!, cursor, initialized: true, academicYearsInitialized: true, catalogInitialized:catalogComplete };
   }
   async applyAcademicYearSnapshot(years: LocalAcademicYear[]) {
@@ -46,9 +48,10 @@ class MemoryStore implements SyncClientStore {
       } else if (change.entityType === "class_subject") { const key=change.entityId; if(change.data.tombstone)this.classSubjectRecords.delete(key); else if(change.data.classSubject)this.classSubjectRecords.set(key,change.data.classSubject); else throw new Error("Invalid class subject change");
       } else if (change.entityType === "student_enrollment") {
         const current = this.enrollmentRecords.get(change.entityId);
-        if (current && current.syncVersion >= change.changeVersion) continue;
+        if (current && current.syncVersion > change.changeVersion) continue;
+        if (current && current.syncVersion === change.changeVersion) { if(current.syncState==="PENDING")this.enrollmentRecords.set(change.entityId,{...current,syncState:"SYNCED"}); continue; }
         if (change.data.tombstone) this.enrollmentRecords.delete(change.entityId);
-        else if (change.data.enrollment) this.enrollmentRecords.set(change.entityId,change.data.enrollment);
+        else if (change.data.enrollment) this.enrollmentRecords.set(change.entityId,{...change.data.enrollment,syncState:"SYNCED"});
         else throw new Error("Invalid enrollment change");
       } else if (change.entityType === "academic_year") {
         const current = this.academicYearRecords.get(change.entityId);
