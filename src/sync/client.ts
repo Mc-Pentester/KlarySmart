@@ -681,6 +681,10 @@ export class PwaSyncClient {
   async isInitialized(): Promise<boolean> {
     return !!(await this.store.state())?.initialized;
   }
+  async isEnrollmentReady(): Promise<boolean> {
+    const state=await this.store.state();
+    return !!state?.initialized && state.enrollmentsInitialized === true;
+  }
   async enqueueStudentMutation(student: LocalStudent, operationKind: "CREATE" | "UPDATE"): Promise<void> {
     if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
     const state = await this.store.state();
