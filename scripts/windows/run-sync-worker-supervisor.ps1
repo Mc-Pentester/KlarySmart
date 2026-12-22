@@ -82,7 +82,7 @@ function Stop-WorkerProcessTree {
 Write-SupervisorLog "Superviseur démarré. Projet=$ProjectRoot; Node=$Node"
 
 # Un mutex nommé empêche deux superviseurs de lancer le même worker dans la session Windows.
-$SupervisorMutex = [System.Threading.Mutex]::new($false, "Local\KlarySmart.SyncWorkerSupervisor")
+$SupervisorMutex = [System.Threading.Mutex]::new($false, "Global\KlarySmart.SyncWorkerSupervisor")
 $MutexAcquired = $false
 $script:WorkerProcess = $null
 
