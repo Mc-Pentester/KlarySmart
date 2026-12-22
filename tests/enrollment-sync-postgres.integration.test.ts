@@ -182,6 +182,9 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
     const offlinePayload = { studentId, schoolClassId: classId };
     const offlineIdempotencyKey = randomUUID();
     const offlinePayloadHash = createHash("sha256").update(JSON.stringify(offlinePayload)).digest("hex");
+    const offlineWithdrawalPayload = { status: "WITHDRAWN" };
+    const offlineWithdrawalKey = randomUUID();
+    const offlineWithdrawalHash = createHash("sha256").update(JSON.stringify(offlineWithdrawalPayload)).digest("hex");
     await admin.$executeRaw`
       INSERT INTO public."SyncInboxOperation"
         ("id","organizationId","deviceId","idempotencyKey","aggregateType","aggregateId","sequence","baseVersion","operationKind","payloadHash","payload","status")
@@ -189,21 +192,29 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
         'student_enrollment',${offlineEnrollmentId}::uuid,1,0,'CREATE',${offlinePayloadHash},
         ${JSON.stringify(offlinePayload)}::jsonb,'PENDING'::"SyncOperationStatus")
     `;
-    assert.deepEqual(await processSyncInboxBatch(database, organizationId, 1), { processed: 1, applied: 1, failed: 0 });
+    await admin.$executeRaw`
+      INSERT INTO public."SyncInboxOperation"
+        ("id","organizationId","deviceId","idempotencyKey","aggregateType","aggregateId","sequence","baseVersion","operationKind","payloadHash","payload","status")
+      VALUES (${randomUUID()}::uuid,${organizationId}::uuid,${deviceA}::uuid,${offlineWithdrawalKey},
+        'student_enrollment',${offlineEnrollmentId}::uuid,2,1,'UPDATE',${offlineWithdrawalHash},
+        ${JSON.stringify(offlineWithdrawalPayload)}::jsonb,'PENDING'::"SyncOperationStatus")
+    `;
+    assert.deepEqual(await processSyncInboxBatch(database, organizationId, 2), { processed: 2, applied: 2, failed: 0 });
     const offlineRows = await admin.$queryRaw<Array<{ status: string; syncVersion: number }>>`
       SELECT "status"::text AS "status","syncVersion" FROM public."StudentEnrollment"
       WHERE "organizationId"=${organizationId}::uuid AND "id"=${offlineEnrollmentId}::uuid
     `;
-    assert.equal(offlineRows[0]?.status, "ACTIVE");
-    assert.equal(offlineRows[0]?.syncVersion, 1);
+    assert.equal(offlineRows[0]?.status, "WITHDRAWN");
+    assert.equal(offlineRows[0]?.syncVersion, 2);
     const offlineJournal = await admin.$queryRaw<Array<{ sequence: bigint; changeVersion: number }>>`
       SELECT "sequence","changeVersion" FROM public."SyncChange"
       WHERE "organizationId"=${organizationId}::uuid AND "entityType"='student_enrollment'
-        AND "entityId"=${offlineEnrollmentId}
+        AND "entityId"=${offlineEnrollmentId} ORDER BY "sequence"
     `;
-    assert.equal(offlineJournal.length, 1);
+    assert.equal(offlineJournal.length, 2);
     assert.ok(offlineJournal[0].sequence > 0n);
-    assert.equal(offlineJournal[0].changeVersion, 1);
+    assert.ok(offlineJournal[1].sequence > offlineJournal[0].sequence);
+    assert.deepEqual(offlineJournal.map(row=>row.changeVersion),[1,2]);
   } finally {
     await admin.$executeRaw`DELETE FROM public."MembershipRole" WHERE "organizationId"=${organizationId}::uuid`;
     await admin.$executeRaw`DELETE FROM public."RolePermission" WHERE "roleId" IN (${roleA}::uuid,${roleDenied}::uuid)`;
