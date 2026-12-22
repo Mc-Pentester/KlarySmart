@@ -200,6 +200,52 @@ test("pull delivers school classes, subjects and class-subject links in journal 
   assert.equal((body.changes[1].data.subject as {id:string}).id,subjectId);
   assert.equal((body.changes[2].data.classSubject as {subjectId:string}).subjectId,subjectId);
 });
+test("pull delivers authorized enrollment changes in journal order", async () => {
+  const enrollmentId = "53000000-0000-4000-8000-000000000001";
+  const enrollment = {
+    id: enrollmentId,
+    studentId: "60000000-0000-4000-8000-000000000001",
+    academicYearId: "50000000-0000-4000-8000-000000000001",
+    schoolClassId: "51000000-0000-4000-8000-000000000001",
+    status: "WITHDRAWN",
+    syncVersion: 2,
+    enrolledAt: "2026-08-01T00:00:00.000Z",
+    withdrawnAt: "2026-12-12T00:00:00.000Z",
+    createdAt: "2026-08-01T00:00:00.000Z",
+    updatedAt: "2026-12-12T00:00:00.000Z",
+  };
+  const f = fixture([{
+    id: "80000000-0000-4000-8000-000000000041", sequence: 12n,
+    entityType: "student_enrollment", entityId: enrollmentId, changeVersion: 2,
+    metadata: { enrollment }, createdAt: new Date("2026-12-12T00:00:01.000Z"),
+  }]);
+  const response = await f.handler(request({ deviceId }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { changes: Array<{ entityType: string; entityId: string; changeVersion: number; data: { enrollment?: { status: string } } }> };
+  assert.equal(body.changes.length, 1);
+  assert.equal(body.changes[0].entityType, "student_enrollment");
+  assert.equal(body.changes[0].entityId, enrollmentId);
+  assert.equal(body.changes[0].changeVersion, 2);
+  assert.equal(body.changes[0].data.enrollment?.status, "WITHDRAWN");
+  const query = f.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("change.\"entityType\" = 'student_enrollment'"));
+});
+
+test("enrollment changes remain cursor barriers without enrollment.read", async () => {
+  const f = fixture([{
+    id: "80000000-0000-4000-8000-000000000042", sequence: 13n,
+    entityType: "student_enrollment", entityId: "53000000-0000-4000-8000-000000000001",
+    changeVersion: 1, metadata: { enrollment: {} }, createdAt: new Date("2026-12-12T00:00:01.000Z"),
+  }], { enrollmentAllowed: false });
+  const response = await f.handler(request({ deviceId }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { changes: Array<{ entityType: string }> };
+  assert.deepEqual(body.changes, []);
+  const query = f.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("NOT ?::boolean"));
+  assert.ok(query?.includes("unsupported.\"entityType\" = 'student_enrollment'"));
+});
+
 test("catalog events remain cursor barriers when their read permission is missing", async () => {
   const f = fixture([], { classAllowed:false });
   const response = await f.handler(request({deviceId}));
