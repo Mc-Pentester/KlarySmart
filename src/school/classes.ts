@@ -3,6 +3,7 @@ import type { AuthHttpService } from "../auth/http.js";
 import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute, type TenantTransaction } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
 import { recordCatalogChange } from "../sync/catalog-journal.js";
+import { recordEnrollmentChange, type EnrollmentSyncRow } from "../sync/enrollment-journal.js";
 
 type Obj=Record<string,unknown>;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -215,20 +216,37 @@ const assignStudent:TenantRoute=async(r,c,tx)=>{
   if(previous[0].schoolClassId===cls.id)return json(409,{error:"L’élève est déjà inscrit dans cette classe."});
  }
  if(cls.capacity!==null&&cls.enrolledCount>=cls.capacity)return json(409,{error:"La capacité maximale de cette classe est atteinte."});
- if(b.replaceEnrollmentId)await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='WITHDRAWN',"withdrawnAt"=now(),"updatedAt"=now() WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'`;
- const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."StudentEnrollment" ("id","organizationId","studentId","academicYearId","schoolClassId") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${b.studentId}::uuid,${cls.academicYearId}::uuid,${cls.id}::uuid) ON CONFLICT DO NOTHING RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","enrolledAt"`;
+ let replacedEnrollment: EnrollmentSyncRow | null = null;
+ if(b.replaceEnrollmentId){
+  const withdrawn=await tx.$queryRaw<EnrollmentSyncRow[]> `UPDATE public."StudentEnrollment"
+   SET "status"='WITHDRAWN',"withdrawnAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
+   WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'
+   RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","syncVersion","deletedAt","enrolledAt","withdrawnAt","createdAt","updatedAt"`;
+  replacedEnrollment=withdrawn[0]??null;
+ }
+ const rows=await tx.$queryRaw<EnrollmentSyncRow[]> `INSERT INTO public."StudentEnrollment" ("id","organizationId","studentId","academicYearId","schoolClassId")
+  VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${b.studentId}::uuid,${cls.academicYearId}::uuid,${cls.id}::uuid)
+  ON CONFLICT DO NOTHING
+  RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","syncVersion","deletedAt","enrolledAt","withdrawnAt","createdAt","updatedAt"`;
  if(!rows.length){
-  if(b.replaceEnrollmentId)await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='ACTIVE',"withdrawnAt"=NULL,"updatedAt"=now() WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "studentId"=${b.studentId}::uuid AND "status"='WITHDRAWN'`;
+  if(replacedEnrollment)await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='ACTIVE',"withdrawnAt"=NULL,"syncVersion"="syncVersion"-1,"updatedAt"=now() WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "studentId"=${b.studentId}::uuid AND "status"='WITHDRAWN'`;
   return json(409,{error:"Cet élève possède déjà une affectation active pour cette année scolaire."});
  }
+ if(replacedEnrollment)await recordEnrollmentChange(tx,c.organizationId,replacedEnrollment);
+ await recordEnrollmentChange(tx,c.organizationId,rows[0]);
  return json(201,{enrollment:rows[0],replacedEnrollmentId:b.replaceEnrollmentId??null});
 };
 const withdrawEnrollment:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const id=idFrom(r,"enrollments");if(!id)return json(400,{error:"Affectation invalide."});
  const b=await body(r);if(!b||Object.keys(b).length!==1||b.status!=="WITHDRAWN")return json(400,{error:"Retrait explicite requis."});
- const rows=await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='WITHDRAWN',"withdrawnAt"=now(),"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","withdrawnAt"`;
- return rows.length?json(200,{enrollment:rows[0]}):json(404,{error:"Affectation active introuvable."});
+ const rows=await tx.$queryRaw<EnrollmentSyncRow[]> `UPDATE public."StudentEnrollment"
+  SET "status"='WITHDRAWN',"withdrawnAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
+  WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'
+  RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","syncVersion","deletedAt","enrolledAt","withdrawnAt","createdAt","updatedAt"`;
+ if(!rows.length)return json(404,{error:"Affectation active introuvable."});
+ await recordEnrollmentChange(tx,c.organizationId,rows[0]);
+ return json(200,{enrollment:rows[0]});
 };
 export function createClassRouteHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){
  const protect=(permission:string,route:TenantRoute)=>createTenantContextMiddleware(auth,database,requirePermissions([permission],route));
