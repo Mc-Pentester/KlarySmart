@@ -148,6 +148,30 @@ const updateClass:TenantRoute=async(r,c,tx)=>{
  await recordCatalogChange(tx,c.organizationId,"school_class",String(schoolClass.id),Number(schoolClass.syncVersion),{...schoolClass});
  return json(200,{schoolClass});
 };
+const deleteClass:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="DELETE")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const id=idFrom(r,"classes");if(!id)return json(400,{error:"Identifiant de classe invalide."});
+ const locked=await tx.$queryRaw<Array<{id:string;syncVersion:number;deletedAt:Date|null}>> `
+ SELECT "id","syncVersion","deletedAt" FROM public."SchoolClass"
+ WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid FOR UPDATE`;
+ if(!locked.length||locked[0].deletedAt)return json(404,{error:"Classe active introuvable."});
+ const refs=await tx.$queryRaw<Array<{enrollments:number;assessments:number;links:number}>> `
+ SELECT
+ (SELECT count(*)::int FROM public."StudentEnrollment" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${id}::uuid) AS "enrollments",
+ (SELECT count(*)::int FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${id}::uuid) AS "assessments",
+ (SELECT count(*)::int FROM public."ClassSubject" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${id}::uuid AND "deletedAt" IS NULL) AS "links"`;
+ const ref=refs[0];
+ if(!ref||ref.enrollments>0||ref.assessments>0||ref.links>0)return json(409,{error:"Suppression impossible : retirez d’abord les inscriptions, évaluations et matières associées. L’historique scolaire est conservé."});
+ const rows=await tx.$queryRaw<Array<{id:string;syncVersion:number;deletedAt:Date;updatedAt:Date}>> `
+ UPDATE public."SchoolClass" SET "deletedAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
+ WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "deletedAt" IS NULL
+ RETURNING "id","syncVersion","deletedAt","updatedAt"`;
+ if(!rows.length)return json(404,{error:"Classe active introuvable."});
+ const tombstone=rows[0];
+ await recordCatalogChange(tx,c.organizationId,"school_class",tombstone.id,tombstone.syncVersion,{...tombstone});
+ await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'school_class.deleted','SchoolClass',${tombstone.id}::uuid,jsonb_build_object('syncVersion',${tombstone.syncVersion}))`;
+ return json(200,{deleted:true,schoolClass:tombstone});
+};
 const listEnrollments:TenantRoute=async(r,c,tx)=>{
  const params=new URL(r.url).searchParams;const classId=params.get("classId"),studentId=params.get("studentId");if(classId&&!UUID.test(classId))return json(400,{error:"Classe invalide."});if(studentId&&!UUID.test(studentId))return json(400,{error:"Élève invalide."});
  const pageRaw=Number(params.get("page")??"1"),limitRaw=Number(params.get("limit")??"20");
@@ -181,7 +205,7 @@ const assignStudent:TenantRoute=async(r,c,tx)=>{
  const classes=await tx.$queryRaw<Array<{id:string;academicYearId:string;capacity:number|null;enrolledCount:number}>> `
  SELECT cl."id",cl."academicYearId",cl."capacity",(SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE' AND (${b.replaceEnrollmentId??null}::uuid IS NULL OR e."id"<>${b.replaceEnrollmentId??null}::uuid)) AS "enrolledCount"
  FROM public."SchoolClass" cl JOIN public."AcademicYear" ay ON ay."organizationId"=cl."organizationId" AND ay."id"=cl."academicYearId"
- WHERE cl."id"=${b.schoolClassId}::uuid AND cl."organizationId"=${c.organizationId}::uuid AND ay."status"='ACTIVE' FOR UPDATE OF cl`;
+ WHERE cl."id"=${b.schoolClassId}::uuid AND cl."organizationId"=${c.organizationId}::uuid AND cl."deletedAt" IS NULL AND ay."status"='ACTIVE' FOR UPDATE OF cl`;
  if(!classes.length)return json(404,{error:"Classe ou année scolaire active introuvable."});
  const cls=classes[0];
  if(b.replaceEnrollmentId){
@@ -210,7 +234,7 @@ export function createClassRouteHandlers(auth:Pick<AuthHttpService,"authenticate
  const protect=(permission:string,route:TenantRoute)=>createTenantContextMiddleware(auth,database,requirePermissions([permission],route));
  return {
   yearsList:protect("academic_year.read",listYears),yearCreate:protect("academic_year.create",createYear),yearClose:protect("academic_year.close",closeYear),
-  classesList:protect("class.read",listClasses),classCreate:protect("class.create",createClass),classUpdate:protect("class.update",updateClass),
+  classesList:protect("class.read",listClasses),classCreate:protect("class.create",createClass),classUpdate:protect("class.update",updateClass),classDelete:protect("class.delete",deleteClass),
   enrollmentsList:protect("enrollment.read",listEnrollments),enrollmentCreate:protect("enrollment.create",assignStudent),enrollmentWithdraw:protect("enrollment.withdraw",withdrawEnrollment),
  };
 }

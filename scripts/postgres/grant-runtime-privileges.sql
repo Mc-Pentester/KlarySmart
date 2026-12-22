@@ -73,6 +73,9 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."AttendanceRecord" TO klarysmart_ru
 -- Publication and score invariants are additionally enforced by PostgreSQL triggers.
 GRANT SELECT, INSERT, UPDATE ON TABLE public."Subject" TO klarysmart_runtime;
 GRANT SELECT, INSERT, DELETE ON TABLE public."ClassSubject" TO klarysmart_runtime;
+-- Column-scoped UPDATE is required for SELECT ... FOR UPDATE and catalog tombstone/relink writes.
+-- Keep the runtime role from modifying the association identity or tenant ownership.
+GRANT UPDATE ("deletedAt", "syncVersion", "updatedAt") ON TABLE public."ClassSubject" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."Assessment" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."Grade" TO klarysmart_runtime;
 

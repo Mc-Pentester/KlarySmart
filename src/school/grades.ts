@@ -33,6 +33,43 @@ const subjectCreate:TenantRoute=async(r,c,tx)=>{
  await recordCatalogChange(tx,c.organizationId,"subject",String(subject.id),Number(subject.syncVersion),{...subject});
  return json(201,{subject});
 };
+const subjectDelete:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="DELETE")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const id=pathId(r,"subjects");if(!id)return json(400,{error:"Identifiant de matière invalide."});
+ const locked=await tx.$queryRaw<Array<{id:string;syncVersion:number;deletedAt:Date|null}>> `
+ SELECT "id","syncVersion","deletedAt" FROM public."Subject" WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid FOR UPDATE`;
+ if(!locked.length||locked[0].deletedAt)return json(404,{error:"Matière active introuvable."});
+ const refs=await tx.$queryRaw<Array<{links:number;assessments:number}>> `
+ SELECT (SELECT count(*)::int FROM public."ClassSubject" WHERE "organizationId"=${c.organizationId}::uuid AND "subjectId"=${id}::uuid AND "deletedAt" IS NULL) AS "links",
+ (SELECT count(*)::int FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "subjectId"=${id}::uuid) AS "assessments"`;
+ if(!refs[0]||refs[0].links>0||refs[0].assessments>0)return json(409,{error:"Suppression impossible : cette matière est encore affectée à une classe ou utilisée dans une évaluation."});
+ const rows=await tx.$queryRaw<Array<{id:string;syncVersion:number;deletedAt:Date;updatedAt:Date}>> `
+ UPDATE public."Subject" SET "deletedAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
+ WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "deletedAt" IS NULL
+ RETURNING "id","syncVersion","deletedAt","updatedAt"`;
+ if(!rows.length)return json(404,{error:"Matière active introuvable."});
+ const tombstone=rows[0];await recordCatalogChange(tx,c.organizationId,"subject",tombstone.id,tombstone.syncVersion,{...tombstone});
+ await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'subject.deleted','Subject',${tombstone.id}::uuid,jsonb_build_object('syncVersion',${tombstone.syncVersion}))`;
+ return json(200,{deleted:true,subject:tombstone});
+};
+const classSubjectDelete:TenantRoute=async(r,c,tx)=>{
+ if(r.method!=="DELETE")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
+ const b=await body(r);if(!b||Object.keys(b).sort().join(",")!=="academicYearId,classId,subjectId"||typeof b.classId!=="string"||!UUID.test(b.classId)||typeof b.academicYearId!=="string"||!UUID.test(b.academicYearId)||typeof b.subjectId!=="string"||!UUID.test(b.subjectId))return json(400,{error:"Affectation de matière invalide."});
+ const locked=await tx.$queryRaw<Array<{syncVersion:number;deletedAt:Date|null}>> `
+ SELECT "syncVersion","deletedAt" FROM public."ClassSubject" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid FOR UPDATE`;
+ if(!locked.length||locked[0].deletedAt)return json(404,{error:"Affectation active introuvable."});
+ const used=await tx.$queryRaw<Array<{count:number}>> `SELECT count(*)::int AS "count" FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid`;
+ if((used[0]?.count??0)>0)return json(409,{error:"Cette matière ne peut pas être retirée : elle est utilisée dans une évaluation."});
+ const rows=await tx.$queryRaw<Array<{schoolClassId:string;academicYearId:string;subjectId:string;syncVersion:number;deletedAt:Date;updatedAt:Date}>> `
+ UPDATE public."ClassSubject" SET "deletedAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
+ WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid AND "deletedAt" IS NULL
+ RETURNING "schoolClassId","academicYearId","subjectId","syncVersion","deletedAt","updatedAt"`;
+ if(!rows.length)return json(404,{error:"Affectation active introuvable."});
+ const tombstone=rows[0],entityId=[tombstone.schoolClassId,tombstone.academicYearId,tombstone.subjectId].join(":");
+ await recordCatalogChange(tx,c.organizationId,"class_subject",entityId,tombstone.syncVersion,{...tombstone});
+ await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'class_subject.deleted','ClassSubject',${entityId},jsonb_build_object('schoolClassId',${tombstone.schoolClassId},'academicYearId',${tombstone.academicYearId},'subjectId',${tombstone.subjectId},'syncVersion',${tombstone.syncVersion}))`;
+ return json(200,{deleted:true,classSubject:tombstone});
+};
 const assessmentList:TenantRoute=async(r,c,tx)=>{
  const p=new URL(r.url).searchParams,classId=p.get("classId"),yearId=p.get("academicYearId"),period=p.get("period");
  if(!classId||!UUID.test(classId)||!yearId||!UUID.test(yearId)|| (period!==null&&(period.trim().length<1||period.length>40)))return json(400,{error:"Classe et année scolaire valides obligatoires."});
@@ -50,9 +87,9 @@ const assessmentCreate:TenantRoute=async(r,c,tx)=>{
  if(!b||Object.keys(b).sort().join(",")!==keys.sort().join(",")||typeof b.classId!=="string"||!UUID.test(b.classId)||typeof b.academicYearId!=="string"||!UUID.test(b.academicYearId)||typeof b.subjectId!=="string"||!UUID.test(b.subjectId)||typeof b.title!=="string"||typeof b.assessmentType!=="string"||typeof b.period!=="string"||!date(b.heldOn))return json(400,{error:"Données d’évaluation invalides."});
  const title=b.title.trim(),type=b.assessmentType.trim(),period=b.period.trim(),max=Number(b.maxPoints),coef=Number(b.coefficient);
  if(title.length<2||title.length>160||type.length<1||type.length>40||period.length<1||period.length>40||!Number.isFinite(max)||max<=0||max>10000||!Number.isFinite(coef)||coef<=0||coef>100)return json(400,{error:"Titre, période, barème ou coefficient invalide."});
- const classRows=await tx.$queryRaw<Array<{id:string}>> `SELECT cl."id" FROM public."SchoolClass" cl JOIN public."AcademicYear" ay ON ay."organizationId"=cl."organizationId" AND ay."id"=cl."academicYearId" WHERE cl."organizationId"=${c.organizationId}::uuid AND cl."id"=${b.classId}::uuid AND cl."academicYearId"=${b.academicYearId}::uuid AND ay."status"='ACTIVE' FOR SHARE OF cl`;
+ const classRows=await tx.$queryRaw<Array<{id:string}>> `SELECT cl."id" FROM public."SchoolClass" cl JOIN public."AcademicYear" ay ON ay."organizationId"=cl."organizationId" AND ay."id"=cl."academicYearId" WHERE cl."organizationId"=${c.organizationId}::uuid AND cl."id"=${b.classId}::uuid AND cl."academicYearId"=${b.academicYearId}::uuid AND cl."deletedAt" IS NULL AND ay."status"='ACTIVE' FOR SHARE OF cl`;
  if(!classRows.length)return json(404,{error:"Classe ou année scolaire active introuvable."});
- const linked=await tx.$queryRaw<Array<{id:string}>> `SELECT "subjectId" AS "id" FROM public."ClassSubject" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "subjectId"=${b.subjectId}::uuid`;
+ const linked=await tx.$queryRaw<Array<{id:string}>> `SELECT cs."subjectId" AS "id" FROM public."ClassSubject" cs JOIN public."Subject" s ON s."organizationId"=cs."organizationId" AND s."id"=cs."subjectId" WHERE cs."organizationId"=${c.organizationId}::uuid AND cs."schoolClassId"=${b.classId}::uuid AND cs."academicYearId"=${b.academicYearId}::uuid AND cs."subjectId"=${b.subjectId}::uuid AND cs."deletedAt" IS NULL AND s."deletedAt" IS NULL FOR SHARE OF cs,s`;
  if(!linked.length)return json(409,{error:"Cette matière n’est pas affectée à la classe pour cette année scolaire."});
  const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."Assessment" ("id","organizationId","schoolClassId","academicYearId","subjectId","title","assessmentType","period","heldOn","maxPoints","coefficient","createdByUserId")
  VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${b.classId}::uuid,${b.academicYearId}::uuid,${b.subjectId}::uuid,${title},${type},${period},${b.heldOn}::date,${max},${coef},${c.userId}::uuid)
@@ -132,8 +169,8 @@ const classSubjectsList:TenantRoute=async(r,c,tx)=>{
 const classSubjectAssign:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const b=await body(r);if(!b||Object.keys(b).sort().join(",")!=="academicYearId,classId,subjectId"||typeof b.classId!=="string"||!UUID.test(b.classId)||typeof b.academicYearId!=="string"||!UUID.test(b.academicYearId)||typeof b.subjectId!=="string"||!UUID.test(b.subjectId))return json(400,{error:"Affectation de matière invalide."});
- const cls=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."SchoolClass" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "deletedAt" IS NULL`;
- const subject=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Subject" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.subjectId}::uuid AND "deletedAt" IS NULL`;
+ const cls=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."SchoolClass" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.classId}::uuid AND "academicYearId"=${b.academicYearId}::uuid AND "deletedAt" IS NULL FOR SHARE`;
+ const subject=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Subject" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${b.subjectId}::uuid AND "deletedAt" IS NULL FOR SHARE`;
  if(!cls.length||!subject.length)return json(404,{error:"Classe, année ou matière introuvable dans cet établissement."});
  const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."ClassSubject" AS existing ("organizationId","schoolClassId","academicYearId","subjectId") VALUES (${c.organizationId}::uuid,${b.classId}::uuid,${b.academicYearId}::uuid,${b.subjectId}::uuid) ON CONFLICT ("organizationId","schoolClassId","academicYearId","subjectId") DO UPDATE SET "deletedAt"=NULL,"syncVersion"=existing."syncVersion"+1,"updatedAt"=now() WHERE existing."deletedAt" IS NOT NULL RETURNING "organizationId","schoolClassId","academicYearId","subjectId","syncVersion","createdAt","updatedAt"`;
  const created=rows.length===1;
@@ -150,5 +187,5 @@ export function createGradeRouteHandlers(auth:Pick<AuthHttpService,"authenticate
   const permission=existing[0]?.count>0?"grade.update":"grade.create";
   return requirePermissions([permission],gradesSave)(r,c,tx);
  };
- return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),classSubjectsList:protect("subject.read",classSubjectsList),classSubjectAssign:protect("subject.update",classSubjectAssign),assessmentsList:protect("assessment.read",assessmentList),averagesList:protect("grade.read",averagesList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:createTenantContextMiddleware(auth,database,gradesSaveAuthorized),publish:protect("grade.publish",publish)};
+ return {subjectsList:protect("subject.read",subjectsList),subjectCreate:protect("subject.create",subjectCreate),subjectDelete:protect("subject.delete",subjectDelete),classSubjectsList:protect("subject.read",classSubjectsList),classSubjectAssign:protect("subject.update",classSubjectAssign),classSubjectDelete:protect("class_subject.delete",classSubjectDelete),assessmentsList:protect("assessment.read",assessmentList),averagesList:protect("grade.read",averagesList),assessmentCreate:protect("assessment.create",assessmentCreate),gradesList:protect("grade.read",gradesList),gradesSave:createTenantContextMiddleware(auth,database,gradesSaveAuthorized),publish:protect("grade.publish",publish)};
 }

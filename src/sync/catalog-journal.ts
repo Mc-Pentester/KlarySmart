@@ -15,7 +15,10 @@ export async function recordCatalogChange(
   }
   const operationId = randomUUID();
   const payloadKey = entityType === "school_class" ? "schoolClass" : entityType === "class_subject" ? "classSubject" : "subject";
-  const payload = { [payloadKey]: data };
+  const deletedAt = data.deletedAt;
+  const payload = deletedAt !== null && deletedAt !== undefined
+    ? { tombstone: { id: entityId, version: changeVersion, deletedAt: deletedAt instanceof Date ? deletedAt.toISOString() : String(deletedAt) } }
+    : { [payloadKey]: data };
   const payloadHash = createHash("sha256").update(JSON.stringify({ entityType, entityId, changeVersion, payload })).digest("hex");
   await tx.$executeRaw!`
     INSERT INTO public."SyncOperation" ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","receivedAt","completedAt")

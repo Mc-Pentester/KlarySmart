@@ -114,6 +114,13 @@ jobs:
         run: npm run build
       - name: Run authentication unit tests
         run: npm run test:auth
+      - name: Run catalog soft-delete route tests
+        run: npx tsx --test tests/catalog-soft-delete.test.ts
+      - name: Run catalog soft-delete PostgreSQL integration test
+        run: npx tsx --test tests/catalog-soft-delete-postgres.integration.test.ts
+        env:
+          DATABASE_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
+          CATALOG_SOFT_DELETE_POSTGRES_INTEGRATION: "1"
       - name: Run architecture contract tests
         run: python -m unittest discover -s tests -v
       - name: Verify PostgreSQL tenant isolation and authorization
