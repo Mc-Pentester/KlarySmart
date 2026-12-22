@@ -282,6 +282,35 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }
     return result;
   }
+  async upsertEnrollment(enrollment:LocalEnrollment):Promise<void> {
+    const normalized = normalizeEnrollment(enrollment);
+    if (!normalized) throw new Error("Dossier d’inscription local invalide.");
+    const context = contextForEnrollment(normalized);
+    const row:StoredEnrollment = {
+      id: normalized.id, version: normalized.syncVersion, context,
+      payload: await this.cipher.encrypt(normalized as unknown as Record<string,unknown>,context),
+    };
+    const db = await this.open();
+    await new Promise<void>((resolve,reject)=>{const tx=db.transaction("enrollments","readwrite");tx.objectStore("enrollments").put(row);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
+  }
+  async setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction("enrollments","readwrite");
+      const store=tx.objectStore("enrollments"),get=store.get(enrollmentId);
+      get.onsuccess=async()=>{
+        if(!get.result)return;
+        try{
+          const current=normalizeEnrollment(await this.cipher.decrypt((get.result as StoredEnrollment).payload,(get.result as StoredEnrollment).context));
+          if(!current)return;
+          const updated={...current,syncState};
+          const context=contextForEnrollment(updated);
+          store.put({id:updated.id,version:updated.syncVersion,context,payload:await this.cipher.encrypt(updated as unknown as Record<string,unknown>,context)} satisfies StoredEnrollment);
+        }catch(error){tx.abort();reject(error);}
+      };
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+    });
+  }
   async catalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}> {
     const db = await this.open();
     const rows = await new Promise<StoredCatalog[]>((resolve,reject) => { const req=db.transaction("school-catalog","readonly").objectStore("school-catalog").getAll(); req.onsuccess=()=>resolve(req.result as StoredCatalog[]); req.onerror=()=>reject(req.error); });
