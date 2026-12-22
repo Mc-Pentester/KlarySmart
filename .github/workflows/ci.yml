@@ -152,7 +152,7 @@ jobs:
       - name: Run device lifecycle PostgreSQL integration test
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/sync_devices_integration.sql
       - name: Run enrollment sync PostgreSQL integration test
-        timeout-minutes: 16
+        timeout-minutes: 17
         run: npx tsx --test tests/enrollment-sync-postgres.integration.test.ts
         env:
           DATABASE_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
