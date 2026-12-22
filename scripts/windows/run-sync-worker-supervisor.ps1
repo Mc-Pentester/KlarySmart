@@ -53,16 +53,29 @@ function Stop-WorkerProcessTree {
             # /T inclut le processus enfant créé par node --watch.
             $TaskKill = Join-Path $env:SystemRoot "System32\taskkill.exe"
             if (Test-Path -LiteralPath $TaskKill) {
-                $stopper = Start-Process -FilePath $TaskKill -ArgumentList @(
-                    "/PID", [string]$script:WorkerProcess.Id, "/T", "/F"
-                ) -WindowStyle Hidden -Wait -PassThru
-                if ($stopper.ExitCode -ne 0) {
-                    Write-SupervisorLog "Avertissement : taskkill a retourné le code $($stopper.ExitCode)."
+                # Première tentative sans force pour laisser Node traiter son arrêt.
+                Start-Process -FilePath $TaskKill -ArgumentList @(
+                    "/PID", [string]$script:WorkerProcess.Id, "/T"
+                ) -WindowStyle Hidden -Wait | Out-Null
+                $script:WorkerProcess.WaitForExit(10000) | Out-Null
+                $script:WorkerProcess.Refresh()
+
+                # Si le worker ou un enfant reste actif, forcer l'arrêt de l'arbre.
+                if (-not $script:WorkerProcess.HasExited) {
+                    Start-Process -FilePath $TaskKill -ArgumentList @(
+                        "/PID", [string]$script:WorkerProcess.Id, "/T", "/F"
+                    ) -WindowStyle Hidden -Wait | Out-Null
+                    $script:WorkerProcess.WaitForExit(10000) | Out-Null
                 }
             } else {
                 Stop-Process -Id $script:WorkerProcess.Id -Force -ErrorAction SilentlyContinue
+                $script:WorkerProcess.WaitForExit(10000) | Out-Null
             }
-            $script:WorkerProcess.WaitForExit(10000) | Out-Null
+
+            $script:WorkerProcess.Refresh()
+            if (-not $script:WorkerProcess.HasExited) {
+                throw "Le processus worker PID=$($script:WorkerProcess.Id) est toujours actif après la demande d'arrêt."
+            }
         }
     }
     catch {
