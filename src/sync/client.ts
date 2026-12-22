@@ -740,6 +740,46 @@ export class PwaSyncClient {
     });
     await this.store.removeStudent(student.id);
   }
+  async enqueueEnrollmentCreate(studentId:string,schoolClassId:string):Promise<LocalEnrollment> {
+    const state=await this.store.state();
+    if(!state?.initialized||!state.enrollmentsInitialized)throw new Error("SYNC_ENROLLMENT_SNAPSHOT_REQUIRED");
+    const student=(await this.store.students()).find(row=>row.id===studentId&&row.status==="ACTIVE");
+    if(!student)throw new Error("STUDENT_NOT_AVAILABLE_OFFLINE");
+    const schoolClass=(await this.store.catalog()).classes.find(row=>row.id===schoolClassId);
+    if(!schoolClass)throw new Error("CLASS_NOT_AVAILABLE_OFFLINE");
+    const year=(await this.store.academicYears()).find(row=>row.id===schoolClass.academicYearId&&row.status==="ACTIVE");
+    if(!year)throw new Error("ACTIVE_ACADEMIC_YEAR_NOT_AVAILABLE_OFFLINE");
+    const duplicate=(await this.store.enrollments()).find(row=>row.studentId===studentId&&row.academicYearId===year.id&&row.status==="ACTIVE");
+    if(duplicate)throw new Error("ACTIVE_ENROLLMENT_ALREADY_EXISTS_LOCALLY");
+    const now=new Date().toISOString();
+    const enrollment:LocalEnrollment={
+      id:this.makeId(),studentId,academicYearId:year.id,schoolClassId,status:"ACTIVE",syncVersion:1,
+      enrolledAt:now,withdrawnAt:null,createdAt:now,updatedAt:now,syncState:"PENDING",
+    };
+    await this.outbox.enqueue({
+      idempotencyKey:this.makeId(),aggregateType:"student_enrollment",aggregateId:enrollment.id,
+      operationKind:"CREATE",sequence:1,baseVersion:0,payload:{studentId,schoolClassId},
+    });
+    await this.store.upsertEnrollment(enrollment);
+    return enrollment;
+  }
+  async enqueueEnrollmentWithdrawal(enrollmentId:string):Promise<LocalEnrollment> {
+    const state=await this.store.state();
+    if(!state?.initialized||!state.enrollmentsInitialized)throw new Error("SYNC_ENROLLMENT_SNAPSHOT_REQUIRED");
+    const enrollment=(await this.store.enrollments()).find(row=>row.id===enrollmentId);
+    if(!enrollment||enrollment.status!=="ACTIVE")throw new Error("ACTIVE_ENROLLMENT_NOT_AVAILABLE_OFFLINE");
+    if(enrollment.syncState==="CONFLICT")throw new Error("ENROLLMENT_CONFLICT_REQUIRES_RESOLUTION");
+    const now=new Date().toISOString();
+    const withdrawn:LocalEnrollment={...enrollment,status:"WITHDRAWN",syncVersion:enrollment.syncVersion+1,
+      withdrawnAt:now,updatedAt:now,syncState:"PENDING"};
+    await this.outbox.enqueue({
+      idempotencyKey:this.makeId(),aggregateType:"student_enrollment",aggregateId:enrollment.id,
+      operationKind:"UPDATE",sequence:withdrawn.syncVersion,baseVersion:enrollment.syncVersion,
+      payload:{status:"WITHDRAWN"},
+    });
+    await this.store.upsertEnrollment(withdrawn);
+    return withdrawn;
+  }
   async syncOnce(): Promise<SyncSummary> {
     let state = await this.store.state();
     const wasRegistered = !!state?.deviceId;
