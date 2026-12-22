@@ -756,7 +756,8 @@ export class PwaSyncClient {
     if(!schoolClass)throw new Error("CLASS_NOT_AVAILABLE_OFFLINE");
     const year=(await this.store.academicYears()).find(row=>row.id===schoolClass.academicYearId&&row.status==="ACTIVE");
     if(!year)throw new Error("ACTIVE_ACADEMIC_YEAR_NOT_AVAILABLE_OFFLINE");
-    const duplicate=(await this.store.enrollments()).find(row=>row.studentId===studentId&&row.academicYearId===year.id&&row.status==="ACTIVE");
+    const duplicate=(await this.store.enrollments()).find(row=>row.studentId===studentId&&row.academicYearId===year.id&&
+      (row.status==="ACTIVE"||row.syncState==="PENDING"||row.syncState==="CONFLICT"));
     if(duplicate)throw new Error("ACTIVE_ENROLLMENT_ALREADY_EXISTS_LOCALLY");
     const now=new Date().toISOString();
     const enrollment:LocalEnrollment={
