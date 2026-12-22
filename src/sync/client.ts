@@ -851,6 +851,11 @@ export class PwaSyncClient {
         return { status: "retry" as const, code: error instanceof SyncHttpError ? error.code : "PUSH_FAILED" };
       }
     });
+    for (const entry of await this.outbox.blockedEntries()) {
+      if (entry.aggregateType === "student_enrollment") {
+        await this.store.setEnrollmentSyncState(entry.aggregateId,"CONFLICT");
+      }
+    }
     const awaiting = new Map((state.awaiting ?? []).map(item => [item.aggregateId + ":" + item.version, item]));
     for (const item of acceptedForPull) awaiting.set(item.aggregateId + ":" + item.version, item);
     state = { ...state, awaiting: [...awaiting.values()] };
