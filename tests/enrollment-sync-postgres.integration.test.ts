@@ -11,8 +11,8 @@ import type { TenantDatabase, TenantTransaction } from "../src/auth/tenant-conte
 const enabled = process.env.ENROLLMENT_SYNC_POSTGRES_INTEGRATION === "1";
 const databaseUrl = process.env.DATABASE_URL;
 const origin = "https://school.example.test";
-const tokenA = "enrollment-A-abcdefghijklmnopqrstuvwxyz0123456789ab";
-const tokenDenied = "enrollment-D-abcdefghijklmnopqrstuvwxyz0123456789ab";
+const tokenA = "enroll-A-abcdefghijklmnopqrstuvwxyz0123456789ab";
+const tokenDenied = "enroll-D-abcdefghijklmnopqrstuvwxyz0123456789ab";
 const cursorSecret = "enrollment-sync-postgres-integration-secret-32-bytes";
 
 test("enrollment journal, snapshot, Pull cursor and permission barrier work against PostgreSQL", { skip: !enabled }, async () => {
