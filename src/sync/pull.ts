@@ -218,6 +218,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     })),
     nextCursor,
     hasMore,
+    enrollmentsReadable: canReadEnrollments,
   });
 };
 
