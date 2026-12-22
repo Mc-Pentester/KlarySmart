@@ -37,13 +37,33 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
   const auth: Pick<AuthHttpService, "authenticate"> = {
     async authenticate(token) { return principals.get(token) ?? null; },
   };
+  const databaseErrors: Array<{ name: string; code?: string; meta?: unknown; message: string }> = [];
   const database: TenantDatabase = {
     $transaction: async <T>(
       callback: (transaction: TenantTransaction) => Promise<T>,
       options?: { maxWait?: number; timeout?: number; isolationLevel?: "ReadCommitted" | "RepeatableRead" | "Serializable" },
     ) => admin.$transaction(async (transaction) => {
       await transaction.$executeRawUnsafe("SET LOCAL ROLE klarysmart_runtime");
-      return callback(transaction as unknown as TenantTransaction);
+      const capture = (error: unknown) => {
+        const value = error as { name?: unknown; code?: unknown; meta?: unknown; message?: unknown };
+        databaseErrors.push({
+          name: typeof value?.name === "string" ? value.name : "UnknownError",
+          ...(typeof value?.code === "string" ? { code: value.code } : {}),
+          ...(value?.meta === undefined ? {} : { meta: value.meta }),
+          message: typeof value?.message === "string" ? value.message : String(error),
+        });
+      };
+      const wrapped: TenantTransaction = {
+        $queryRaw: async <R>(query: TemplateStringsArray, ...values: unknown[]): Promise<R> => {
+          try { return await transaction.$queryRaw<R>(query, ...values); }
+          catch (error) { capture(error); throw error; }
+        },
+        $executeRaw: async (query: TemplateStringsArray, ...values: unknown[]): Promise<number> => {
+          try { return await transaction.$executeRaw(query, ...values); }
+          catch (error) { capture(error); throw error; }
+        },
+      };
+      return callback(wrapped);
     }, options) as Promise<T>,
   };
   const classes = createClassRouteHandlers(auth, database);
@@ -102,7 +122,7 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
     const created = await classes.enrollmentCreate(request(tokenA, "POST", "/api/school/enrollments", {
       studentId, schoolClassId: classId,
     }));
-    assert.equal(created.status, 201);
+    assert.equal(created.status, 201, JSON.stringify(databaseErrors.at(-1) ?? null));
     const createdBody = await created.json() as { enrollment: { id: string; syncVersion: number } };
     assert.equal(createdBody.enrollment.syncVersion, 1);
     const enrollmentId = createdBody.enrollment.id;
