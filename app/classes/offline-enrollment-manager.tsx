@@ -35,12 +35,13 @@ export function OfflineEnrollmentManager() {
   const refresh = useCallback(async (syncClient: PwaSyncClient) => {
     if (!await syncClient.isInitialized()) throw new Error("La première synchronisation doit être terminée en ligne.");
     if (!await syncClient.isEnrollmentReady()) throw new Error("La copie locale des inscriptions n'est pas prête. Vérifiez les permissions et terminez une synchronisation en ligne.");
-    const [localStudents, localClasses, localYears, localEnrollments] = await Promise.all([
+    const [localStudents, localCatalog, localYears, localEnrollments] = await Promise.all([
       syncClient.localStudents(),
-      syncClient.localClasses(),
+      syncClient.localSchoolCatalog(),
       syncClient.localAcademicYears(),
       syncClient.localEnrollments(),
     ]);
+    const localClasses = localCatalog.classes;
     setStudents(localStudents.filter(student => student.status === "ACTIVE"));
     setClasses(localClasses);
     setYears(localYears);
