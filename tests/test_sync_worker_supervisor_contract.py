@@ -13,7 +13,7 @@ class SyncWorkerSupervisorContractTests(unittest.TestCase):
     def test_named_mutex_prevents_duplicate_supervisors(self):
         mutex_acquire = self.script.index("$SupervisorMutex.WaitOne(0)")
         worker_start = self.script.index("Start-Process @startParameters")
-        self.assertIn('Local\\KlarySmart.SyncWorkerSupervisor', self.script)
+        self.assertIn('Global\\KlarySmart.SyncWorkerSupervisor', self.script)
         self.assertIn("if (-not $MutexAcquired)", self.script)
         self.assertLess(mutex_acquire, worker_start)
         self.assertIn("$SupervisorMutex.ReleaseMutex()", self.script)
