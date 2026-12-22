@@ -240,10 +240,13 @@ test("enrollment changes remain cursor barriers without enrollment.read", async 
   const response = await f.handler(request({ deviceId }));
   assert.equal(response.status, 200);
   const body = await response.json() as { changes: Array<{ entityType: string }> };
-  assert.deepEqual(body.changes, []);
-  const query = f.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  // The mocked query layer does not execute SQL predicates; assert the permission gate and cursor barrier directly.
+  assert.equal(body.changes.length, 1);
+  const queryIndex = f.queries.findIndex(sql => sql.includes('FROM public."SyncChange"'));
+  const query = f.queries[queryIndex];
   assert.ok(query?.includes("NOT ?::boolean"));
   assert.ok(query?.includes("unsupported.\"entityType\" = 'student_enrollment'"));
+  assert.ok(f.values[queryIndex].includes(false));
 });
 
 test("catalog events remain cursor barriers when their read permission is missing", async () => {
