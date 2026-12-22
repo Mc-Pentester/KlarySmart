@@ -27,7 +27,7 @@ export interface LocalAcademicYear {
 export interface LocalSchoolClass { id:string; academicYearId:string; campusId:string|null; name:string; code:string; educationStage:string; gradeLevel:string; capacity:number|null; syncVersion:number; createdAt:string; updatedAt:string; }
 export interface LocalSubject { id:string; code:string; name:string; syncVersion:number; createdAt:string; updatedAt:string; }
 export interface LocalClassSubject { schoolClassId:string; academicYearId:string; subjectId:string; syncVersion:number; createdAt:string; updatedAt:string; }
-export interface LocalEnrollment { id:string; studentId:string; academicYearId:string; schoolClassId:string; status:"ACTIVE"|"WITHDRAWN"; syncVersion:number; enrolledAt:string; withdrawnAt:string|null; createdAt:string; updatedAt:string; }
+export interface LocalEnrollment { id:string; studentId:string; academicYearId:string; schoolClassId:string; status:"ACTIVE"|"WITHDRAWN"; syncVersion:number; enrolledAt:string; withdrawnAt:string|null; createdAt:string; updatedAt:string; syncState?:"PENDING"|"SYNCED"|"CONFLICT"; }
 interface ClientState {
   deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean;
   awaiting?: Array<{ aggregateId: string; version: number }>;
@@ -44,6 +44,8 @@ export interface SyncClientStore {
   campuses(): Promise<LocalCampus[]>;
   academicYears(): Promise<LocalAcademicYear[]>;
   enrollments(): Promise<LocalEnrollment[]>;
+  upsertEnrollment(enrollment:LocalEnrollment):Promise<void>;
+  setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   applyEnrollmentSnapshot(enrollments:LocalEnrollment[],complete:boolean):Promise<void>;
   catalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}>;
   applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[],catalogComplete?:boolean):Promise<void>;
@@ -156,8 +158,9 @@ function normalizeEnrollment(value: unknown): LocalEnrollment | null {
       (typeof row.withdrawnAt !== "string" && row.withdrawnAt !== null) ||
       (typeof row.withdrawnAt === "string" && Number.isNaN(Date.parse(row.withdrawnAt))) ||
       typeof row.createdAt !== "string" || Number.isNaN(Date.parse(row.createdAt)) ||
-      typeof row.updatedAt !== "string" || Number.isNaN(Date.parse(row.updatedAt))) return null;
-  return row as unknown as LocalEnrollment;
+      typeof row.updatedAt !== "string" || Number.isNaN(Date.parse(row.updatedAt)) ||
+      (row.syncState !== undefined && !["PENDING","SYNCED","CONFLICT"].includes(String(row.syncState)))) return null;
+  return { ...row, syncState: row.syncState === "PENDING" || row.syncState === "CONFLICT" ? row.syncState : "SYNCED" } as unknown as LocalEnrollment;
 }
 function contextForEnrollment(enrollment: LocalEnrollment) {
   return { idempotencyKey: enrollment.id, aggregateType: "student_enrollment", aggregateId: enrollment.id,
