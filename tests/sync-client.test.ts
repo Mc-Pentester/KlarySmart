@@ -186,6 +186,38 @@ nodeTest("PWA sync applies enrollment snapshot and encrypted local enrollment re
   assert.deepEqual(await client.localEnrollments(), [{ ...enrollment, syncState: "SYNCED" }]);
 });
 
+nodeTest("PWA resolves a blocked enrollment by replacing it with the server snapshot", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099", deviceId: "70000000-0000-4000-8000-000000000001",
+    cursor: "cursor-0", initialized: true, academicYearsInitialized: true, catalogInitialized: true, enrollmentsInitialized: true };
+  const id = "53000000-0000-4000-8000-000000000001";
+  store.enrollmentRecords.set(id, { id, studentId: student.id, academicYearId: "50000000-0000-4000-8000-000000000001",
+    schoolClassId: "51000000-0000-4000-8000-000000000001", status: "WITHDRAWN", syncVersion: 2,
+    enrolledAt: "2026-08-01T00:00:00.000Z", withdrawnAt: "2026-12-22T00:00:00.000Z",
+    createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-12-22T00:00:00.000Z", syncState: "CONFLICT" });
+  const queue = new EmptyQueue();
+  const outbox = new SyncOutbox(queue, Date.now, () => "a0000000-0000-4000-8000-000000000001");
+  await outbox.enqueue({ idempotencyKey: "a0000000-0000-4000-8000-000000000002",
+    aggregateType: "student_enrollment", aggregateId: id, operationKind: "UPDATE", sequence: 2,
+    baseVersion: 1, payload: { status: "WITHDRAWN" } });
+  queue.rows[0].state = "BLOCKED";
+  const serverEnrollment: LocalEnrollment = { id, studentId: student.id, academicYearId: "50000000-0000-4000-8000-000000000001",
+    schoolClassId: "51000000-0000-4000-8000-000000000001", status: "ACTIVE", syncVersion: 1,
+    enrolledAt: "2026-08-01T00:00:00.000Z", withdrawnAt: null,
+    createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z" };
+  const fetcher = async (input: RequestInfo | URL) => {
+    assert.ok(String(input).endsWith("/snapshot"));
+    return response({ enrollments: [serverEnrollment], enrollmentsComplete: true });
+  };
+  const client = new PwaSyncClient(store, fetcher, outbox);
+  const rows = await client.resolveEnrollmentConflict(id);
+  assert.equal(queue.rows.length, 0);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "ACTIVE");
+  assert.equal(rows[0].syncVersion, 1);
+  assert.equal(rows[0].syncState, "SYNCED");
+});
+
 nodeTest("PWA queues enrollment creation and withdrawal offline with ordered versions", async () => {
   const store = new MemoryStore();
   const timestamp = "2026-08-01T00:00:00.000Z";
