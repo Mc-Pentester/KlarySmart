@@ -458,16 +458,6 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       if (change.entityType === "student_enrollment") {
         const existing = enrollmentCurrent.get(change.entityId);
         if (existing && existing.version > change.changeVersion) continue;
-        if (existing && existing.version === change.changeVersion) {
-          const local = normalizeEnrollment(await this.cipher.decrypt(existing.payload,existing.context));
-          if (local?.syncState === "PENDING") {
-            const synced = { ...local, syncState: "SYNCED" as const };
-            const context = contextForEnrollment(synced);
-            enrollmentWrites.push({ id: synced.id, version: synced.syncVersion, context,
-              payload: await this.cipher.encrypt(synced as unknown as Record<string,unknown>,context) });
-          }
-          continue;
-        }
         if (change.data?.tombstone) {
           if (change.data.tombstone.id === change.entityId && change.data.tombstone.version === change.changeVersion) enrollmentDeletes.push(change.entityId);
           else throw new Error("Suppression d’inscription invalide; curseur conservé.");
