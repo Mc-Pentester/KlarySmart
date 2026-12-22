@@ -116,6 +116,8 @@ jobs:
         run: npm run test:auth
       - name: Run catalog soft-delete route tests
         run: npx tsx --test tests/catalog-soft-delete.test.ts
+      - name: Run enrollment and bidirectional sync unit tests
+        run: npx tsx --test tests/class_enrollment.test.ts tests/sync-pull.test.ts tests/sync-client.test.ts
       - name: Run catalog soft-delete PostgreSQL integration test
         run: npx tsx --test tests/catalog-soft-delete-postgres.integration.test.ts
         env:
