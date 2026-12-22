@@ -294,17 +294,17 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   ` : [];
-  const canReadClasses = !academicYearsOnly && !enrollmentsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
-  const canReadSubjects = !academicYearsOnly && !enrollmentsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
-  const classes = canReadClasses ? await tx.$queryRaw<SnapshotSchoolClassRow[]>`
+  const canReadClasses = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
+  const canReadSubjects = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
+  const classes = !enrollmentsOnly && canReadClasses ? await tx.$queryRaw<SnapshotSchoolClassRow[]>`
     SELECT "id","academicYearId","campusId","name","code","educationStage","gradeLevel","capacity","syncVersion","createdAt","updatedAt"
     FROM public."SchoolClass" WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL ORDER BY "id" ASC LIMIT 5001
   ` : [];
-  const subjects = canReadSubjects ? await tx.$queryRaw<SnapshotSubjectRow[]>`
+  const subjects = !enrollmentsOnly && canReadSubjects ? await tx.$queryRaw<SnapshotSubjectRow[]>`
     SELECT "id","code","name","syncVersion","createdAt","updatedAt" FROM public."Subject"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL ORDER BY "id" ASC LIMIT 5001
   ` : [];
-  const classSubjects = canReadClasses && canReadSubjects && canReadAcademicYear ? await tx.$queryRaw<SnapshotClassSubjectRow[]>`
+  const classSubjects = !enrollmentsOnly && canReadClasses && canReadSubjects && canReadAcademicYear ? await tx.$queryRaw<SnapshotClassSubjectRow[]>`
     SELECT "schoolClassId","academicYearId","subjectId","syncVersion","createdAt","updatedAt" FROM public."ClassSubject"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL ORDER BY "schoolClassId","academicYearId","subjectId" LIMIT 5001
   ` : [];
