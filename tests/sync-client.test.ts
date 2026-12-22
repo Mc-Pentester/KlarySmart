@@ -272,6 +272,33 @@ nodeTest("PWA sync retries a permission-gated enrollment snapshot without moving
   assert.equal(calls.filter(url => url.endsWith("/snapshot")).length, 2);
 });
 
+nodeTest("PWA replaces provisional enrollment fields with server-confirmed values", async () => {
+  const store = new MemoryStore();
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099", deviceId: "70000000-0000-4000-8000-000000000001",
+    cursor: "cursor-0", initialized: true, academicYearsInitialized: true, catalogInitialized: true, enrollmentsInitialized: true };
+  const id = "53000000-0000-4000-8000-000000000001";
+  store.enrollmentRecords.set(id, { id, studentId: student.id, academicYearId: "50000000-0000-4000-8000-000000000001",
+    schoolClassId: "51000000-0000-4000-8000-000000000001", status: "ACTIVE", syncVersion: 1,
+    enrolledAt: "2026-08-01T10:00:00.000Z", withdrawnAt: null, createdAt: "2026-08-01T10:00:00.000Z",
+    updatedAt: "2026-08-01T10:00:00.000Z", syncState: "PENDING" });
+  const serverEnrollment: LocalEnrollment = { id, studentId: student.id, academicYearId: "50000000-0000-4000-8000-000000000001",
+    schoolClassId: "51000000-0000-4000-8000-000000000001", status: "ACTIVE", syncVersion: 1,
+    enrolledAt: "2026-08-01T10:00:02.000Z", withdrawnAt: null, createdAt: "2026-08-01T10:00:02.000Z",
+    updatedAt: "2026-08-01T10:00:02.000Z" };
+  const fetcher = async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/push")) return response({ accepted: 0, operations: [] }, 202);
+    if (String(input).endsWith("/pull")) return response({ changes: [{ entityType: "student_enrollment",
+      entityId: id, changeVersion: 1, data: { enrollment: serverEnrollment } }],
+      nextCursor: "cursor-1", hasMore: false, enrollmentsReadable: true });
+    throw new Error("Unexpected endpoint");
+  };
+  const client = new PwaSyncClient(store, fetcher, new SyncOutbox(new EmptyQueue()));
+  await client.syncOnce();
+  const local = (await client.localEnrollments())[0];
+  assert.equal(local.syncState, "SYNCED");
+  assert.equal(local.enrolledAt, serverEnrollment.enrolledAt);
+});
+
 nodeTest("PWA sync applies enrollment changes by version and tombstone", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
