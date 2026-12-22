@@ -46,7 +46,7 @@ export interface SyncClientStore {
   enrollments(): Promise<LocalEnrollment[]>;
   upsertEnrollment(enrollment:LocalEnrollment):Promise<void>;
   setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
-  applyEnrollmentSnapshot(enrollments:LocalEnrollment[],complete:boolean):Promise<void>;
+  applyEnrollmentSnapshot(enrollments:LocalEnrollment[],complete:boolean,excludedIds?:readonly string[]):Promise<void>;
   catalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}>;
   applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[],catalogComplete?:boolean):Promise<void>;
   upsertStudent(student: LocalStudent): Promise<void>;
@@ -148,6 +148,23 @@ function contextForAcademicYear(year: LocalAcademicYear) {
   return { idempotencyKey: year.id, aggregateType: "academic_year", aggregateId: year.id,
     sequence: year.syncVersion, baseVersion: year.syncVersion - 1 };
 }
+export function mergeEnrollmentSnapshotRows(
+  serverRows: LocalEnrollment[],
+  localRows: LocalEnrollment[],
+  complete: boolean,
+  excludedIds: readonly string[] = [],
+): LocalEnrollment[] {
+  const merged = new Map(serverRows.map(row => [row.id, { ...row, syncState: "SYNCED" as const }]));
+  if (!complete) return [...merged.values()];
+  const excluded = new Set(excludedIds);
+  for (const row of localRows) {
+    if (excluded.has(row.id) || (row.syncState !== "PENDING" && row.syncState !== "CONFLICT")) continue;
+    const canonical = merged.get(row.id);
+    if (!canonical || row.syncVersion > canonical.syncVersion) merged.set(row.id, row);
+  }
+  return [...merged.values()];
+}
+
 function normalizeEnrollment(value: unknown): LocalEnrollment | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
@@ -408,9 +425,11 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
   }
-  async applyEnrollmentSnapshot(enrollments: LocalEnrollment[], complete: boolean): Promise<void> {
+  async applyEnrollmentSnapshot(enrollments: LocalEnrollment[], complete: boolean, excludedIds: readonly string[] = []): Promise<void> {
     if (enrollments.length > 5000 || enrollments.some(row => !normalizeEnrollment(row))) throw new Error("Snapshot des inscriptions invalide ou trop volumineux.");
-    const encrypted: StoredEnrollment[] = await Promise.all(enrollments.map(async enrollment => ({
+    const localRows = complete ? await this.enrollments() : [];
+    const mergedRows = mergeEnrollmentSnapshotRows(enrollments, localRows, complete, excludedIds);
+    const encrypted: StoredEnrollment[] = await Promise.all(mergedRows.map(async enrollment => ({
       id: enrollment.id, version: enrollment.syncVersion, context: contextForEnrollment(enrollment),
       payload: await this.cipher.encrypt(enrollment as unknown as Record<string,unknown>, contextForEnrollment(enrollment)),
     } satisfies StoredEnrollment)));
@@ -744,7 +763,7 @@ export class PwaSyncClient {
       throw new Error("ENROLLMENT_READ_PERMISSION_REQUIRED");
     }
     await this.outbox.discardBlockedAggregate("student_enrollment",enrollmentId);
-    await this.store.applyEnrollmentSnapshot(snapshot.enrollments,true);
+    await this.store.applyEnrollmentSnapshot(snapshot.enrollments,true,[enrollmentId]);
     return this.store.enrollments();
   }
   async enqueueEnrollmentCreate(studentId:string,schoolClassId:string):Promise<LocalEnrollment> {
