@@ -183,7 +183,7 @@ nodeTest("PWA sync applies enrollment snapshot and encrypted local enrollment re
   const client = new PwaSyncClient(store, fetcher, new SyncOutbox(new EmptyQueue()),
     () => "70000000-0000-4000-8000-000000000099");
   await client.syncOnce();
-  assert.deepEqual(await client.localEnrollments(), [enrollment]);
+  assert.deepEqual(await client.localEnrollments(), [{ ...enrollment, syncState: "SYNCED" }]);
 });
 
 nodeTest("PWA queues enrollment creation and withdrawal offline with ordered versions", async () => {
@@ -268,7 +268,7 @@ nodeTest("PWA sync retries a permission-gated enrollment snapshot without moving
   assert.equal(store.value?.cursor, "pull-cursor");
   await client.syncOnce();
   assert.equal(store.value?.enrollmentsInitialized, true);
-  assert.deepEqual(await client.localEnrollments(), [enrollment]);
+  assert.deepEqual(await client.localEnrollments(), [{ ...enrollment, syncState: "SYNCED" }]);
   assert.equal(calls.filter(url => url.endsWith("/snapshot")).length, 2);
 });
 
