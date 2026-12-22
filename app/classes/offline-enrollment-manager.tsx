@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import {
   createScopedPwaSyncClient,
   readRememberedSyncScope,
@@ -72,9 +73,12 @@ export function OfflineEnrollmentManager() {
       }
     };
     const updateNetwork = () => setIsOnline(navigator.onLine);
-    const onSyncSettled = () => { if (activeClient) void refresh(activeClient).catch(cause => {
-      if (!disposed) setError(cause instanceof Error ? cause.message : "Actualisation locale impossible.");
-    }); else void load(); };
+    const onSyncSettled = () => {
+      if (activeClient) void refresh(activeClient).then(() => { if (!disposed) setClient(activeClient); }).catch(cause => {
+        if (!disposed) setError(cause instanceof Error ? cause.message : "Actualisation locale impossible.");
+      });
+      else void load();
+    };
     updateNetwork();
     void load();
     window.addEventListener("online", updateNetwork);
@@ -97,7 +101,7 @@ export function OfflineEnrollmentManager() {
     b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)
   ), [enrollments]);
 
-  async function assign(event: React.FormEvent<HTMLFormElement>) {
+  async function assign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!client || !studentId || !classId) return;
     setSaving(true); setError(""); setNotice("");
