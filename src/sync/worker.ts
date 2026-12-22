@@ -381,6 +381,14 @@ export async function processSyncInboxBatch(
         JOIN public."Organization" organization ON organization."id" = inbox."organizationId"
         WHERE inbox."organizationId" = ${organizationId}::uuid
           AND inbox."status" = 'PENDING'::"SyncOperationStatus"
+          AND NOT EXISTS (
+            SELECT 1 FROM public."SyncInboxOperation" earlier
+            WHERE earlier."organizationId" = inbox."organizationId"
+              AND earlier."aggregateType" = inbox."aggregateType"
+              AND earlier."aggregateId" = inbox."aggregateId"
+              AND earlier."sequence" < inbox."sequence"
+              AND earlier."status" = 'PENDING'::"SyncOperationStatus"
+          )
         ORDER BY inbox."receivedAt", inbox."id"
         LIMIT 1
         FOR UPDATE OF inbox SKIP LOCKED
