@@ -81,7 +81,20 @@ function Stop-WorkerProcessTree {
     catch {
         Write-SupervisorLog "Avertissement pendant l'arrêt du worker : $($_.Exception.Message)"
         if ($null -ne $script:WorkerProcess) {
-            Stop-Process -Id $script:WorkerProcess.Id -Force -ErrorAction SilentlyContinue
+            try {
+                $TaskKill = Join-Path $env:SystemRoot "System32\taskkill.exe"
+                if (Test-Path -LiteralPath $TaskKill) {
+                    Start-Process -FilePath $TaskKill -ArgumentList @(
+                        "/PID", [string]$script:WorkerProcess.Id, "/T", "/F"
+                    ) -WindowStyle Hidden -Wait | Out-Null
+                } else {
+                    Stop-Process -Id $script:WorkerProcess.Id -Force -ErrorAction SilentlyContinue
+                }
+                $script:WorkerProcess.WaitForExit(10000) | Out-Null
+            }
+            catch {
+                Stop-Process -Id $script:WorkerProcess.Id -Force -ErrorAction SilentlyContinue
+            }
         }
     }
     finally {
