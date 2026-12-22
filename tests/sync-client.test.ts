@@ -234,6 +234,7 @@ nodeTest("PWA queues enrollment creation and withdrawal offline with ordered ver
   assert.equal(created.syncVersion, 1); assert.equal(created.syncState, "PENDING");
   const withdrawn = await client.enqueueEnrollmentWithdrawal(created.id);
   assert.equal(withdrawn.status, "WITHDRAWN"); assert.equal(withdrawn.syncVersion, 2);
+  await assert.rejects(client.enqueueEnrollmentCreate(student.id, schoolClass.id), /ACTIVE_ENROLLMENT_ALREADY_EXISTS_LOCALLY/);
   assert.equal(queue.rows.length, 2);
   assert.deepEqual(queue.rows.map(row => [row.aggregateType,row.operationKind,row.sequence,row.baseVersion]), [
     ["student_enrollment","CREATE",1,0],["student_enrollment","UPDATE",2,1],
