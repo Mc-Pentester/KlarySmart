@@ -187,6 +187,32 @@ nodeTest("PWA sync applies enrollment snapshot and encrypted local enrollment re
   assert.deepEqual(await client.localEnrollments(), [enrollment]);
 });
 
+nodeTest("PWA queues enrollment creation and withdrawal offline with ordered versions", async () => {
+  const store = new MemoryStore();
+  const timestamp = "2026-08-01T00:00:00.000Z";
+  const year: LocalAcademicYear = { id: "50000000-0000-4000-8000-000000000001", name: "2026-2027", startsOn: "2026-08-01", endsOn: "2027-06-30", status: "ACTIVE", syncVersion: 1, createdAt: timestamp, updatedAt: timestamp };
+  const schoolClass: LocalSchoolClass = { id: "51000000-0000-4000-8000-000000000001", academicYearId: year.id, campusId: null, name: "6e A", code: "6A", educationStage: "SECONDARY", gradeLevel: "6", capacity: 30, syncVersion: 1, createdAt: timestamp, updatedAt: timestamp };
+  store.value = { deviceKey: "70000000-0000-4000-8000-000000000099", deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true, academicYearsInitialized: true, catalogInitialized: true, enrollmentsInitialized: true };
+  store.records.set(student.id, student); store.academicYearRecords.set(year.id, year); store.classRecords.set(schoolClass.id, schoolClass);
+  const queue = new EmptyQueue();
+  const queueIds = ["a0000000-0000-4000-8000-000000000001", "a0000000-0000-4000-8000-000000000002"];
+  const outbox = new SyncOutbox(queue, Date.now, () => queueIds.shift()!);
+  const clientIds = ["b0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000002", "b0000000-0000-4000-8000-000000000003"];
+  const client = new PwaSyncClient(store, async () => { throw new Error("No network expected"); }, outbox, () => clientIds.shift()!);
+  const created = await client.enqueueEnrollmentCreate(student.id, schoolClass.id);
+  assert.equal(created.syncVersion, 1); assert.equal(created.syncState, "PENDING");
+  const withdrawn = await client.enqueueEnrollmentWithdrawal(created.id);
+  assert.equal(withdrawn.status, "WITHDRAWN"); assert.equal(withdrawn.syncVersion, 2);
+  assert.equal(queue.rows.length, 2);
+  assert.deepEqual(queue.rows.map(row => [row.aggregateType,row.operationKind,row.sequence,row.baseVersion]), [
+    ["student_enrollment","CREATE",1,0],["student_enrollment","UPDATE",2,1],
+  ]);
+  assert.deepEqual(queue.rows.map(row => row.payload), [
+    {studentId:student.id,schoolClassId:schoolClass.id},{status:"WITHDRAWN"},
+  ]);
+  assert.equal((await client.localEnrollments())[0].syncState, "PENDING");
+});
+
 nodeTest("PWA sync purges cached enrollment data after read permission revocation", async () => {
   const store = new MemoryStore();
   store.value = { deviceKey: "70000000-0000-4000-8000-000000000099",
