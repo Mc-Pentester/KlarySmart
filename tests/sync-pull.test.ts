@@ -338,6 +338,28 @@ test("academic-year-only snapshot avoids reading or replacing student and campus
 });
 
 
+test("enrollment-only snapshot returns enrollment rows without replacing other modules", async () => {
+  const f = fixture();
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId, enrollmentsOnly: true }),
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { students: unknown[]; campuses: unknown[]; academicYears: unknown[]; classes: unknown[]; subjects: unknown[]; classSubjects: unknown[]; enrollments: Array<{ id: string }>; enrollmentsComplete: boolean; enrollmentsOnly: boolean };
+  assert.deepEqual(body.students, []);
+  assert.deepEqual(body.campuses, []);
+  assert.deepEqual(body.academicYears, []);
+  assert.deepEqual(body.classes, []);
+  assert.deepEqual(body.subjects, []);
+  assert.deepEqual(body.classSubjects, []);
+  assert.equal(body.enrollments.length, 1);
+  assert.equal(body.enrollmentsComplete, true);
+  assert.equal(body.enrollmentsOnly, true);
+  assert.ok(f.queries.some(sql => sql.includes('FROM public."StudentEnrollment"')));
+  assert.equal(f.queries.some(sql => sql.includes('FROM public."Student"')), false);
+});
+
 test("initial snapshot omits enrollments when enrollment.read is missing", async () => {
   const f = fixture([], { enrollmentAllowed: false });
   const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
