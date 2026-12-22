@@ -294,22 +294,16 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     await new Promise<void>((resolve,reject)=>{const tx=db.transaction("enrollments","readwrite");tx.objectStore("enrollments").put(row);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
   }
   async setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void> {
-    const db = await this.open();
-    await new Promise<void>((resolve,reject)=>{
-      const tx=db.transaction("enrollments","readwrite");
-      const store=tx.objectStore("enrollments"),get=store.get(enrollmentId);
-      get.onsuccess=async()=>{
-        if(!get.result)return;
-        try{
-          const current=normalizeEnrollment(await this.cipher.decrypt((get.result as StoredEnrollment).payload,(get.result as StoredEnrollment).context));
-          if(!current)return;
-          const updated={...current,syncState};
-          const context=contextForEnrollment(updated);
-          store.put({id:updated.id,version:updated.syncVersion,context,payload:await this.cipher.encrypt(updated as unknown as Record<string,unknown>,context)} satisfies StoredEnrollment);
-        }catch(error){tx.abort();reject(error);}
-      };
-      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
-    });
+    const stored = (await this.readStoredEnrollments()).find(row=>row.id===enrollmentId);
+    if(!stored)return;
+    const current=normalizeEnrollment(await this.cipher.decrypt(stored.payload,stored.context));
+    if(!current)return;
+    const updated={...current,syncState};
+    const context=contextForEnrollment(updated);
+    const row:StoredEnrollment={id:updated.id,version:updated.syncVersion,context,
+      payload:await this.cipher.encrypt(updated as unknown as Record<string,unknown>,context)};
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{const tx=db.transaction("enrollments","readwrite");tx.objectStore("enrollments").put(row);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
   }
   async catalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}> {
     const db = await this.open();
