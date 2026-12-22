@@ -45,9 +45,9 @@ export function OfflineEnrollmentManager() {
     setClasses(localClasses);
     setYears(localYears);
     setEnrollments(localEnrollments);
-    setClassId(current => localClasses.some(row => row.id === current) ? current : localClasses.find(row =>
-      localYears.some(year => year.id === row.academicYearId && year.status === "ACTIVE")
-    )?.id ?? "");
+    const activeYearIds = new Set(localYears.filter(year => year.status === "ACTIVE").map(year => year.id));
+    setClassId(current => localClasses.some(row => row.id === current && activeYearIds.has(row.academicYearId))
+      ? current : localClasses.find(row => activeYearIds.has(row.academicYearId))?.id ?? "");
   }, []);
 
   useEffect(() => {
