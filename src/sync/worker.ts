@@ -162,7 +162,7 @@ async function applyEnrollmentCreate(
 
   await tx.$queryRaw`
     SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(
-      hashtextextended(${operation.organizationId + ":student:" + payload.studentId}, 0)
+      hashtextextended(${payload.studentId}, 0)
     )) AS advisory_lock
   `;
   const students = await tx.$queryRaw<Array<{ id: string }>>`
