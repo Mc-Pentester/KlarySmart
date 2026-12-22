@@ -194,7 +194,6 @@ nodeTest("PWA sync retries a permission-gated enrollment snapshot without moving
     createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z",
   };
   const calls: string[] = [];
-  let initial = true;
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); calls.push(url);
     if (url.endsWith("/devices")) return response({ device: { id: "70000000-0000-4000-8000-000000000001" } }, 201);
