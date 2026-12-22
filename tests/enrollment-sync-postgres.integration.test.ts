@@ -25,7 +25,7 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
   const membershipA = randomUUID(), membershipDenied = randomUUID();
   const roleA = randomUUID(), roleDenied = randomUUID();
   const yearId = randomUUID(), classId = randomUUID(), studentId = randomUUID();
-  const deviceA = randomUUID(), deviceDenied = randomUUID();
+  const deviceA = randomUUID(), deviceA2 = randomUUID(), deviceDenied = randomUUID();
   const enrollmentPermissions = ["sync.pull", "student.read", "class.read", "academic_year.read", "enrollment.read", "enrollment.create", "enrollment.withdraw"];
   const deniedPermissions = ["sync.pull", "student.read", "class.read", "academic_year.read"];
   const principal = (userId: string, membershipId: string): AuthPrincipal => ({
@@ -118,6 +118,7 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
       (${studentId}::uuid,${organizationId}::uuid,'KLS-ABCDEFGH','Marie','Jean')`;
     await admin.$executeRaw`INSERT INTO public."Device" ("id","organizationId","membershipId","deviceKey","platform") VALUES
       (${deviceA}::uuid,${organizationId}::uuid,${membershipA}::uuid,${"device-a-" + deviceA},'WEB'),
+      (${deviceA2}::uuid,${organizationId}::uuid,${membershipA}::uuid,${"device-a2-" + deviceA2},'WEB'),
       (${deviceDenied}::uuid,${organizationId}::uuid,${membershipDenied}::uuid,${"device-denied-" + deviceDenied},'WEB')`;
 
     const created = await classes.enrollmentCreate(request(tokenA, "POST", "/api/school/enrollments", {
@@ -135,6 +136,12 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
     assert.equal(initialBody.enrollments.length, 1);
     assert.equal(initialBody.enrollments[0].id, enrollmentId);
     assert.equal(initialBody.enrollments[0].status, "ACTIVE");
+
+    const secondDeviceSnapshot = await snapshot(request(tokenA, "POST", "/api/school/sync/snapshot", { deviceId: deviceA2 }));
+    assert.equal(secondDeviceSnapshot.status, 200);
+    const secondDeviceBody = await secondDeviceSnapshot.json() as { enrollments: Array<{ id: string; status: string }>; enrollmentsComplete: boolean; cursor: string };
+    assert.equal(secondDeviceBody.enrollmentsComplete, true);
+    assert.deepEqual(secondDeviceBody.enrollments.map(row => row.id), [enrollmentId]);
 
     const deniedSnapshot = await snapshot(request(tokenDenied, "POST", "/api/school/sync/snapshot", { deviceId: deviceDenied }));
     assert.equal(deniedSnapshot.status, 200);
@@ -169,6 +176,16 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
     assert.equal(allowedBody.changes[0].entityId, enrollmentId);
     assert.equal(allowedBody.changes[0].changeVersion, 2);
     assert.equal(allowedBody.changes[0].data.enrollment?.status, "WITHDRAWN");
+
+    const secondDevicePull = await pull(request(tokenA, "POST", "/api/school/sync/pull", {
+      deviceId: deviceA2, cursor: secondDeviceBody.cursor, limit: 50,
+    }));
+    assert.equal(secondDevicePull.status, 200);
+    const secondDevicePullBody = await secondDevicePull.json() as { changes: Array<{ entityType: string; entityId: string; changeVersion: number }>; enrollmentsReadable: boolean };
+    assert.equal(secondDevicePullBody.enrollmentsReadable, true);
+    assert.equal(secondDevicePullBody.changes.length, 1);
+    assert.equal(secondDevicePullBody.changes[0].entityId, enrollmentId);
+    assert.equal(secondDevicePullBody.changes[0].changeVersion, 2);
 
     const deniedPull = await pull(request(tokenDenied, "POST", "/api/school/sync/pull", {
       deviceId: deviceDenied, cursor: deniedBody.cursor, limit: 50,
