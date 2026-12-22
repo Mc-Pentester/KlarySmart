@@ -64,7 +64,7 @@ function fixture(options: {
       if (query.includes('FROM public."SchoolClass"')) return (options.classExists === false ? [] : [{
         id: classId, academicYearId: yearId, capacity: options.capacity ?? null, enrolledCount: options.enrolledCount ?? 0,
       }]) as T;
-      if (query.includes('FROM public."StudentEnrollment"') && query.startsWith("SELECT")) {
+      if (query.includes('FROM public."StudentEnrollment"') && query.trimStart().startsWith("SELECT")) {
         return (options.existingEnrollment ? [{ id: "53000000-0000-4000-8000-000000000002" }] : []) as T;
       }
       if (query.includes('INSERT INTO public."StudentEnrollment"')) return [enrollment] as T;
