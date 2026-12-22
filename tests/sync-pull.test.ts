@@ -239,10 +239,10 @@ test("enrollment changes remain cursor barriers without enrollment.read", async 
   }], { enrollmentAllowed: false });
   const response = await f.handler(request({ deviceId }));
   assert.equal(response.status, 200);
-  const body = await response.json() as { changes: Array<{ entityType: string }> };
+  const body = await response.json() as { changes: Array<{ entityType: string }>; enrollmentsReadable?: boolean };
   // The mocked query layer does not execute SQL predicates; assert the permission gate and cursor barrier directly.
   assert.equal(body.changes.length, 1);
-  assert.equal((await response.clone().json() as { enrollmentsReadable?: boolean }).enrollmentsReadable, false);
+  assert.equal(body.enrollmentsReadable, false);
   const queryIndex = f.queries.findIndex(sql => sql.includes('FROM public."SyncChange"'));
   const query = f.queries[queryIndex];
   assert.ok(query?.includes("NOT ?::boolean"));
