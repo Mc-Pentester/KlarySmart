@@ -734,6 +734,19 @@ export class PwaSyncClient {
     });
     await this.store.removeStudent(student.id);
   }
+  async resolveEnrollmentConflict(enrollmentId:string):Promise<LocalEnrollment[]> {
+    const state=await this.store.state();
+    if(!state?.initialized||!state.deviceId)throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    const snapshot=await this.json<{enrollments:LocalEnrollment[];enrollmentsComplete:boolean}>("/api/school/sync/snapshot",{
+      deviceId:state.deviceId,enrollmentsOnly:true,
+    });
+    if(!Array.isArray(snapshot.enrollments)||snapshot.enrollmentsComplete!==true) {
+      throw new Error("ENROLLMENT_READ_PERMISSION_REQUIRED");
+    }
+    await this.outbox.discardBlockedAggregate("student_enrollment",enrollmentId);
+    await this.store.applyEnrollmentSnapshot(snapshot.enrollments,true);
+    return this.store.enrollments();
+  }
   async enqueueEnrollmentCreate(studentId:string,schoolClassId:string):Promise<LocalEnrollment> {
     const state=await this.store.state();
     if(!state?.initialized||!state.enrollmentsInitialized)throw new Error("SYNC_ENROLLMENT_SNAPSHOT_REQUIRED");
