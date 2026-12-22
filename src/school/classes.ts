@@ -64,7 +64,7 @@ const closeYear:TenantRoute=async(r,c,tx)=>{
  const b=await body(r);if(!b||Object.keys(b).length!==1||!(b.status==="CLOSED"||b.status==="ACTIVE"))return json(400,{error:"Statut d'année scolaire invalide."});
  if(b.status==="ACTIVE"){
   // Serialize activations per organization so concurrent requests cannot race the partial unique index.
-  await tx.$queryRaw<unknown[]> `SELECT pg_advisory_xact_lock(hashtextextended(${c.organizationId}, 0))`;
+  await tx.$queryRaw<unknown[]> `SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${c.organizationId}, 0))) AS advisory_lock`;
   const target=await tx.$queryRaw<Array<{id:string;status:string}>> `SELECT "id","status"::text AS "status" FROM public."AcademicYear" WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid FOR UPDATE`;
   if(!target.length)return json(404,{error:"Année scolaire introuvable."});
   if(target[0].status==="ACTIVE")return json(200,{academicYear:target[0]});
@@ -200,7 +200,7 @@ const assignStudent:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const b=await body(r);if(!b||Object.keys(b).some(k=>!["schoolClassId","studentId","replaceEnrollmentId"].includes(k))||typeof b.studentId!=="string"||!UUID.test(b.studentId)||typeof b.schoolClassId!=="string"||!UUID.test(b.schoolClassId)||(b.replaceEnrollmentId!==undefined&&(typeof b.replaceEnrollmentId!=="string"||!UUID.test(b.replaceEnrollmentId))))return json(400,{error:"Affectation invalide."});
  // Serialize all assignment changes for one student; the transaction keeps the old class if insertion fails.
- await tx.$queryRaw<unknown[]> `SELECT pg_advisory_xact_lock(hashtextextended(${b.studentId}, 0))`;
+ await tx.$queryRaw<unknown[]> `SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${b.studentId}, 0))) AS advisory_lock`;
  const students=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Student" WHERE "id"=${b.studentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' FOR SHARE`;
  if(!students.length)return json(404,{error:"Élève actif introuvable dans cet établissement."});
  const classes=await tx.$queryRaw<Array<{id:string;academicYearId:string;capacity:number|null;enrolledCount:number}>> `
