@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { clearRememberedSyncScope, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type LocalSchoolClass, type LocalSubject, type LocalClassSubject, type LocalEnrollment, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { clearRememberedSyncScope, mergeEnrollmentSnapshotRows, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type LocalSchoolClass, type LocalSubject, type LocalClassSubject, type LocalEnrollment, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 import { studentIdentificationCode } from "../src/sync/student-code.js";
 
@@ -23,7 +23,7 @@ class MemoryStore implements SyncClientStore {
   async enrollments() { return [...this.enrollmentRecords.values()]; }
   async upsertEnrollment(row:LocalEnrollment) { this.enrollmentRecords.set(row.id,row); }
   async setEnrollmentSyncState(id:string,syncState:"SYNCED"|"CONFLICT") { const row=this.enrollmentRecords.get(id); if(row)this.enrollmentRecords.set(id,{...row,syncState}); }
-  async applyEnrollmentSnapshot(rows:LocalEnrollment[],complete:boolean) { this.enrollmentRecords=new Map(rows.map(row=>[row.id,{...row,syncState:"SYNCED"}])); this.value={...this.value!,enrollmentsInitialized:complete}; }
+  async applyEnrollmentSnapshot(rows:LocalEnrollment[],complete:boolean,excludedIds:readonly string[] = []) { this.enrollmentRecords=new Map(mergeEnrollmentSnapshotRows(rows,[...this.enrollmentRecords.values()],complete,excludedIds).map(row=>[row.id,row])); this.value={...this.value!,enrollmentsInitialized:complete}; }
   async catalog() { return { classes:[...this.classRecords.values()], subjects:[...this.subjectRecords.values()], classSubjects:[...this.classSubjectRecords.values()] }; }
   async applyCatalogSnapshot(classes:LocalSchoolClass[],subjects:LocalSubject[],classSubjects:LocalClassSubject[],catalogComplete = true) { this.classRecords=new Map(classes.map(x=>[x.id,x]));this.subjectRecords=new Map(subjects.map(x=>[x.id,x]));this.classSubjectRecords=new Map(classSubjects.map(x=>[[x.schoolClassId,x.academicYearId,x.subjectId].join(":"),x]));this.value={...this.value!,catalogInitialized:catalogComplete}; }
   async upsertStudent(row: LocalStudent) { this.records.set(row.id, row); }
@@ -195,6 +195,11 @@ nodeTest("PWA resolves a blocked enrollment by replacing it with the server snap
     schoolClassId: "51000000-0000-4000-8000-000000000001", status: "WITHDRAWN", syncVersion: 2,
     enrolledAt: "2026-08-01T00:00:00.000Z", withdrawnAt: "2026-12-22T00:00:00.000Z",
     createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-12-22T00:00:00.000Z", syncState: "CONFLICT" });
+  const otherPendingId = "53000000-0000-4000-8000-000000000002";
+  store.enrollmentRecords.set(otherPendingId, { id: otherPendingId, studentId: student.id, academicYearId: "50000000-0000-4000-8000-000000000001",
+    schoolClassId: "51000000-0000-4000-8000-000000000001", status: "ACTIVE", syncVersion: 1,
+    enrolledAt: "2026-08-01T00:00:00.000Z", withdrawnAt: null, createdAt: "2026-08-01T00:00:00.000Z",
+    updatedAt: "2026-08-01T00:00:00.000Z", syncState: "PENDING" });
   const queue = new EmptyQueue();
   const outbox = new SyncOutbox(queue, Date.now, () => "a0000000-0000-4000-8000-000000000001");
   await outbox.enqueue({ idempotencyKey: "a0000000-0000-4000-8000-000000000002",
@@ -212,10 +217,13 @@ nodeTest("PWA resolves a blocked enrollment by replacing it with the server snap
   const client = new PwaSyncClient(store, fetcher, outbox);
   const rows = await client.resolveEnrollmentConflict(id);
   assert.equal(queue.rows.length, 0);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].status, "ACTIVE");
-  assert.equal(rows[0].syncVersion, 1);
-  assert.equal(rows[0].syncState, "SYNCED");
+  assert.equal(rows.length, 2);
+  const resolved = rows.find(row => row.id === id);
+  const preserved = rows.find(row => row.id === otherPendingId);
+  assert.equal(resolved?.status, "ACTIVE");
+  assert.equal(resolved?.syncVersion, 1);
+  assert.equal(resolved?.syncState, "SYNCED");
+  assert.equal(preserved?.syncState, "PENDING");
 });
 
 nodeTest("PWA queues enrollment creation and withdrawal offline with ordered versions", async () => {
