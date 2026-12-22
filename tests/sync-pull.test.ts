@@ -338,6 +338,19 @@ test("academic-year-only snapshot avoids reading or replacing student and campus
 });
 
 
+test("initial snapshot omits enrollments when enrollment.read is missing", async () => {
+  const f = fixture([], { enrollmentAllowed: false });
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId }),
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { enrollments: unknown[] };
+  assert.deepEqual(body.enrollments, []);
+  assert.equal(f.queries.some(sql => sql.includes('FROM public."StudentEnrollment"')), false);
+});
+
 test("academic-year-only snapshot requires academic_year.read", async () => {
   const f = fixture([], { academicYearAllowed: false });
   const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
