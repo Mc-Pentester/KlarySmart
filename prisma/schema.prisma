@@ -459,6 +459,8 @@ model StudentEnrollment {
   academicYearId String @db.Uuid
   schoolClassId  String @db.Uuid
   status         EnrollmentStatus @default(ACTIVE)
+  syncVersion    Int @default(1)
+  deletedAt      DateTime?
   enrolledAt     DateTime @default(now())
   withdrawnAt    DateTime?
   createdAt      DateTime @default(now())
@@ -474,6 +476,8 @@ model StudentEnrollment {
   @@unique([organizationId, id, academicYearId])
   @@index([organizationId, academicYearId, schoolClassId, status])
   @@index([organizationId, studentId, academicYearId, status])
+  @@index([organizationId, updatedAt, id])
+  @@index([organizationId, deletedAt, id])
 }
 
 enum AttendanceStatus {
