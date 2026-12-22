@@ -100,6 +100,9 @@ test("worker applies offline enrollment creation and journals the server version
   assert.ok(f.sql.some(query => query.includes('INSERT INTO public."SyncOperation"')));
   assert.ok(f.sql.some(query => query.includes('INSERT INTO public."SyncChange"')));
   assert.ok(f.sql.some(query => query.includes("'student_enrollment'")));
+  const claim = f.sql.find(query => query.includes('FROM public."SyncInboxOperation" inbox'));
+  assert.ok(claim?.includes('NOT EXISTS'));
+  assert.ok(claim?.includes('earlier."sequence" < inbox."sequence"'));
 });
 
 test("worker applies offline enrollment withdrawal with compare-and-swap", async () => {
