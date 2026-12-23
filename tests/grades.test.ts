@@ -57,7 +57,18 @@ function fixture(options: FixtureOptions = {}) {
       if (query.includes('FROM public."ClassSubject"') && query.includes('"subjectId"')) return (opts.subjectLinked ? [{ id: subjectId }] : []) as T;
       if (query.includes('FROM public."Subject"')) return [{ id: subjectId }] as T;
       if (query.includes('FROM public."Assessment"') && query.includes("FOR UPDATE")) {
-        return [{ classId, yearId, maxPoints: opts.maxPoints, status: opts.assessmentStatus }] as T;
+        return [{ classId, yearId, maxPoints: opts.maxPoints, status: opts.assessmentStatus, syncVersion: 1 }] as T;
+      }
+      if (query.includes('FROM public."Assessment"') && query.includes('SELECT "id","schoolClassId"')) {
+        return [{ id: assessmentId, schoolClassId: classId, academicYearId: yearId, subjectId,
+          title: "Composition", assessmentType: "EXAM", period: "T1", heldOn: "2026-12-10",
+          maxPoints: "20.00", coefficient: "1.00", status: "DRAFT", publishedAt: null,
+          syncVersion: 2, createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }] as T;
+      }
+      if (query.includes('FROM public."Grade"') && query.includes('ORDER BY "enrollmentId"')) {
+        return opts.roster.map((enrollmentId, index) => ({ id: "c0000000-0000-4000-8000-00000000000" + (index + 1),
+          enrollmentId, points: "15.00", comment: "Évaluation de contrôle", syncVersion: 2,
+          updatedAt: "2026-12-10T00:00:00.000Z" })) as T;
       }
       if (query.includes('FROM public."StudentEnrollment"') && query.includes("FOR SHARE")) {
         return opts.roster.map((id) => ({ id })) as T;
@@ -68,7 +79,7 @@ function fixture(options: FixtureOptions = {}) {
       if (query.includes('UPDATE public."Assessment"')) { inserted.push("publish"); return [{ id: assessmentId, status: "PUBLISHED" }] as T; }
       if (query.includes('INSERT INTO public."Subject"')) { inserted.push("subject"); return [{ id: subjectId, code: "MAT", name: "Mathématiques", syncVersion:1, createdAt:"2026-12-20T00:00:00.000Z", updatedAt:"2026-12-20T00:00:00.000Z" }] as T; }
       if (query.includes('INSERT INTO public."ClassSubject"')) return [{organizationId:principal.organizationId,schoolClassId:classId,academicYearId:yearId,subjectId,syncVersion:1,createdAt:"2026-12-20T00:00:00.000Z",updatedAt:"2026-12-20T00:00:00.000Z"}] as T;
-      if (query.includes('INSERT INTO public."Assessment"')) { inserted.push("assessment"); return [{ id: assessmentId }] as T; }
+      if (query.includes('INSERT INTO public."Assessment"')) { inserted.push("assessment"); return [{ id: assessmentId, syncVersion: 1 }] as T; }
       return [] as T;
     },
     $executeRaw: async (strings:TemplateStringsArray,...params:unknown[]) => { queries.push(strings.join("?")); values.push(params); return 1; },
@@ -97,6 +108,9 @@ test("grade writes are tenant-scoped and audit the saved roster", async () => {
   assert.equal(response.status, 200);
   assert.equal(f.inserted.filter((x) => x === "grade").length, 2);
   assert.ok(f.inserted.includes("audit"));
+  assert.ok(f.queries.some((query) => query.includes('INSERT INTO public."SyncChange"')));
+  assert.ok(f.queries.some((query) => query.includes('INSERT INTO public."SyncOperation"')));
+  assert.ok(f.queries.some((query) => query.includes('"syncVersion"')));
   const gradeQuery = f.queries.findIndex((q) => q.includes('INSERT INTO public."Grade"'));
   assert.ok(f.values[gradeQuery].includes(principal.organizationId));
 });
@@ -144,6 +158,7 @@ test("publication writes publication metadata and an audit event", async () => {
   assert.equal(response.status, 200);
   assert.ok(f.inserted.includes("publish"));
   assert.ok(f.inserted.includes("audit"));
+  assert.ok(f.queries.some((query) => query.includes('INSERT INTO public."SyncChange"')));
 });
 
 test("published assessments cannot be published twice", async () => {
