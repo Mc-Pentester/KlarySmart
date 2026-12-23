@@ -56,8 +56,7 @@ export function AttendanceManager() {
         const studentMap=new Map(students.map(row=>[row.id,row]));
         const sheet=sheets.find(row=>row.schoolClassId===classId&&row.attendanceDate===date);
         const recordMap=new Map((sheet?.records??[]).map(row=>[row.enrollmentId,row]));
-        const selectedEnrollments=sheet?sheet.records.map(record=>enrollments.find(row=>row.id===record.enrollmentId)).filter((row):row is typeof enrollments[number]=>!!row):
-          enrollments.filter(row=>row.schoolClassId===classId&&row.status==="ACTIVE");
+        const selectedEnrollments=enrollments.filter(row=>row.schoolClassId===classId&&row.status==="ACTIVE");
         const list:AttendanceRow[]=selectedEnrollments.flatMap(enrollment=>{
           const student=studentMap.get(enrollment.studentId);if(!student)return[];
           const record=recordMap.get(enrollment.id);
