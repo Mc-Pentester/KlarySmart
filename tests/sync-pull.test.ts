@@ -484,7 +484,7 @@ test("report-card snapshots paginate with an authenticated stable keyset cursor"
   const f=fixture([],{reportCardRows:rows});
   const makeRequest=(pageCursor?:string)=>new Request("https://school.example.test/api/school/sync/snapshot",{
     method:"POST",headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
-    body:JSON.stringify({deviceId,reportCardsOnly:true,...(pageCursor?{reportCardsPageCursor:pageCursor}:{})}),
+    body:JSON.stringify({deviceId,reportCardsOnly:true,reportCardsPagination:true,...(pageCursor?{reportCardsPageCursor:pageCursor}:{})}),
   });
   const first=await f.snapshotHandler(makeRequest());
   assert.equal(first.status,200);
@@ -513,6 +513,12 @@ test("report-card snapshots paginate with an authenticated stable keyset cursor"
   assert.equal(all.length,5001);
   assert.equal(new Set(all.map(row=>row.reportCard.id)).size,5001);
   assert.equal(f.queries.filter(sql=>sql.includes("lock_sync_journal_state")).length,1);
+  const legacyFixture=fixture([],{reportCardRows:rows});
+  const legacyResponse=await legacyFixture.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot",{
+    method:"POST",headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+    body:JSON.stringify({deviceId,reportCardsOnly:true}),
+  }));
+  assert.equal(legacyResponse.status,413);
   const cursor=page1.reportCardsNextCursor!;
   const tampered=(cursor.startsWith("A")?"B":"A")+cursor.slice(1);
   assert.equal((await f.snapshotHandler(makeRequest(tampered))).status,400);
