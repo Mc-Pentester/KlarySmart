@@ -7,7 +7,7 @@ import { studentIdentificationCode } from "../src/sync/student-code.js";
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", studentCode: studentIdentificationCode("60000000-0000-4000-8000-000000000001"),
   firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 };
 class MemoryStore implements SyncClientStore {
-  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean; assessmentInitialized?:boolean; assessmentReadable?:boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean; attendanceInitialized?:boolean; attendanceReadable?:boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
+  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean; assessmentInitialized?:boolean; assessmentReadable?:boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean; reportCardsSnapshotInProgress?:boolean; reportCardsSnapshotPageCursor?:string|null; reportCardsSnapshotPullCursor?:string|null; attendanceInitialized?:boolean; attendanceReadable?:boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
   records = new Map<string, LocalStudent>();
   campusRecords = new Map<string, LocalCampus>();
   academicYearRecords = new Map<string, LocalAcademicYear>();
@@ -17,6 +17,7 @@ class MemoryStore implements SyncClientStore {
   enrollmentRecords = new Map<string, LocalEnrollment>();
   assessmentRecords = new Map<string, LocalAssessment>();
   reportCardRecords = new Map<string, LocalReportCard>();
+  reportCardStaging = new Map<string, LocalReportCard>();
   async state() { if(this.value?.initialized&&this.value.assessmentInitialized===undefined)this.value={...this.value,assessmentInitialized:true,assessmentReadable:false}; if(this.value?.initialized&&this.value.reportCardsInitialized===undefined)this.value={...this.value,reportCardsInitialized:true,reportCardsReadable:false}; return this.value; }
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
   async students() { return [...this.records.values()]; }
@@ -26,6 +27,19 @@ class MemoryStore implements SyncClientStore {
   async assessments() { return [...this.assessmentRecords.values()]; }
   async reportCards() { return [...this.reportCardRecords.values()]; }
   async applyReportCardSnapshot(rows:LocalReportCard[],complete:boolean,readable=true) { this.reportCardRecords=new Map((readable?rows:[]).map(row=>[row.reportCard.id,row]));this.value={...this.value!,reportCardsInitialized:complete,reportCardsReadable:readable}; }
+  async beginReportCardSnapshot() { this.reportCardStaging.clear();this.value={...this.value!,reportCardsSnapshotInProgress:true,reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:null}; }
+  async appendReportCardSnapshotPage(rows:LocalReportCard[],nextPageCursor:string|null,pullCursor:string) {
+    if(this.value?.reportCardsSnapshotPullCursor&&this.value.reportCardsSnapshotPullCursor!==pullCursor)throw new Error("snapshot cursor changed");
+    for(const row of rows)this.reportCardStaging.set(row.reportCard.id,row);
+    this.value={...this.value!,reportCardsSnapshotInProgress:true,reportCardsSnapshotPageCursor:nextPageCursor,reportCardsSnapshotPullCursor:pullCursor};
+  }
+  async commitReportCardSnapshot() {
+    if(!this.value?.reportCardsSnapshotInProgress||!this.value.reportCardsSnapshotPullCursor)throw new Error("snapshot staging missing");
+    this.reportCardRecords=new Map(this.reportCardStaging);
+    this.reportCardStaging.clear();
+    this.value={...this.value,cursor:this.value.reportCardsSnapshotPullCursor,reportCardsInitialized:true,reportCardsReadable:true,
+      reportCardsSnapshotInProgress:false,reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:null};
+  }
   async upsertAssessment(row:LocalAssessment) { this.assessmentRecords.set(row.assessment.id,row); }
   async setAssessmentSyncState(id:string,syncState:"SYNCED"|"CONFLICT") { const row=this.assessmentRecords.get(id);if(row)this.assessmentRecords.set(id,{...row,syncState}); }
   async applyAssessmentSnapshot(rows:LocalAssessment[],complete:boolean,readable=true,excludedIds:readonly string[]=[]) { const merged=new Map<string,LocalAssessment>();for(const row of rows)merged.set(row.assessment.id,{...row,syncState:"SYNCED"});if(complete&&readable)for(const row of this.assessmentRecords.values())if(!excludedIds.includes(row.assessment.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const server=merged.get(row.assessment.id);if(!server||row.assessment.syncVersion>server.assessment.syncVersion)merged.set(row.assessment.id,row);}this.assessmentRecords=merged;this.value={...this.value!,assessmentInitialized:complete,assessmentReadable:readable}; }
@@ -124,6 +138,47 @@ nodeTest("report-card pull changes are stored locally as read-only snapshots", a
   assert.equal(store.value?.cursor,"cursor-2");
   await store.applyReportCardSnapshot([],true,false);
   assert.deepEqual(await store.reportCards(),[]);
+});
+
+
+nodeTest("report-card snapshot resumes after network interruption without replacing the active cache", async () => {
+  const store=new MemoryStore();
+  const oldCard:LocalReportCard={reportCard:{id:"63000000-0000-4000-8000-000000000001",enrollmentId:"61000000-0000-4000-8000-000000000001",
+    academicYearId:"50000000-0000-4000-8000-000000000001",period:"T1",status:"ISSUED",snapshot:{student:{firstName:"Ancien"}},
+    issuedAt:"2026-12-01T00:00:00.000Z",voidedAt:null,voidReason:null,syncVersion:1}};
+  const firstCard:LocalReportCard={reportCard:{...oldCard.reportCard,id:"63000000-0000-4000-8000-000000000002",snapshot:{student:{firstName:"Premier"}}}};
+  const secondCard:LocalReportCard={reportCard:{...oldCard.reportCard,id:"63000000-0000-4000-8000-000000000003",snapshot:{student:{firstName:"Deuxième"}}}};
+  store.reportCardRecords.set(oldCard.reportCard.id,oldCard);
+  store.value={deviceKey:"device-key",deviceId:"70000000-0000-4000-8000-000000000001",cursor:"old-cursor",initialized:true,
+    academicYearsInitialized:true,catalogInitialized:true,enrollmentsInitialized:true,attendanceInitialized:true,attendanceReadable:true,
+    assessmentInitialized:true,assessmentReadable:false,reportCardsInitialized:false,reportCardsReadable:true};
+  const requested:string[]=[];
+  let interrupt=true;
+  const fetcher=async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const path=String(input);
+    if(path==="/api/school/sync/snapshot") {
+      const body=JSON.parse(String(init?.body)) as {reportCardsPageCursor?:string};
+      requested.push(body.reportCardsPageCursor??"first");
+      if(!body.reportCardsPageCursor)return response({reportCards:[firstCard],reportCardsReadable:true,reportCardsHasMore:true,
+        reportCardsNextCursor:"page-2",reportCardsSnapshotCursor:"stable-pull-cursor"});
+      if(interrupt){interrupt=false;throw new TypeError("network interrupted");}
+      return response({reportCards:[secondCard],reportCardsReadable:true,reportCardsHasMore:false,
+        reportCardsNextCursor:null,reportCardsSnapshotCursor:"stable-pull-cursor"});
+    }
+    if(path==="/api/school/sync/pull")return response({changes:[],nextCursor:"pull-after-snapshot",hasMore:false,
+      enrollmentsReadable:true,attendanceReadable:true,assessmentsReadable:false,reportCardsReadable:true});
+    throw new Error("Unexpected request "+path);
+  };
+  const client=new PwaSyncClient(store,fetcher,new SyncOutbox(new EmptyQueue()));
+  await assert.rejects(()=>client.syncOnce(),error=>error instanceof SyncHttpError&&error.code==="NETWORK_UNAVAILABLE");
+  assert.deepEqual([...store.reportCardRecords.keys()],[oldCard.reportCard.id]);
+  assert.equal(store.reportCardStaging.has(firstCard.reportCard.id),true);
+  assert.equal(store.value?.reportCardsSnapshotPageCursor,"page-2");
+  await client.syncOnce();
+  assert.deepEqual(new Set([...store.reportCardRecords.keys()]),new Set([firstCard.reportCard.id,secondCard.reportCard.id]));
+  assert.deepEqual(requested,["first","page-2","page-2"]);
+  assert.equal(store.value?.reportCardsInitialized,true);
+  assert.equal(store.value?.reportCardsSnapshotInProgress,false);
 });
 
 nodeTest("PWA local storage is isolated by organization and membership", () => {
