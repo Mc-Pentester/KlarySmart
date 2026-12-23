@@ -175,13 +175,9 @@ async function applyEnrollmentCreate(
   `;
   if (!students.length) return { reason: "STUDENT_NOT_FOUND_OR_INACTIVE", enrollment: null };
 
-  const classes = await tx.$queryRaw<Array<{ id: string; academicYearId: string; capacity: number | null; enrolledCount: number }>>`
-    SELECT cl."id", cl."academicYearId", cl."capacity",
-      (SELECT COUNT(*)::int FROM public."StudentEnrollment" existing
-       WHERE existing."organizationId" = ${operation.organizationId}::uuid
-         AND existing."schoolClassId" = cl."id"
-         AND existing."status" = 'ACTIVE'::"EnrollmentStatus"
-         AND existing."deletedAt" IS NULL) AS "enrolledCount"
+  // Lock first, then count in a separate READ COMMITTED statement.
+  const classes = await tx.$queryRaw<Array<{ id: string; academicYearId: string; capacity: number | null }>>`
+    SELECT cl."id", cl."academicYearId", cl."capacity"
     FROM public."SchoolClass" cl
     INNER JOIN public."AcademicYear" year
       ON year."organizationId" = cl."organizationId" AND year."id" = cl."academicYearId"
@@ -194,6 +190,15 @@ async function applyEnrollmentCreate(
   `;
   if (!classes.length) return { reason: "CLASS_OR_ACTIVE_YEAR_NOT_FOUND", enrollment: null };
   const schoolClass = classes[0];
+  const counts = await tx.$queryRaw<Array<{ enrolledCount: number }>>`
+    SELECT COUNT(*)::int AS "enrolledCount"
+    FROM public."StudentEnrollment"
+    WHERE "organizationId" = ${operation.organizationId}::uuid
+      AND "schoolClassId" = ${schoolClass.id}::uuid
+      AND "status" = 'ACTIVE'::"EnrollmentStatus"
+      AND "deletedAt" IS NULL
+  `;
+  const enrolledCount = counts[0]?.enrolledCount ?? 0;
 
   const existing = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM public."StudentEnrollment"
@@ -205,7 +210,7 @@ async function applyEnrollmentCreate(
     FOR UPDATE
   `;
   if (existing.length) return { reason: "ACTIVE_ENROLLMENT_ALREADY_EXISTS", enrollment: null };
-  if (schoolClass.capacity !== null && schoolClass.enrolledCount >= schoolClass.capacity) {
+  if (schoolClass.capacity !== null && enrolledCount >= schoolClass.capacity) {
     return { reason: "CLASS_CAPACITY_REACHED", enrollment: null };
   }
 
