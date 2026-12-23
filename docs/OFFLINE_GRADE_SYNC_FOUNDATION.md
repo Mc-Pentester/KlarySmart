@@ -1,21 +1,32 @@
-# Fondation de synchronisation des notes et évaluations
+# Synchronisation hors ligne des notes et évaluations
 
-## Étape 1 — Versionnage et journal serveur
+## État de la réalisation
 
-Cette étape ajoute une version monotone à `Assessment` et `Grade`. Une évaluation constitue l'agrégat de réplication : une sauvegarde complète de la classe incrémente sa version et met à jour les versions de ses notes dans la même transaction. La publication verrouille également l'agrégat, incrémente sa version et est journalisée.
+La PR ajoute la fondation serveur et le premier parcours client de synchronisation des notes. Le type `assessment` n'est annoncé au Pull que par un client qui envoie explicitement la capacité `assessmentGrades`. Un ancien client ne reçoit donc pas une entité qu'il ne sait pas appliquer et son curseur reste bloqué devant ce changement.
 
-Le journal `SyncChange` contient une photographie cohérente de l'évaluation et de ses notes, sans noms, prénoms ni codes d'élèves. Les identifiants d'inscription servent de clés de liaison. L'écriture métier, l'opération de réplication et le changement sont atomiques dans la transaction tenant.
+### Serveur
 
-## Compatibilité et déploiement
+- `Assessment` et `Grade` possèdent une version monotone.
+- La création, la sauvegarde complète des notes et la publication journalisent un snapshot transactionnel.
+- Le snapshot ne contient pas de noms, prénoms ni codes d'élèves; il utilise les identifiants d'inscription.
+- Le worker accepte uniquement une opération `UPDATE` d'un agrégat d'évaluation existant et en brouillon.
+- Le worker vérifie `baseVersion`, le barème, l'ensemble exact des inscriptions actives et la permission `grade.create` ou `grade.update`.
+- Le Pull et le snapshot dédié exigent `assessment.read` et `grade.read`.
 
-Le type d'entité `assessment` reste volontairement non consommé par les anciens clients de synchronisation. Le mécanisme de pull existant bloque le curseur devant une entité inconnue au lieu de sauter le changement. Il faut intégrer dans une étape ultérieure le snapshot, le pull, le traitement push côté worker et le client IndexedDB avant d'activer la réplication hors ligne des notes.
+### Client
 
-La migration est additive et n'est pas appliquée automatiquement à la base utilisateur. Sauvegarde, application contrôlée et vérification restent nécessaires.
+- Un magasin IndexedDB `assessments` version 10 conserve les agrégats chiffrés.
+- Le snapshot initial et les changements Pull sont validés avant écriture; le curseur n'avance pas si un agrégat est invalide.
+- La saisie locale vérifie le brouillon, le roster actif et le barème, puis ajoute une opération versionnée à l'outbox chiffrée.
+- Les états `PENDING`, `SYNCED` et `CONFLICT` sont conservés. Un conflit ne se rejoue pas automatiquement; sa résolution recharge le snapshot serveur.
 
-## Étapes suivantes
+## Limites restantes avant activation complète
 
-1. Ajouter la lecture autorisée des agrégats d'évaluation dans snapshot et pull.
-2. Ajouter le traitement push idempotent, avec contrôle strict de `baseVersion`, état brouillon et roster actif.
-3. Ajouter le store IndexedDB chiffré et les opérations d'outbox pour les évaluations.
-4. Ajouter la fusion de snapshot et les états `PENDING`, `SYNCED`, `CONFLICT`.
-5. Tester les conflits multi-appareils, la perte réseau, la reconnexion, la publication et les permissions sur PostgreSQL réel.
+- Ajouter un test d'intégration PostgreSQL réel qui exerce le Push d'une note depuis deux appareils et vérifie l'idempotence, les permissions, le rollback et le conflit de version.
+- Tester la perte réseau et la reconnexion avec le worker réel et le client IndexedDB dans un navigateur.
+- Relier les écrans de saisie des notes au nouveau service client et vérifier les états de synchronisation visibles.
+- Vérifier les migrations sur une base de test isolée. La migration additive n'est pas appliquée à la base utilisateur.
+
+## Sécurité et compatibilité
+
+La migration est additive. Aucun déploiement ni changement de schéma n'est appliqué à la base utilisateur depuis cette PR. L'activation du client dépend des permissions de lecture et des snapshots autorisés. Les opérations de publication restent en ligne et contrôlées par le serveur; le Push hors ligne ne peut pas publier une évaluation.
