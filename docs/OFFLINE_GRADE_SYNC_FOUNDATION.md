@@ -19,12 +19,13 @@ La PR ajoute la fondation serveur et le premier parcours client de synchronisati
 - Le snapshot initial et les changements Pull sont validés avant écriture; le curseur n'avance pas si un agrégat est invalide.
 - La saisie locale vérifie le brouillon, le roster actif et le barème, puis ajoute une opération versionnée à l'outbox chiffrée.
 - Les états `PENDING`, `SYNCED` et `CONFLICT` sont conservés. Un conflit ne se rejoue pas automatiquement; sa résolution recharge le snapshot serveur.
+- L’écran de saisie des notes lit les évaluations, élèves et notes depuis le cache en cas de perte réseau. Toutes les sauvegardes passent par l’outbox versionnée; la publication reste en ligne et attend la synchronisation complète.
 
 ## Limites restantes avant activation complète
 
 - Le test PostgreSQL réel du worker exerce des mises à jour versionnées depuis deux appareils et vérifie le journal agrégé ainsi que l’absence de retraitement d’une opération terminée. Les refus de permissions et conflits de séquence HTTP restent à couvrir en intégration.
 - Tester la perte réseau et la reconnexion avec le worker réel et le client IndexedDB dans un navigateur.
-- Relier les écrans de saisie des notes au nouveau service client et vérifier les états de synchronisation visibles.
+- Effectuer un parcours navigateur réel (mobile et bureau) : initialisation du snapshot, perte réseau, saisie hors ligne, reconnexion, résolution d’un conflit et publication après synchronisation.
 - Vérifier les migrations sur une base de test isolée. La migration additive n'est pas appliquée à la base utilisateur.
 
 ## Sécurité et compatibilité
