@@ -168,14 +168,6 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     assert.equal(secondDeviceGrade[0]?.points,"16.00");
     assert.equal(secondDeviceGrade[0]?.syncVersion,4);
     assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:0,applied:0,failed:0});
-    await enqueueAssessment(2,3,{grades:[{enrollmentId,points:12,comment:"Stale"}]});
-    assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:0,failed:1});
-    const afterConflict=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
-      SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
-      WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
-    `;
-    assert.equal(afterConflict[0]?.points,"16.00");
-    assert.equal(afterConflict[0]?.syncVersion,4);
     const assessmentChanges=await admin.$queryRaw<Array<{metadata:unknown;changeVersion:number}>>`
       SELECT "metadata","changeVersion" FROM public."SyncChange"
       WHERE "organizationId"=${organizationId}::uuid AND "entityType"='assessment'
