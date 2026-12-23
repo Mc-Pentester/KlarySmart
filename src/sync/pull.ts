@@ -159,6 +159,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     }
   } else state = verified;
 
+  const canReadStudents = await hasTenantPermission(tx, context.organizationId, context.membershipId, "student.read");
   const canReadCampus = await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
   const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
   const canReadClasses = await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
@@ -176,7 +177,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     INNER JOIN public."SyncOperation" operation
       ON operation."organizationId" = change."organizationId" AND operation."id" = change."operationId"
     WHERE change."organizationId" = ${context.organizationId}::uuid
-      AND (change."entityType" = 'student' OR (${canReadCampus}::boolean AND change."entityType" = 'campus') OR (${canReadAcademicYear}::boolean AND change."entityType" = 'academic_year') OR (${canReadClasses}::boolean AND change."entityType" = 'school_class') OR (${canReadSubjects}::boolean AND change."entityType" = 'subject') OR (${canReadClassSubjects}::boolean AND change."entityType" = 'class_subject') OR (${canReadEnrollments}::boolean AND change."entityType" = 'student_enrollment') OR (${canReadAttendance}::boolean AND change."entityType" = 'attendance_sheet') OR (${canReadAssessments}::boolean AND change."entityType" = 'assessment') OR (${canReadReportCards}::boolean AND change."entityType" = 'report_card'))
+      AND ((${canReadStudents}::boolean AND change."entityType" = 'student') OR (${canReadCampus}::boolean AND change."entityType" = 'campus') OR (${canReadAcademicYear}::boolean AND change."entityType" = 'academic_year') OR (${canReadClasses}::boolean AND change."entityType" = 'school_class') OR (${canReadSubjects}::boolean AND change."entityType" = 'subject') OR (${canReadClassSubjects}::boolean AND change."entityType" = 'class_subject') OR (${canReadEnrollments}::boolean AND change."entityType" = 'student_enrollment') OR (${canReadAttendance}::boolean AND change."entityType" = 'attendance_sheet') OR (${canReadAssessments}::boolean AND change."entityType" = 'assessment') OR (${canReadReportCards}::boolean AND change."entityType" = 'report_card'))
       AND operation."operationType" = 'PUSH'::"SyncOperationType"
       AND operation."status" = 'COMPLETED'::"SyncOperationStatus"
       AND change."sequence" > ${state.sequence}::bigint
@@ -189,7 +190,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
           AND unsupported_operation."id" = unsupported."operationId"
         WHERE unsupported."organizationId" = ${context.organizationId}::uuid
           AND unsupported."sequence" > ${state.sequence}::bigint
-          AND (unsupported."entityType" NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet', 'assessment', 'report_card') OR (NOT ${canReadCampus}::boolean AND unsupported."entityType" = 'campus') OR (NOT ${canReadAcademicYear}::boolean AND unsupported."entityType" = 'academic_year') OR (NOT ${canReadClasses}::boolean AND unsupported."entityType" = 'school_class') OR (NOT ${canReadSubjects}::boolean AND unsupported."entityType" = 'subject') OR (NOT ${canReadClassSubjects}::boolean AND unsupported."entityType" = 'class_subject') OR (NOT ${canReadEnrollments}::boolean AND unsupported."entityType" = 'student_enrollment') OR (NOT ${canReadAttendance}::boolean AND unsupported."entityType" = 'attendance_sheet') OR (NOT ${canReadAssessments}::boolean AND unsupported."entityType" = 'assessment') OR (NOT ${canReadReportCards}::boolean AND unsupported."entityType" = 'report_card'))
+          AND (unsupported."entityType" NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet', 'assessment', 'report_card') OR (NOT ${canReadStudents}::boolean AND unsupported."entityType" = 'student') OR (NOT ${canReadCampus}::boolean AND unsupported."entityType" = 'campus') OR (NOT ${canReadAcademicYear}::boolean AND unsupported."entityType" = 'academic_year') OR (NOT ${canReadClasses}::boolean AND unsupported."entityType" = 'school_class') OR (NOT ${canReadSubjects}::boolean AND unsupported."entityType" = 'subject') OR (NOT ${canReadClassSubjects}::boolean AND unsupported."entityType" = 'class_subject') OR (NOT ${canReadEnrollments}::boolean AND unsupported."entityType" = 'student_enrollment') OR (NOT ${canReadAttendance}::boolean AND unsupported."entityType" = 'attendance_sheet') OR (NOT ${canReadAssessments}::boolean AND unsupported."entityType" = 'assessment') OR (NOT ${canReadReportCards}::boolean AND unsupported."entityType" = 'report_card'))
           AND unsupported_operation."operationType" = 'PUSH'::"SyncOperationType"
           AND unsupported_operation."status" = 'COMPLETED'::"SyncOperationStatus"
       ), 9223372036854775807::bigint)
@@ -238,7 +239,7 @@ export function createSyncPullHandler(
   return createTenantContextMiddleware(
     auth,
     database,
-    requirePermissions(["sync.pull", "student.read"], pullRoute(cursorSecret)),
+    requirePermissions(["sync.pull"], pullRoute(cursorSecret)),
   );
 }
 
@@ -277,6 +278,8 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     FOR SHARE
   `;
   if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
+  const canReadStudents = await hasTenantPermission(tx, context.organizationId, context.membershipId, "student.read");
+  if (!reportCardsOnly && !canReadStudents) return json(403, { error: "Permission de lecture des élèves requise." });
   const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
   const canReadAssessments = assessmentsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "assessment.read") && await hasTenantPermission(tx, context.organizationId, context.membershipId, "grade.read");
   const canReadReportCards = reportCardsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "report.academic.read");
@@ -367,5 +370,5 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
 };
 
 export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
-  return createTenantContextMiddleware(auth, database, requirePermissions(["sync.pull", "student.read"], snapshotRoute(cursorSecret)));
+  return createTenantContextMiddleware(auth, database, requirePermissions(["sync.pull"], snapshotRoute(cursorSecret)));
 }
