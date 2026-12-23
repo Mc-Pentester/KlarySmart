@@ -156,7 +156,6 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
   const parsed = parseRequest(await readBody(request));
   if (!parsed) return json(400, { error: "Requête de synchronisation invalide." });
 
-  const reportCardsPageCursorValue = (body as Record<string, unknown>).reportCardsPageCursor as string | undefined;
   const devices = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM public."Device"
     WHERE "organizationId" = ${context.organizationId}::uuid
@@ -298,6 +297,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   const attendanceSheetsCapability = (body as { attendanceSheets?: boolean }).attendanceSheets === true;
   const assessmentsOnly = (body as { assessmentsOnly?: boolean }).assessmentsOnly === true;
   const reportCardsOnly = (body as { reportCardsOnly?: boolean }).reportCardsOnly === true;
+  const reportCardsPageCursorValue = (body as Record<string, unknown>).reportCardsPageCursor as string | undefined;
   const devices = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM public."Device"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
