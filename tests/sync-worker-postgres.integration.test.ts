@@ -210,10 +210,10 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     assert.equal(student[0]?.syncVersion, 3);
     assert.ok(student[0]?.deletedAt);
     const changes = await admin.$queryRaw<Array<{ sequence: bigint; metadata: unknown }>>`SELECT "sequence","metadata" FROM public."SyncChange" WHERE "organizationId"=${organizationId}::uuid ORDER BY "sequence"`;
-    assert.deepEqual(changes.map(change => String(change.sequence)), ["1", "2", "3", "4", "5"]);
-    assert.equal((changes[2]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,1);
-    assert.equal((changes[3]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,2);
-    const tombstone = changes[4]?.metadata as { tombstone?: Record<string, unknown> };
+    assert.deepEqual(changes.map(change => String(change.sequence)), ["1", "2", "3", "4", "5", "6", "7"]);
+    assert.equal((changes[4]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,1);
+    assert.equal((changes[5]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,2);
+    const tombstone = changes[6]?.metadata as { tombstone?: Record<string, unknown> };
     assert.ok(tombstone?.tombstone?.id === studentId);
     assert.equal("firstName" in (tombstone?.tombstone ?? {}), false);
     assert.equal("admissionNumber" in (tombstone?.tombstone ?? {}), false);
