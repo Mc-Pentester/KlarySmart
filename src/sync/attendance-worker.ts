@@ -106,12 +106,10 @@ export async function applyAttendanceSheetOperation(
 
   const enrolled = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT e."id" FROM public."StudentEnrollment" e
-    JOIN public."Student" s ON s."organizationId" = e."organizationId" AND s."id" = e."studentId"
     WHERE e."organizationId" = ${operation.organizationId}::uuid
       AND e."schoolClassId" = ${payload.classId}::uuid AND e."academicYearId" = ${schoolClass.academicYearId}::uuid
-      AND e."status" = 'ACTIVE'::"EnrollmentStatus" AND e."deletedAt" IS NULL
-      AND s."status" = 'ACTIVE'::"StudentStatus" AND s."deletedAt" IS NULL
-    ORDER BY e."id" FOR SHARE OF e, s
+      AND e."status" = 'ACTIVE'::"EnrollmentStatus"
+    ORDER BY e."id" FOR SHARE
   `;
   const expected = enrolled.map((row) => row.id).sort();
   const submitted = payload.records.map((row) => row.enrollmentId).sort();
