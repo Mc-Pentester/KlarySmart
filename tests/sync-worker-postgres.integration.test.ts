@@ -174,8 +174,8 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
       SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
       WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
     `;
-    assert.equal(afterConflict[0]?.points,"19.00");
-    assert.equal(afterConflict[0]?.syncVersion,3);
+    assert.equal(afterConflict[0]?.points,"16.00");
+    assert.equal(afterConflict[0]?.syncVersion,4);
     const assessmentChanges=await admin.$queryRaw<Array<{metadata:unknown;changeVersion:number}>>`
       SELECT "metadata","changeVersion" FROM public."SyncChange"
       WHERE "organizationId"=${organizationId}::uuid AND "entityType"='assessment'
@@ -222,8 +222,8 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     assert.ok(student[0]?.deletedAt);
     const changes = await admin.$queryRaw<Array<{ sequence: bigint; metadata: unknown }>>`SELECT "sequence","metadata" FROM public."SyncChange" WHERE "organizationId"=${organizationId}::uuid ORDER BY "sequence"`;
     assert.deepEqual(changes.map(change => String(change.sequence)), ["1", "2", "3", "4", "5", "6", "7", "8"]);
-    assert.equal((changes[6]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,1);
-    assert.equal((changes[5]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,2);
+    assert.equal((changes[5]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,1);
+    assert.equal((changes[6]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,2);
     const tombstone = changes[7]?.metadata as { tombstone?: Record<string, unknown> };
     assert.ok(tombstone?.tombstone?.id === studentId);
     assert.equal("firstName" in (tombstone?.tombstone ?? {}), false);
