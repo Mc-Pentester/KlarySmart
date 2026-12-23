@@ -197,7 +197,7 @@ function normalizeAttendanceSheet(value:unknown):LocalAttendanceSheet|null {
   if(!value||typeof value!=="object"||Array.isArray(value))return null;
   const row=value as Record<string,unknown>;
   if(typeof row.id!=="string"||typeof row.schoolClassId!=="string"||
-    typeof row.attendanceDate!=="string"||!/^\\d{4}-\\d{2}-\\d{2}$/.test(row.attendanceDate)||
+    typeof row.attendanceDate!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(row.attendanceDate)||
     Number.isNaN(Date.parse(row.attendanceDate))||
     !Number.isSafeInteger(row.syncVersion)||(row.syncVersion as number)<1||
     typeof row.createdAt!=="string"||Number.isNaN(Date.parse(row.createdAt))||
