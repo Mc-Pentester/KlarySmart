@@ -28,15 +28,19 @@ export interface LocalSchoolClass { id:string; academicYearId:string; campusId:s
 export interface LocalSubject { id:string; code:string; name:string; syncVersion:number; createdAt:string; updatedAt:string; }
 export interface LocalClassSubject { schoolClassId:string; academicYearId:string; subjectId:string; syncVersion:number; createdAt:string; updatedAt:string; }
 export interface LocalEnrollment { id:string; studentId:string; academicYearId:string; schoolClassId:string; status:"ACTIVE"|"WITHDRAWN"; syncVersion:number; enrolledAt:string; withdrawnAt:string|null; createdAt:string; updatedAt:string; syncState?:"PENDING"|"SYNCED"|"CONFLICT"; }
+export interface LocalAttendanceRecord { enrollmentId:string; status:"PRESENT"|"ABSENT"|"LATE"|"EXCUSED"; reason:string|null; }
+export interface LocalAttendanceSheet { id:string; schoolClassId:string; attendanceDate:string; syncVersion:number; records:LocalAttendanceRecord[]; createdAt:string; updatedAt:string; syncState?:"PENDING"|"SYNCED"|"CONFLICT"; }
 interface ClientState {
   deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean;
   awaiting?: Array<{ aggregateId: string; version: number }>;
+  attendanceInitialized?: boolean; attendanceReadable?: boolean;
 }
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 interface StoredCampus { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 interface StoredAcademicYear { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 interface StoredCatalog { id:string; entityType:"school_class"|"subject"|"class_subject"; entityId:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
 interface StoredEnrollment { id:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
+interface StoredAttendanceSheet { id:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
 export interface SyncClientStore {
   state(): Promise<ClientState | null>;
   saveState(state: ClientState): Promise<void>;
@@ -44,6 +48,10 @@ export interface SyncClientStore {
   campuses(): Promise<LocalCampus[]>;
   academicYears(): Promise<LocalAcademicYear[]>;
   enrollments(): Promise<LocalEnrollment[]>;
+  attendanceSheets?(): Promise<LocalAttendanceSheet[]>;
+  upsertAttendanceSheet?(sheet:LocalAttendanceSheet):Promise<void>;
+  applyAttendanceSnapshot?(sheets:LocalAttendanceSheet[],complete:boolean,readable?:boolean,excludedIds?:readonly string[]):Promise<void>;
+  setAttendanceSyncState?(sheetId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   upsertEnrollment(enrollment:LocalEnrollment):Promise<void>;
   setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   applyEnrollmentSnapshot(enrollments:LocalEnrollment[],complete:boolean,excludedIds?:readonly string[]):Promise<void>;
@@ -52,13 +60,13 @@ export interface SyncClientStore {
   upsertStudent(student: LocalStudent): Promise<void>;
   removeStudent(studentId: string): Promise<void>;
   removeCampus(campusId: string): Promise<void>;
-  applySnapshot(students: LocalStudent[], cursor: string, campuses?: LocalCampus[], academicYears?: LocalAcademicYear[], classes?:LocalSchoolClass[], subjects?:LocalSubject[], classSubjects?:LocalClassSubject[], catalogComplete?:boolean, enrollments?:LocalEnrollment[]): Promise<void>;
+  applySnapshot(students: LocalStudent[], cursor: string, campuses?: LocalCampus[], academicYears?: LocalAcademicYear[], classes?:LocalSchoolClass[], subjects?:LocalSubject[], classSubjects?:LocalClassSubject[], catalogComplete?:boolean, enrollments?:LocalEnrollment[], attendanceSheets?:LocalAttendanceSheet[], attendanceReadable?:boolean): Promise<void>;
   applyAcademicYearSnapshot(academicYears: LocalAcademicYear[]): Promise<void>;
   applyChanges(changes: SyncChange[], cursor: string): Promise<void>;
 }
 export interface SyncChange {
   entityType: string; entityId: string; changeVersion: number;
-  data: { student?: LocalStudent; campus?: LocalCampus; academicYear?: LocalAcademicYear; schoolClass?:LocalSchoolClass; subject?:LocalSubject; classSubject?:LocalClassSubject; enrollment?:LocalEnrollment; tombstone?: { id: string; version: number; deletedAt: string } };
+  data: { student?: LocalStudent; campus?: LocalCampus; academicYear?: LocalAcademicYear; schoolClass?:LocalSchoolClass; subject?:LocalSubject; classSubject?:LocalClassSubject; enrollment?:LocalEnrollment; attendanceSheet?:LocalAttendanceSheet; tombstone?: { id: string; version: number; deletedAt: string } };
 }
 export interface SyncSummary {
   registered: boolean; snapshotApplied: boolean; pushed: number; blocked: number;
@@ -185,6 +193,33 @@ function contextForEnrollment(enrollment: LocalEnrollment) {
     sequence: enrollment.syncVersion, baseVersion: enrollment.syncVersion - 1 };
 }
 
+function normalizeAttendanceSheet(value:unknown):LocalAttendanceSheet|null {
+  if(!value||typeof value!=="object"||Array.isArray(value))return null;
+  const row=value as Record<string,unknown>;
+  if(typeof row.id!=="string"||typeof row.schoolClassId!=="string"||
+    typeof row.attendanceDate!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(row.attendanceDate)||
+    Number.isNaN(Date.parse(row.attendanceDate))||
+    !Number.isSafeInteger(row.syncVersion)||(row.syncVersion as number)<1||
+    typeof row.createdAt!=="string"||Number.isNaN(Date.parse(row.createdAt))||
+    typeof row.updatedAt!=="string"||Number.isNaN(Date.parse(row.updatedAt))||
+    !Array.isArray(row.records)||row.records.length<1||row.records.length>500||
+    (row.syncState!==undefined&&!["PENDING","SYNCED","CONFLICT"].includes(String(row.syncState))))return null;
+  const seen=new Set<string>();
+  for(const item of row.records){
+    if(!item||typeof item!=="object"||Array.isArray(item))return null;
+    const record=item as Record<string,unknown>;
+    if(typeof record.enrollmentId!=="string"||!["PRESENT","ABSENT","LATE","EXCUSED"].includes(String(record.status))||
+      (record.reason!==null&&typeof record.reason!=="string")||
+      (typeof record.reason==="string"&&record.reason.length>500)||seen.has(record.enrollmentId))return null;
+    seen.add(record.enrollmentId);
+  }
+  return {...row,syncState:row.syncState==="PENDING"||row.syncState==="CONFLICT"?row.syncState:"SYNCED"} as unknown as LocalAttendanceSheet;
+}
+function contextForAttendanceSheet(sheet:LocalAttendanceSheet) {
+  return {idempotencyKey:"attendance-sheet:"+sheet.id+":"+sheet.syncVersion,aggregateType:"attendance_sheet",
+    aggregateId:sheet.id,sequence:sheet.syncVersion,baseVersion:sheet.syncVersion-1};
+}
+
 export class IndexedDbSyncClientStore implements SyncClientStore {
   private db?: Promise<IDBDatabase>;
   private readonly cipher: SyncPayloadCipher;
@@ -200,7 +235,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(this.databaseName, 8);
+      const request = this.factory.open(this.databaseName, 9);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("outbox")) {
@@ -213,6 +248,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         if (!db.objectStoreNames.contains("academic-years")) db.createObjectStore("academic-years", { keyPath: "id" });
         if (!db.objectStoreNames.contains("school-catalog")) db.createObjectStore("school-catalog", { keyPath: "id" });
         if (!db.objectStoreNames.contains("enrollments")) db.createObjectStore("enrollments", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("attendance-sheets")) db.createObjectStore("attendance-sheets", { keyPath: "id" });
         if (!db.objectStoreNames.contains("sync-meta")) db.createObjectStore("sync-meta", { keyPath: "id" });
       };
       request.onsuccess = () => resolve(request.result);
@@ -300,6 +336,36 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }
     return result;
   }
+  async attendanceSheets():Promise<LocalAttendanceSheet[]> {
+    const db=await this.open();
+    const rows=await new Promise<StoredAttendanceSheet[]>((resolve,reject)=>{const req=db.transaction("attendance-sheets","readonly").objectStore("attendance-sheets").getAll();req.onsuccess=()=>resolve(req.result as StoredAttendanceSheet[]);req.onerror=()=>reject(req.error);});
+    const result:LocalAttendanceSheet[]=[];
+    for(const row of rows){const value=await this.cipher.decrypt(row.payload,row.context);const sheet=normalizeAttendanceSheet(value);if(sheet)result.push(sheet);}
+    return result;
+  }
+  async upsertAttendanceSheet(sheet:LocalAttendanceSheet):Promise<void> {
+    const normalized=normalizeAttendanceSheet(sheet);if(!normalized)throw new Error("Feuille de présence locale invalide.");
+    const context=contextForAttendanceSheet(normalized);
+    const row:StoredAttendanceSheet={id:normalized.id,version:normalized.syncVersion,context,
+      payload:await this.cipher.encrypt(normalized as unknown as Record<string,unknown>,context)};
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{const tx=db.transaction("attendance-sheets","readwrite");tx.objectStore("attendance-sheets").put(row);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
+  }
+  async setAttendanceSyncState(sheetId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void> {
+    const stored=(await this.readStoredAttendanceSheets()).find(row=>row.id===sheetId);if(!stored)return;
+    const current=normalizeAttendanceSheet(await this.cipher.decrypt(stored.payload,stored.context));if(!current)return;
+    await this.upsertAttendanceSheet({...current,syncState});
+  }
+  async applyAttendanceSnapshot(sheets:LocalAttendanceSheet[],complete:boolean,readable=true,excludedIds:readonly string[]=[]):Promise<void> {
+    if(sheets.length>5000||sheets.some(row=>!normalizeAttendanceSheet(row)))throw new Error("Snapshot des présences invalide ou trop volumineux.");
+    const local=complete?await this.attendanceSheets():[];
+    const merged=new Map<string,LocalAttendanceSheet>();
+    for(const row of sheets)merged.set(row.id,{...row,syncState:"SYNCED"});
+    if(complete&&readable)for(const row of local)if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const current=merged.get(row.id);if(!current||row.syncVersion>current.syncVersion)merged.set(row.id,row);}
+    const encrypted:StoredAttendanceSheet[]=await Promise.all([...merged.values()].map(async sheet=>{const context=contextForAttendanceSheet(sheet);return{id:sheet.id,version:sheet.syncVersion,context,payload:await this.cipher.encrypt(sheet as unknown as Record<string,unknown>,context)};}));
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{const tx=db.transaction(["attendance-sheets","sync-meta"],"readwrite");const store=tx.objectStore("attendance-sheets");store.clear();for(const row of encrypted)store.put(row);const meta=tx.objectStore("sync-meta"),get=meta.get("state");get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),attendanceInitialized:complete,attendanceReadable:readable}});tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
+  }
   async upsertEnrollment(enrollment:LocalEnrollment):Promise<void> {
     const normalized = normalizeEnrollment(enrollment);
     if (!normalized) throw new Error("Dossier d’inscription local invalide.");
@@ -383,8 +449,8 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       tx.onabort = () => reject(tx.error);
     });
   }
-  async applySnapshot(students: LocalStudent[], cursor: string, campuses: LocalCampus[] = [], academicYears: LocalAcademicYear[] = [], classes: LocalSchoolClass[] = [], subjects: LocalSubject[] = [], classSubjects: LocalClassSubject[] = [], catalogComplete = true, enrollments: LocalEnrollment[] = []): Promise<void> {
-    if (students.length > 5000 || students.some(s => !isStudent(s)) || campuses.length > 5000 || campuses.some(c => !normalizeCampus(c)) || academicYears.length > 5000 || academicYears.some(y => !normalizeAcademicYear(y)) || classes.length > 5000 || classes.some(y => !normalizeSchoolClass(y)) || subjects.length > 5000 || subjects.some(y => !normalizeSubject(y)) || classSubjects.length > 5000 || classSubjects.some(y => !normalizeClassSubject(y)) || enrollments.length > 5000 || enrollments.some(y => !normalizeEnrollment(y))) throw new Error("Snapshot initial invalide ou trop volumineux.");
+  async applySnapshot(students: LocalStudent[], cursor: string, campuses: LocalCampus[] = [], academicYears: LocalAcademicYear[] = [], classes: LocalSchoolClass[] = [], subjects: LocalSubject[] = [], classSubjects: LocalClassSubject[] = [], catalogComplete = true, enrollments: LocalEnrollment[] = [], attendanceSheets:LocalAttendanceSheet[] = [], attendanceReadable=false): Promise<void> {
+    if (students.length > 5000 || students.some(s => !isStudent(s)) || campuses.length > 5000 || campuses.some(c => !normalizeCampus(c)) || academicYears.length > 5000 || academicYears.some(y => !normalizeAcademicYear(y)) || classes.length > 5000 || classes.some(y => !normalizeSchoolClass(y)) || subjects.length > 5000 || subjects.some(y => !normalizeSubject(y)) || classSubjects.length > 5000 || classSubjects.some(y => !normalizeClassSubject(y)) || enrollments.length > 5000 || enrollments.some(y => !normalizeEnrollment(y)) || attendanceSheets.length > 5000 || attendanceSheets.some(y => !normalizeAttendanceSheet(y))) throw new Error("Snapshot initial invalide ou trop volumineux.");
     const encrypted = await Promise.all(students.map(async student => ({
       id: student.id, version: student.syncVersion, context: contextFor(student),
       payload: await this.cipher.encrypt(student as unknown as Record<string, unknown>, contextFor(student)),
@@ -401,6 +467,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       id: enrollment.id, version: enrollment.syncVersion, context: contextForEnrollment(enrollment),
       payload: await this.cipher.encrypt(enrollment as unknown as Record<string,unknown>, contextForEnrollment(enrollment)),
     } satisfies StoredEnrollment)));
+    const encryptedAttendanceSheets:StoredAttendanceSheet[] = await Promise.all(attendanceSheets.map(async sheet=>{const normalized={...sheet,syncState:"SYNCED" as const};const context=contextForAttendanceSheet(normalized);return{id:normalized.id,version:normalized.syncVersion,context,payload:await this.cipher.encrypt(normalized as unknown as Record<string,unknown>,context)};}));
     const encryptedCatalog: StoredCatalog[] = [];
     const addCatalog = async (entityType: StoredCatalog["entityType"], entityId: string, version: number, value: Record<string, unknown>) => {
       const context = { idempotencyKey: entityType + ":" + entityId, aggregateType: entityType, aggregateId: entityId, sequence: version, baseVersion: version - 1 };
@@ -411,7 +478,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     for (const row of classSubjects) await addCatalog("class_subject", [row.schoolClassId,row.academicYearId,row.subjectId].join(":"), row.syncVersion, row as unknown as Record<string, unknown>);
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "enrollments", "sync-meta"], "readwrite");
+      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "enrollments", "attendance-sheets", "sync-meta"], "readwrite");
       const store = tx.objectStore("students"); store.clear();
       for (const row of encrypted) store.put(row);
       const campusStore = tx.objectStore("campuses"); campusStore.clear();
@@ -420,9 +487,10 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       for (const row of encryptedAcademicYears) academicYearStore.put(row);
       const catalogStore = tx.objectStore("school-catalog"); catalogStore.clear(); for (const row of encryptedCatalog) catalogStore.put(row);
       const enrollmentStore = tx.objectStore("enrollments"); enrollmentStore.clear(); for (const row of encryptedEnrollments) enrollmentStore.put(row);
+      const attendanceStore = tx.objectStore("attendance-sheets"); attendanceStore.clear(); for (const row of encryptedAttendanceSheets) attendanceStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
-      get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor, initialized: true, academicYearsInitialized: true, catalogInitialized: catalogComplete } });
+      get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor, initialized: true, academicYearsInitialized: true, catalogInitialized: catalogComplete, attendanceInitialized:true, attendanceReadable } });
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
   }
@@ -465,6 +533,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   async applyChanges(changes: SyncChange[], cursor: string): Promise<void> {
     const current = new Map((await this.readStored()).map(row => [row.id, row]));
     const enrollmentCurrent = new Map((await this.readStoredEnrollments()).map(row => [row.id,row]));
+    const attendanceCurrent = new Map((await this.readStoredAttendanceSheets()).map(row => [row.id,row]));
     const campusCurrent = new Map((await this.readStoredCampuses()).map(row => [row.id, row]));
     const academicYearCurrent = new Map((await this.readStoredAcademicYears()).map(row => [row.id, row]));
     const writes: StoredStudent[] = []; const deletes: string[] = [];
@@ -473,8 +542,21 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const catalogCurrent = new Map((await this.readStoredCatalog()).map(row => [row.id,row]));
     const catalogWrites: StoredCatalog[] = []; const catalogDeletes: string[] = [];
     const enrollmentWrites: StoredEnrollment[] = []; const enrollmentDeletes: string[] = [];
+    const attendanceWrites:StoredAttendanceSheet[]=[];
     for (const change of changes) {
       if (!Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1) throw new Error("Événement de synchronisation invalide; curseur conservé.");
+      if (change.entityType === "attendance_sheet") {
+        const existing=attendanceCurrent.get(change.entityId);
+        if(existing&&existing.version>change.changeVersion)continue;
+        if(change.data?.attendanceSheet&&normalizeAttendanceSheet(change.data.attendanceSheet)&&
+          change.data.attendanceSheet.id===change.entityId&&change.data.attendanceSheet.syncVersion===change.changeVersion){
+          const sheet={...change.data.attendanceSheet,syncState:"SYNCED" as const};
+          const context=contextForAttendanceSheet(sheet);
+          attendanceWrites.push({id:sheet.id,version:sheet.syncVersion,context,
+            payload:await this.cipher.encrypt(sheet as unknown as Record<string,unknown>,context)});
+        } else throw new Error("Donnée de feuille de présence invalide; curseur conservé.");
+        continue;
+      }
       if (change.entityType === "student_enrollment") {
         const existing = enrollmentCurrent.get(change.entityId);
         if (existing && existing.version > change.changeVersion) continue;
@@ -548,7 +630,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "enrollments", "sync-meta"], "readwrite");
+      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "enrollments", "attendance-sheets", "sync-meta"], "readwrite");
       const store = tx.objectStore("students");
       for (const id of deletes) store.delete(id);
       for (const row of writes) store.put(row);
@@ -564,11 +646,17 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       const enrollmentStore = tx.objectStore("enrollments");
       for (const id of enrollmentDeletes) enrollmentStore.delete(id);
       for (const row of enrollmentWrites) enrollmentStore.put(row);
+      const attendanceStore=tx.objectStore("attendance-sheets");
+      for(const row of attendanceWrites)attendanceStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
       get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor } });
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
+  }
+  private async readStoredAttendanceSheets():Promise<StoredAttendanceSheet[]> {
+    const db=await this.open();
+    return new Promise((resolve,reject)=>{const req=db.transaction("attendance-sheets","readonly").objectStore("attendance-sheets").getAll();req.onsuccess=()=>resolve(req.result as StoredAttendanceSheet[]);req.onerror=()=>reject(req.error);});
   }
   private async readStoredEnrollments(): Promise<StoredEnrollment[]> {
     const db = await this.open();
@@ -692,6 +780,9 @@ export class PwaSyncClient {
   async localEnrollments(): Promise<LocalEnrollment[]> {
     return this.store.enrollments();
   }
+  async localAttendanceSheets():Promise<LocalAttendanceSheet[]> {
+    return this.store.attendanceSheets ? this.store.attendanceSheets() : [];
+  }
   async localSchoolCatalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}> {
     return this.store.catalog();
   }
@@ -704,6 +795,52 @@ export class PwaSyncClient {
   async isEnrollmentReady(): Promise<boolean> {
     const state=await this.store.state();
     return !!state?.initialized && state.enrollmentsInitialized === true;
+  }
+  async isAttendanceReady():Promise<boolean> {
+    const state=await this.store.state();
+    return !!state?.initialized&&state.enrollmentsInitialized===true&&state.attendanceInitialized===true&&state.attendanceReadable===true&&!!this.store.attendanceSheets;
+  }
+  async enqueueAttendanceSheet(input:{id?:string;schoolClassId:string;attendanceDate:string;records:LocalAttendanceRecord[];operationKind:"CREATE"|"UPDATE"}):Promise<LocalAttendanceSheet> {
+    const state=await this.store.state();
+    if(!this.store.upsertAttendanceSheet||!this.store.attendanceSheets)throw new Error("SYNC_ATTENDANCE_STORAGE_UNAVAILABLE");
+    if(!state?.initialized||!state.enrollmentsInitialized||state.attendanceInitialized!==true||state.attendanceReadable!==true)
+      throw new Error("SYNC_ATTENDANCE_SNAPSHOT_REQUIRED");
+    const classes=(await this.store.catalog()).classes;
+    const schoolClass=classes.find(row=>row.id===input.schoolClassId);
+    if(!schoolClass)throw new Error("CLASS_NOT_AVAILABLE_OFFLINE");
+    const year=(await this.store.academicYears()).find(row=>row.id===schoolClass.academicYearId);
+    if(!year||input.attendanceDate<year.startsOn.slice(0,10)||input.attendanceDate>year.endsOn.slice(0,10))
+      throw new Error("ATTENDANCE_DATE_OUTSIDE_ACADEMIC_YEAR");
+    const expected=(await this.store.enrollments()).filter(row=>row.schoolClassId===input.schoolClassId&&row.academicYearId===schoolClass.academicYearId&&row.status==="ACTIVE"&&row.syncState!=="CONFLICT").map(row=>row.id).sort();
+    const records=input.records.map(row=>({enrollmentId:row.enrollmentId,status:row.status,reason:row.reason?.trim()||null})).sort((a,b)=>a.enrollmentId.localeCompare(b.enrollmentId));
+    if(!records.length||records.length>500||records.some(row=>!["PRESENT","ABSENT","LATE","EXCUSED"].includes(row.status)||(row.reason!==null&&row.reason.length>500))||
+      new Set(records.map(row=>row.enrollmentId)).size!==records.length||expected.length!==records.length||expected.some((id,index)=>id!==records[index].enrollmentId))
+      throw new Error("ATTENDANCE_ROSTER_MISMATCH");
+    const current=(await this.store.attendanceSheets()).find(row=>row.schoolClassId===input.schoolClassId&&row.attendanceDate===input.attendanceDate);
+    if(input.operationKind==="CREATE"&&current)throw new Error("ATTENDANCE_SHEET_ALREADY_EXISTS_LOCALLY");
+    if(input.operationKind==="UPDATE"&&(!current||current.id!==input.id||current.syncState==="CONFLICT"))throw new Error("ATTENDANCE_SHEET_CONFLICT_REQUIRES_RESOLUTION");
+    const now=new Date().toISOString();
+    const sheet:LocalAttendanceSheet={id:input.operationKind==="CREATE"?this.makeId():current!.id,schoolClassId:input.schoolClassId,
+      attendanceDate:input.attendanceDate,syncVersion:input.operationKind==="CREATE"?1:current!.syncVersion+1,
+      records,createdAt:input.operationKind==="CREATE"?now:current!.createdAt,updatedAt:now,syncState:"PENDING"};
+    const payload={classId:sheet.schoolClassId,attendanceDate:sheet.attendanceDate,records};
+    if(new TextEncoder().encode(JSON.stringify(payload)).byteLength>64*1024)throw new Error("ATTENDANCE_SHEET_PAYLOAD_TOO_LARGE");
+    await this.outbox.enqueue({idempotencyKey:this.makeId(),aggregateType:"attendance_sheet",aggregateId:sheet.id,
+      operationKind:input.operationKind,sequence:sheet.syncVersion,baseVersion:sheet.syncVersion-1,payload});
+    await this.store.upsertAttendanceSheet(sheet);
+    return sheet;
+  }
+  async resolveAttendanceConflict(sheetId:string):Promise<LocalAttendanceSheet[]> {
+    const state=await this.store.state();
+    if(!state?.initialized||!state.deviceId||!this.store.applyAttendanceSnapshot||!this.store.attendanceSheets)throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    const rosterSnapshot=await this.json<{enrollments:LocalEnrollment[];enrollmentsComplete:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,enrollmentsOnly:true});
+    if(!Array.isArray(rosterSnapshot.enrollments)||rosterSnapshot.enrollmentsComplete!==true)throw new Error("ENROLLMENT_READ_PERMISSION_REQUIRED");
+    await this.store.applyEnrollmentSnapshot(rosterSnapshot.enrollments,true);
+    const snapshot=await this.json<{attendanceSheets:LocalAttendanceSheet[];attendanceReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,attendanceOnly:true});
+    if(!Array.isArray(snapshot.attendanceSheets)||snapshot.attendanceReadable!==true)throw new Error("ATTENDANCE_READ_PERMISSION_REQUIRED");
+    await this.outbox.discardBlockedAggregate("attendance_sheet",sheetId);
+    await this.store.applyAttendanceSnapshot(snapshot.attendanceSheets,true,true,[sheetId]);
+    return this.store.attendanceSheets();
   }
   async enqueueStudentMutation(student: LocalStudent, operationKind: "CREATE" | "UPDATE"): Promise<void> {
     if (!isStudent(student)) throw new Error("Dossier élève local invalide.");
@@ -822,10 +959,10 @@ export class PwaSyncClient {
     }
     let snapshotApplied = false;
     if (!state.initialized) {
-      const snapshot = await this.json<{ students: LocalStudent[]; campuses: LocalCampus[]; academicYears: LocalAcademicYear[]; classes:LocalSchoolClass[]; subjects:LocalSubject[]; classSubjects:LocalClassSubject[]; enrollments:LocalEnrollment[]; enrollmentsComplete:boolean; cursor: string; complete: boolean; catalogComplete: boolean }>("/api/school/sync/snapshot", { deviceId: state.deviceId });
-      if (!snapshot.complete || !Array.isArray(snapshot.students) || !Array.isArray(snapshot.campuses) || !Array.isArray(snapshot.academicYears) || !Array.isArray(snapshot.classes) || !Array.isArray(snapshot.subjects) || !Array.isArray(snapshot.classSubjects) || !Array.isArray(snapshot.enrollments) || typeof snapshot.enrollmentsComplete !== "boolean" || typeof snapshot.cursor !== "string") throw new Error("Snapshot initial incomplet.");
-      await this.store.applySnapshot(snapshot.students, snapshot.cursor, snapshot.campuses, snapshot.academicYears, snapshot.classes, snapshot.subjects, snapshot.classSubjects, snapshot.catalogComplete === true, snapshot.enrollments);
-      state = { ...state, cursor: snapshot.cursor, initialized: true, academicYearsInitialized: true, catalogInitialized: snapshot.catalogComplete === true, enrollmentsInitialized: snapshot.enrollmentsComplete }; await this.store.saveState(state);
+      const snapshot = await this.json<{ students: LocalStudent[]; campuses: LocalCampus[]; academicYears: LocalAcademicYear[]; classes:LocalSchoolClass[]; subjects:LocalSubject[]; classSubjects:LocalClassSubject[]; enrollments:LocalEnrollment[]; enrollmentsComplete:boolean; attendanceSheets?:LocalAttendanceSheet[]; attendanceReadable?:boolean; cursor: string; complete: boolean; catalogComplete: boolean }>("/api/school/sync/snapshot", { deviceId: state.deviceId, attendanceSheets:true });
+      if (!snapshot.complete || !Array.isArray(snapshot.students) || !Array.isArray(snapshot.campuses) || !Array.isArray(snapshot.academicYears) || !Array.isArray(snapshot.classes) || !Array.isArray(snapshot.subjects) || !Array.isArray(snapshot.classSubjects) || !Array.isArray(snapshot.enrollments) || typeof snapshot.enrollmentsComplete !== "boolean" || (snapshot.attendanceSheets !== undefined && !Array.isArray(snapshot.attendanceSheets)) || typeof snapshot.cursor !== "string") throw new Error("Snapshot initial incomplet.");
+      await this.store.applySnapshot(snapshot.students, snapshot.cursor, snapshot.campuses, snapshot.academicYears, snapshot.classes, snapshot.subjects, snapshot.classSubjects, snapshot.catalogComplete === true, snapshot.enrollments, snapshot.attendanceSheets ?? [], snapshot.attendanceReadable === true);
+      state = { ...state, cursor: snapshot.cursor, initialized: true, academicYearsInitialized: true, catalogInitialized: snapshot.catalogComplete === true, enrollmentsInitialized: snapshot.enrollmentsComplete, attendanceInitialized:true, attendanceReadable:snapshot.attendanceReadable === true }; await this.store.saveState(state);
       snapshotApplied = true;
     } else if (!state.academicYearsInitialized) {
       const snapshot = await this.json<{ academicYears: LocalAcademicYear[] }>("/api/school/sync/snapshot", {
@@ -848,6 +985,20 @@ export class PwaSyncClient {
       if (!Array.isArray(snapshot.enrollments) || typeof snapshot.enrollmentsComplete !== "boolean") throw new Error("Snapshot des inscriptions incomplet.");
       await this.store.applyEnrollmentSnapshot(snapshot.enrollments, snapshot.enrollmentsComplete);
       state = (await this.store.state()) ?? { ...state, enrollmentsInitialized: snapshot.enrollmentsComplete };
+    }
+    if(state.initialized&&state.enrollmentsInitialized&&state.attendanceInitialized!==true&&this.store.applyAttendanceSnapshot) {
+      try {
+        const snapshot=await this.json<{attendanceSheets:LocalAttendanceSheet[];attendanceReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,attendanceOnly:true});
+        if(!Array.isArray(snapshot.attendanceSheets)||typeof snapshot.attendanceReadable!=="boolean")throw new Error("Snapshot des présences incomplet.");
+        await this.store.applyAttendanceSnapshot(snapshot.attendanceSheets,true,snapshot.attendanceReadable);
+        state={...(await this.store.state()??state),attendanceInitialized:true,attendanceReadable:snapshot.attendanceReadable};
+      } catch(error) {
+        if(error instanceof SyncHttpError&&error.status===403) {
+          await this.store.applyAttendanceSnapshot([],true,false);
+          state={...(await this.store.state()??state),attendanceInitialized:true,attendanceReadable:false};
+        } else throw error;
+      }
+      await this.store.saveState(state);
     }
     const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
@@ -882,6 +1033,8 @@ export class PwaSyncClient {
     for (const entry of await this.outbox.blockedEntries()) {
       if (entry.aggregateType === "student_enrollment") {
         await this.store.setEnrollmentSyncState(entry.aggregateId,"CONFLICT");
+      } else if(entry.aggregateType==="attendance_sheet") {
+        await this.store.setAttendanceSyncState?.(entry.aggregateId,"CONFLICT");
       }
     }
     const awaiting = new Map((state.awaiting ?? []).map(item => [item.aggregateId + ":" + item.version, item]));
@@ -891,8 +1044,8 @@ export class PwaSyncClient {
     let pulled = 0, pages = 0, hasMore = false;
     let cursor = state.cursor;
     do {
-      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean }>("/api/school/sync/pull", {
-        deviceId: state.deviceId, cursor, limit: 100,
+      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean }>("/api/school/sync/pull", {
+        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
         throw new Error("Réponse Pull invalide.");
@@ -905,8 +1058,12 @@ export class PwaSyncClient {
       if (page.enrollmentsReadable === false) {
         await this.store.applyEnrollmentSnapshot([], false);
       }
+      if(page.attendanceReadable===false)await this.store.applyAttendanceSnapshot?.([],true,false);
       cursor = page.nextCursor;
-      state = { ...state, cursor, ...(page.enrollmentsReadable === false ? { enrollmentsInitialized: false } : {}), awaiting: [...awaiting.values()] };
+      state = { ...state, cursor, ...(page.enrollmentsReadable === false ? { enrollmentsInitialized: false } : {}),
+        ...(page.attendanceReadable===false?{attendanceInitialized:true,attendanceReadable:false}:{}),
+        ...(page.attendanceReadable===true&&state.attendanceReadable===false?{attendanceInitialized:false,attendanceReadable:true}:{}),
+        awaiting: [...awaiting.values()] };
       await this.store.saveState(state);
       pulled += page.changes.length; pages++; hasMore = page.hasMore;
       if (pages >= 50 && hasMore) break;

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { TenantDatabase, TenantTransaction } from "../auth/tenant-context.js";
 import { studentIdentificationCode } from "./student-code.js";
 import { recordEnrollmentChange, type EnrollmentSyncRow } from "./enrollment-journal.js";
+import { applyAttendanceSheetOperation } from "./attendance-worker.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_BATCH = 25;
@@ -413,7 +414,7 @@ export async function processSyncInboxBatch(
         return "failed" as const;
       }
 
-      if (operation.aggregateType !== "student" && operation.aggregateType !== "student_enrollment") {
+      if (operation.aggregateType !== "student" && operation.aggregateType !== "student_enrollment" && operation.aggregateType !== "attendance_sheet") {
         await fail(tx, operation, "UNSUPPORTED_AGGREGATE_TYPE");
         return "failed" as const;
       }
@@ -430,13 +431,15 @@ export async function processSyncInboxBatch(
         await fail(tx, operation, "INVALID_VERSION_CONTRACT");
         return "failed" as const;
       }
-      if (operation.aggregateType === "student_enrollment" && isDelete) {
-        await fail(tx, operation, "INVALID_ENROLLMENT_OPERATION_KIND");
+      if ((operation.aggregateType === "student_enrollment" || operation.aggregateType === "attendance_sheet") && isDelete) {
+        await fail(tx, operation, "INVALID_DOMAIN_DELETE_OPERATION_KIND");
         return "failed" as const;
       }
       const permission = operation.aggregateType === "student"
         ? (isCreate ? "student.create" : isDelete ? "student.archive" : "student.update")
-        : (isCreate ? "enrollment.create" : "enrollment.withdraw");
+        : operation.aggregateType === "student_enrollment"
+          ? (isCreate ? "enrollment.create" : "enrollment.withdraw")
+          : (isCreate ? "attendance.create" : "attendance.update");
       const grants = await tx.$queryRaw<Array<{ grantedCount: number }>>`
         SELECT COUNT(DISTINCT permission."key")::int AS "grantedCount"
         FROM public."MembershipRole" membership_role
@@ -476,7 +479,7 @@ export async function processSyncInboxBatch(
           return "failed" as const;
         }
         await recordStudentChange(tx, operation, version, payload, isDelete);
-      } else {
+      } else if (operation.aggregateType === "student_enrollment") {
         const outcome = isCreate
           ? await applyEnrollmentCreate(tx, operation)
           : await applyEnrollmentWithdraw(tx, operation);
@@ -489,6 +492,12 @@ export async function processSyncInboxBatch(
           idempotencyKey: operation.idempotencyKey,
           payloadHash: operation.payloadHash,
         });
+      } else {
+        const reason = await applyAttendanceSheetOperation(tx, operation);
+        if (reason) {
+          await fail(tx, operation, reason);
+          return "failed" as const;
+        }
       }
       await tx.$queryRaw`
         UPDATE public."SyncInboxOperation" SET "status" = 'COMPLETED'::"SyncOperationStatus"
