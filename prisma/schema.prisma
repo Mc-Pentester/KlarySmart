@@ -600,6 +600,7 @@ model Grade {
   comment        String?  @db.VarChar(500)
   recordedByUserId String @db.Uuid
   updatedByUserId String? @db.Uuid
+  syncVersion    Int      @default(1)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   @@unique([organizationId, id])
