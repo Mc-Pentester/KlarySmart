@@ -153,7 +153,7 @@ test("publication requires one grade for every active enrollment", async () => {
 });
 
 test("publication writes publication metadata and an audit event", async () => {
-  const f = fixture({ permissionCount: 2 });
+  const f = fixture();
   const response = await f.handlers.publish(request("POST", "/api/school/assessments/" + assessmentId + "/publish", {}));
   assert.equal(response.status, 200);
   assert.ok(f.inserted.includes("publish"));
