@@ -459,7 +459,7 @@ test("report-card snapshot is isolated and requires report.academic.read", async
   assert.equal(body.reportCards[0].reportCard.syncVersion, 1);
   assert.equal(body.reportCardsHasMore,false);
   assert.equal(body.reportCardsNextCursor,null);
-  assert.match(body.reportCardsSnapshotCursor,/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/);
+  assert.match(body.reportCardsSnapshotCursor,/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   assert.ok(f.queries.some(sql => sql.includes('FROM public."ReportCard"')));
   const denied = fixture([], { reportCardAllowed: false });
   const deniedResponse = await denied.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
