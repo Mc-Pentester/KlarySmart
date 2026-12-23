@@ -14,7 +14,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
 const changeId = "80000000-0000-4000-8000-000000000001";
 
-function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; deviceActive?: boolean; secret?: string } = {}) {
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; assessmentAllowed?:boolean; gradeAllowed?:boolean; deviceActive?: boolean; secret?: string } = {}) {
   const queries: string[] = [];
   const executions: string[] = [];
   const values: unknown[][] = [];
@@ -24,8 +24,8 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes("set_config")) return [] as T;
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) {
-        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read"));
-        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : permission === "enrollment.read" ? options.enrollmentAllowed !== false : permission === "attendance.read" ? options.attendanceAllowed !== false : options.campusAllowed !== false }] as T;
+        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read" || value === "assessment.read" || value === "grade.read"));
+        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : permission === "enrollment.read" ? options.enrollmentAllowed !== false : permission === "attendance.read" ? options.attendanceAllowed !== false : permission === "assessment.read" ? options.assessmentAllowed !== false : permission === "grade.read" ? options.gradeAllowed !== false : options.campusAllowed !== false }] as T;
       }
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
@@ -75,7 +75,7 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.ok(query?.includes('change."sequence" > ?::bigint'));
   assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
-  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet')"));
+  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet', 'assessment')"));
   assert.ok(query?.includes('MIN(unsupported."sequence")'),
     "the pull cursor must stop before the first completed event the client cannot apply");
   assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
