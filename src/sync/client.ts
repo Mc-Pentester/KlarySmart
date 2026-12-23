@@ -1058,7 +1058,9 @@ export class PwaSyncClient {
       if(page.attendanceReadable===false)await this.store.applyAttendanceSnapshot?.([],true,false);
       cursor = page.nextCursor;
       state = { ...state, cursor, ...(page.enrollmentsReadable === false ? { enrollmentsInitialized: false } : {}),
-        ...(page.attendanceReadable===false?{attendanceInitialized:true,attendanceReadable:false}:{}), awaiting: [...awaiting.values()] };
+        ...(page.attendanceReadable===false?{attendanceInitialized:true,attendanceReadable:false}:{}),
+        ...(page.attendanceReadable===true&&state.attendanceReadable===false?{attendanceInitialized:false,attendanceReadable:true}:{}),
+        awaiting: [...awaiting.values()] };
       await this.store.saveState(state);
       pulled += page.changes.length; pages++; hasMore = page.hasMore;
       if (pages >= 50 && hasMore) break;
