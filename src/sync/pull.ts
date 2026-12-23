@@ -92,7 +92,7 @@ function verifyReportCardPageCursor(value: string, secret: string, organizationI
       decoded.organizationId !== organizationId || decoded.deviceId !== deviceId ||
       typeof decoded.sequence !== "string" || !/^(0|[1-9][0-9]{0,18})$/.test(decoded.sequence) ||
       BigInt(decoded.sequence) > 9223372036854775807n || typeof decoded.issuedAt !== "string" ||
-      Number.isNaN(Date.parse(decoded.issuedAt)) || new Date(decoded.issuedAt).toISOString() !== decoded.issuedAt ||
+      decoded.issuedAt.length > 64 || Number.isNaN(Date.parse(decoded.issuedAt)) ||
       typeof decoded.lastId !== "string" || !UUID.test(decoded.lastId) || typeof decoded.snapshotCursor !== "string" || decoded.snapshotCursor.length > 1024) return null;
     const snapshotState = verifyCursor(decoded.snapshotCursor, secret, organizationId, deviceId);
     if (!snapshotState || snapshotState.v !== 2 || snapshotState.sequence !== decoded.sequence) return null;
