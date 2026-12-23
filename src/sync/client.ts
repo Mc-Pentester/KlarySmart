@@ -1009,6 +1009,11 @@ export class PwaSyncClient {
   }
 
   async localAssessments():Promise<LocalAssessment[]> { return this.store.assessments ? this.store.assessments() : []; }
+  async localReportCards():Promise<LocalReportCard[]> { return this.store.reportCards ? this.store.reportCards() : []; }
+  async isReportCardsReady():Promise<boolean> {
+    const state=await this.store.state();
+    return !!state?.initialized&&state.reportCardsInitialized===true&&state.reportCardsReadable===true&&!!this.store.reportCards;
+  }
   async isAssessmentReady():Promise<boolean> {
     const state=await this.store.state();
     return !!state?.initialized && state.assessmentInitialized===true && state.assessmentReadable===true && !!this.store.assessments;
