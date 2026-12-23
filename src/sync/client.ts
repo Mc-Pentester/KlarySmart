@@ -755,6 +755,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     await new Promise<void>((resolve,reject)=>{
       const tx=db.transaction(["report-cards","report-card-staging","sync-meta"],"readwrite");
       const target=tx.objectStore("report-cards"),staging=tx.objectStore("report-card-staging"),meta=tx.objectStore("sync-meta");
+      target.clear();
       const cursor=staging.openCursor();
       cursor.onsuccess=()=>{
         const current=cursor.result;
