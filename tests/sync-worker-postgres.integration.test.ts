@@ -117,6 +117,10 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
       VALUES (${subjectId}::uuid,${organizationId}::uuid,'MATH','Mathématiques',now())
     `;
     await admin.$executeRaw`
+      INSERT INTO public."ClassSubject" ("organizationId","schoolClassId","academicYearId","subjectId","syncVersion","updatedAt")
+      VALUES (${organizationId}::uuid,${schoolClassId}::uuid,${academicYearId}::uuid,${subjectId}::uuid,1,now())
+    `;
+    await admin.$executeRaw`
       INSERT INTO public."Assessment"
         ("id","organizationId","schoolClassId","academicYearId","subjectId","title","assessmentType","period","heldOn","maxPoints","coefficient","status","createdByUserId","syncVersion","createdAt","updatedAt")
       VALUES (${assessmentId}::uuid,${organizationId}::uuid,${schoolClassId}::uuid,${academicYearId}::uuid,
