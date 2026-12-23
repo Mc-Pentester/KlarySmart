@@ -143,10 +143,10 @@ test("initial snapshot locks the tenant journal and returns a resumable high-wat
   const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
     method: "POST",
     headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
-    body: JSON.stringify({ deviceId }),
+    body: JSON.stringify({ deviceId, attendanceSheets:true }),
   }));
   assert.equal(response.status, 200);
-  const body = await response.json() as { students: Array<{ id: string }>; campuses: Array<{ id: string; code: string }>; academicYears: Array<{ id: string; name: string; status: string }>; classes:Array<{id:string}>; subjects:Array<{id:string}>; classSubjects:Array<{schoolClassId:string}>; enrollments:Array<{id:string;studentId:string;status:string}>; cursor: string; snapshotSequence: string; complete: boolean };
+  const body = await response.json() as { students: Array<{ id: string }>; campuses: Array<{ id: string; code: string }>; academicYears: Array<{ id: string; name: string; status: string }>; classes:Array<{id:string}>; subjects:Array<{id:string}>; classSubjects:Array<{schoolClassId:string}>; enrollments:Array<{id:string;studentId:string;status:string}>; attendanceSheets:Array<{id:string}>; attendanceReadable:boolean; cursor: string; snapshotSequence: string; complete: boolean };
   assert.equal(body.students.length, 1);
   assert.equal(body.campuses.length, 1);
   assert.equal(body.campuses[0].code, "CENTRAL");
@@ -158,6 +158,8 @@ test("initial snapshot locks the tenant journal and returns a resumable high-wat
   assert.equal(body.classSubjects.length, 1);
   assert.equal(body.enrollments.length, 1);
   assert.equal(body.enrollments[0].status, "ACTIVE");
+  assert.equal(body.attendanceSheets.length,0);
+  assert.equal(body.attendanceReadable,true);
   assert.equal(body.snapshotSequence, "2");
   assert.equal(body.complete, true);
   assert.ok(body.cursor.length > 20);
