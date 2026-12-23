@@ -1175,6 +1175,20 @@ export class PwaSyncClient {
       }
       await this.store.saveState(state);
     }
+    if(state.initialized&&state.assessmentInitialized!==true&&this.store.applyAssessmentSnapshot) {
+      try {
+        const snapshot=await this.json<{assessments:LocalAssessment[];assessmentsReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,assessmentsOnly:true});
+        if(!Array.isArray(snapshot.assessments)||snapshot.assessmentsReadable!==true)throw new Error("Snapshot des évaluations incomplet.");
+        await this.store.applyAssessmentSnapshot(snapshot.assessments,true,true);
+        state={...(await this.store.state()??state),assessmentInitialized:true,assessmentReadable:true};
+      } catch(error) {
+        if(error instanceof SyncHttpError&&error.status===403) {
+          await this.store.applyAssessmentSnapshot([],true,false);
+          state={...(await this.store.state()??state),assessmentInitialized:true,assessmentReadable:false};
+        } else throw error;
+      }
+      await this.store.saveState(state);
+    }
     const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
       try {
@@ -1237,10 +1251,12 @@ export class PwaSyncClient {
         await this.store.applyEnrollmentSnapshot([], false);
       }
       if(page.attendanceReadable===false)await this.store.applyAttendanceSnapshot?.([],true,false);
+      if(page.assessmentsReadable===false&&state.assessmentReadable===true)await this.store.applyAssessmentSnapshot?.([],true,false);
       cursor = page.nextCursor;
       state = { ...state, cursor, ...(page.enrollmentsReadable === false ? { enrollmentsInitialized: false } : {}),
         ...(page.attendanceReadable===false?{attendanceInitialized:true,attendanceReadable:false}:{}),
         ...(page.attendanceReadable===true&&state.attendanceReadable===false?{attendanceInitialized:false,attendanceReadable:true}:{}),
+        ...(page.assessmentsReadable===false?{assessmentInitialized:true,assessmentReadable:false}:{}),
         awaiting: [...awaiting.values()] };
       await this.store.saveState(state);
       pulled += page.changes.length; pages++; hasMore = page.hasMore;
