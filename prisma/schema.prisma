@@ -633,6 +633,7 @@ model ReportCard {
   @@unique([organizationId, id])
   @@unique([organizationId, enrollmentId, academicYearId, period])
   @@index([organizationId, academicYearId, period, status])
+  @@index([organizationId, issuedAt(sort: Desc), id(sort: Asc)])
 }
 
 model Announcement {
