@@ -1350,7 +1350,7 @@ export class PwaSyncClient {
     let cursor = state.cursor;
     do {
       const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean }>("/api/school/sync/pull", {
-        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true, reportCards:state.reportCardsReadable===true,
+        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true, reportCards:true,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
         throw new Error("Réponse Pull invalide.");
@@ -1360,6 +1360,12 @@ export class PwaSyncClient {
         }
       }
       await this.store.applyChanges(page.changes, page.nextCursor);
+      if(page.reportCardsReadable===true&&state.reportCardsReadable!==true&&this.store.applyReportCardSnapshot) {
+        const snapshot=await this.json<{reportCards:LocalReportCard[];reportCardsReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,reportCardsOnly:true});
+        if(!Array.isArray(snapshot.reportCards)||snapshot.reportCardsReadable!==true)throw new Error("Snapshot des bulletins incomplet.");
+        await this.store.applyReportCardSnapshot(snapshot.reportCards,true,true);
+        state={...state,reportCardsInitialized:true,reportCardsReadable:true};
+      }
       if (page.enrollmentsReadable === false) {
         await this.store.applyEnrollmentSnapshot([], false);
       }
