@@ -51,13 +51,17 @@ async function recordChange(
   tx: TenantTransaction,
   operation: AttendanceSheetInboxOperation,
   sheet: { id: string; classId: string; attendanceDate: string; syncVersion: number },
-  records: AttendanceInput[],
 ): Promise<void> {
   const timestamps=await tx.$queryRaw<Array<{createdAt:Date|string;updatedAt:Date|string}>>`
     SELECT "createdAt","updatedAt" FROM public."AttendanceSheet"
     WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${sheet.id}::uuid
   `;
   if(timestamps.length!==1)throw new Error("Attendance sheet journal source is missing.");
+  const records=await tx.$queryRaw<AttendanceInput[]>`
+    SELECT "enrollmentId","status"::text AS "status","reason" FROM public."AttendanceRecord"
+    WHERE "organizationId" = ${operation.organizationId}::uuid AND "sheetId" = ${sheet.id}::uuid
+    ORDER BY "enrollmentId"
+  `;
   const syncOperationId = randomUUID();
   const metadata = { attendanceSheet: { id: sheet.id, schoolClassId: sheet.classId,
     attendanceDate: sheet.attendanceDate, syncVersion: sheet.syncVersion,
@@ -178,6 +182,6 @@ export async function applyAttendanceSheetOperation(
       ${JSON.stringify({ classId: payload.classId, date: payload.attendanceDate, records: payload.records.length, syncVersion: version })}::jsonb)
   `;
   await recordChange(tx, operation, { id: operation.aggregateId, classId: payload.classId,
-    attendanceDate: payload.attendanceDate, syncVersion: version }, payload.records);
+    attendanceDate: payload.attendanceDate, syncVersion: version });
   return null;
 }
