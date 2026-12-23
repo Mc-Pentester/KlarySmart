@@ -1041,7 +1041,7 @@ export class PwaSyncClient {
     let cursor = state.cursor;
     do {
       const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean }>("/api/school/sync/pull", {
-        deviceId: state.deviceId, cursor, limit: 100,
+        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
         throw new Error("Réponse Pull invalide.");
