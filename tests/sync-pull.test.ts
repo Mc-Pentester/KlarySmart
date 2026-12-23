@@ -30,6 +30,13 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
       if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
+      if (sql.includes('FROM public."Assessment" a')) return [{ aggregate: {
+        assessment: { id: "61000000-0000-4000-8000-000000000001", schoolClassId: "51000000-0000-4000-8000-000000000001",
+          academicYearId: "50000000-0000-4000-8000-000000000001", subjectId: "52000000-0000-4000-8000-000000000001",
+          title: "Contrôle", assessmentType: "TEST", period: "T1", heldOn: "2026-12-10", maxPoints: "20.00",
+          coefficient: "1.00", status: "DRAFT", publishedAt: null, syncVersion: 2,
+          createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }, grades: [] } }] as T;
+
       if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
       if (sql.includes('FROM public."Campus"')) return [{ id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL", syncVersion: 1, createdAt: new Date("2026-12-08T00:00:00.000Z"), updatedAt: new Date("2026-12-08T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AcademicYear"')) return [{ id: "50000000-0000-4000-8000-000000000001", name: "2026-2027", startsOn: new Date("2026-08-01T00:00:00.000Z"), endsOn: new Date("2027-06-30T00:00:00.000Z"), status: "ACTIVE", syncVersion: 2, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-08-01T00:00:00.000Z") }] as T;
@@ -404,4 +411,25 @@ test("academic-year-only snapshot requires academic_year.read", async () => {
   }));
   assert.equal(response.status, 403);
   assert.equal(f.queries.some(sql => sql.includes("lock_sync_journal_state")), false);
+});
+
+test("assessment snapshot is isolated and requires both assessment and grade read permissions", async () => {
+  const f = fixture([], { assessmentAllowed: true, gradeAllowed: true });
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId, assessmentsOnly: true }),
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { assessments: Array<{ assessment: { id: string; syncVersion: number }; grades: unknown[] }>; assessmentsReadable: boolean; assessmentsOnly: boolean };
+  assert.equal(body.assessmentsReadable, true);
+  assert.equal(body.assessmentsOnly, true);
+  assert.equal(body.assessments.length, 1);
+  assert.equal(body.assessments[0].assessment.syncVersion, 2);
+  assert.ok(f.queries.some(sql => sql.includes('FROM public."Assessment" a') && sql.includes('LEFT JOIN public."Grade"')));
+  assert.equal((await fixture([], { assessmentAllowed: false }).snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId, assessmentsOnly: true }),
+  }))).status, 403);
 });
