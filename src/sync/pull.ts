@@ -164,6 +164,8 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
   const canReadClassSubjects = canReadClasses && canReadSubjects && canReadAcademicYear;
   const canReadEnrollments = await hasTenantPermission(tx, context.organizationId, context.membershipId, "enrollment.read")
     && canReadClasses && canReadAcademicYear;
+  const canReadAttendance = await hasTenantPermission(tx, context.organizationId, context.membershipId, "attendance.read")
+    && canReadEnrollments;
   const rows = await tx.$queryRaw<ChangeRow[]>`
     SELECT change."id", change."entityType", change."entityId", change."changeVersion",
       change."sequence", change."metadata", change."createdAt"
@@ -171,7 +173,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     INNER JOIN public."SyncOperation" operation
       ON operation."organizationId" = change."organizationId" AND operation."id" = change."operationId"
     WHERE change."organizationId" = ${context.organizationId}::uuid
-      AND (change."entityType" = 'student' OR (${canReadCampus}::boolean AND change."entityType" = 'campus') OR (${canReadAcademicYear}::boolean AND change."entityType" = 'academic_year') OR (${canReadClasses}::boolean AND change."entityType" = 'school_class') OR (${canReadSubjects}::boolean AND change."entityType" = 'subject') OR (${canReadClassSubjects}::boolean AND change."entityType" = 'class_subject') OR (${canReadEnrollments}::boolean AND change."entityType" = 'student_enrollment'))
+      AND (change."entityType" = 'student' OR (${canReadCampus}::boolean AND change."entityType" = 'campus') OR (${canReadAcademicYear}::boolean AND change."entityType" = 'academic_year') OR (${canReadClasses}::boolean AND change."entityType" = 'school_class') OR (${canReadSubjects}::boolean AND change."entityType" = 'subject') OR (${canReadClassSubjects}::boolean AND change."entityType" = 'class_subject') OR (${canReadEnrollments}::boolean AND change."entityType" = 'student_enrollment') OR (${canReadAttendance}::boolean AND change."entityType" = 'attendance_sheet'))
       AND operation."operationType" = 'PUSH'::"SyncOperationType"
       AND operation."status" = 'COMPLETED'::"SyncOperationStatus"
       AND change."sequence" > ${state.sequence}::bigint
@@ -184,7 +186,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
           AND unsupported_operation."id" = unsupported."operationId"
         WHERE unsupported."organizationId" = ${context.organizationId}::uuid
           AND unsupported."sequence" > ${state.sequence}::bigint
-          AND (unsupported."entityType" NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment') OR (NOT ${canReadCampus}::boolean AND unsupported."entityType" = 'campus') OR (NOT ${canReadAcademicYear}::boolean AND unsupported."entityType" = 'academic_year') OR (NOT ${canReadClasses}::boolean AND unsupported."entityType" = 'school_class') OR (NOT ${canReadSubjects}::boolean AND unsupported."entityType" = 'subject') OR (NOT ${canReadClassSubjects}::boolean AND unsupported."entityType" = 'class_subject') OR (NOT ${canReadEnrollments}::boolean AND unsupported."entityType" = 'student_enrollment'))
+          AND (unsupported."entityType" NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet') OR (NOT ${canReadCampus}::boolean AND unsupported."entityType" = 'campus') OR (NOT ${canReadAcademicYear}::boolean AND unsupported."entityType" = 'academic_year') OR (NOT ${canReadClasses}::boolean AND unsupported."entityType" = 'school_class') OR (NOT ${canReadSubjects}::boolean AND unsupported."entityType" = 'subject') OR (NOT ${canReadClassSubjects}::boolean AND unsupported."entityType" = 'class_subject') OR (NOT ${canReadEnrollments}::boolean AND unsupported."entityType" = 'student_enrollment') OR (NOT ${canReadAttendance}::boolean AND unsupported."entityType" = 'attendance_sheet'))
           AND unsupported_operation."operationType" = 'PUSH'::"SyncOperationType"
           AND unsupported_operation."status" = 'COMPLETED'::"SyncOperationStatus"
       ), 9223372036854775807::bigint)
@@ -219,6 +221,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
     nextCursor,
     hasMore,
     enrollmentsReadable: canReadEnrollments,
+    attendanceReadable: canReadAttendance,
   });
 };
 
