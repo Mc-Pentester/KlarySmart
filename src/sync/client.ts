@@ -288,7 +288,8 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
       const request = this.factory.open(this.databaseName, 10);
-      request.onupgradeneeded = () => {
+      request.onupgradeneeded = (event) => {
+        const oldVersion = event.oldVersion;
         const db = request.result;
         if (!db.objectStoreNames.contains("outbox")) {
           const outbox = db.createObjectStore("outbox", { keyPath: "id" });
@@ -308,6 +309,22 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         if (!db.objectStoreNames.contains("attendance-sheets")) db.createObjectStore("attendance-sheets", { keyPath: "id" });
         if (!db.objectStoreNames.contains("assessments")) db.createObjectStore("assessments", { keyPath: "id" });
         if (!db.objectStoreNames.contains("sync-meta")) db.createObjectStore("sync-meta", { keyPath: "id" });
+        if (oldVersion < 3) {
+          const cursorRequest = outboxStore.openCursor();
+          cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result;
+            if (!cursor) return;
+            const entry = cursor.value as Partial<SyncQueueEntry>;
+            if (!entry.operationKind) {
+              const payload = entry.payload && typeof entry.payload === "object" ? entry.payload : {};
+              const emptyPayload = Object.keys(payload).length === 0;
+              const operationKind = entry.baseVersion === 0 ? "CREATE" : emptyPayload ? "DELETE" : "UPDATE";
+              cursor.update({ ...entry, operationKind });
+            }
+            cursor.continue();
+          };
+        }
+
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error ?? new Error("IndexedDB indisponible."));
