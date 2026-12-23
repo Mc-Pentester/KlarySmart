@@ -7,7 +7,7 @@ import { studentIdentificationCode } from "../src/sync/student-code.js";
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", studentCode: studentIdentificationCode("60000000-0000-4000-8000-000000000001"),
   firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 };
 class MemoryStore implements SyncClientStore {
-  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean; assessmentInitialized?:boolean; assessmentReadable?:boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean; reportCardsSnapshotInProgress?:boolean; reportCardsSnapshotPageCursor?:string|null; reportCardsSnapshotPullCursor?:string|null; attendanceInitialized?:boolean; attendanceReadable?:boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
+  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean; assessmentInitialized?:boolean; assessmentReadable?:boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean; reportCardsSnapshotInProgress?:boolean; reportCardsSnapshotPageCursor?:string|null; reportCardsSnapshotHighWaterCursor?:string|null; attendanceInitialized?:boolean; attendanceReadable?:boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
   records = new Map<string, LocalStudent>();
   campusRecords = new Map<string, LocalCampus>();
   academicYearRecords = new Map<string, LocalAcademicYear>();
@@ -27,18 +27,18 @@ class MemoryStore implements SyncClientStore {
   async assessments() { return [...this.assessmentRecords.values()]; }
   async reportCards() { return [...this.reportCardRecords.values()]; }
   async applyReportCardSnapshot(rows:LocalReportCard[],complete:boolean,readable=true) { this.reportCardRecords=new Map((readable?rows:[]).map(row=>[row.reportCard.id,row]));this.value={...this.value!,reportCardsInitialized:complete,reportCardsReadable:readable}; }
-  async beginReportCardSnapshot() { this.reportCardStaging.clear();this.value={...this.value!,reportCardsSnapshotInProgress:true,reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:null}; }
-  async appendReportCardSnapshotPage(rows:LocalReportCard[],nextPageCursor:string|null,pullCursor:string) {
-    if(this.value?.reportCardsSnapshotPullCursor&&this.value.reportCardsSnapshotPullCursor!==pullCursor)throw new Error("snapshot cursor changed");
+  async beginReportCardSnapshot() { this.reportCardStaging.clear();this.value={...this.value!,reportCardsSnapshotInProgress:true,reportCardsSnapshotPageCursor:null,reportCardsSnapshotHighWaterCursor:null}; }
+  async appendReportCardSnapshotPage(rows:LocalReportCard[],nextPageCursor:string|null,snapshotCursor:string) {
+    if(this.value?.reportCardsSnapshotHighWaterCursor&&this.value.reportCardsSnapshotHighWaterCursor!==snapshotCursor)throw new Error("snapshot cursor changed");
     for(const row of rows)this.reportCardStaging.set(row.reportCard.id,row);
-    this.value={...this.value!,reportCardsSnapshotInProgress:true,reportCardsSnapshotPageCursor:nextPageCursor,reportCardsSnapshotPullCursor:pullCursor};
+    this.value={...this.value!,reportCardsSnapshotInProgress:true,reportCardsSnapshotPageCursor:nextPageCursor,reportCardsSnapshotHighWaterCursor:snapshotCursor};
   }
   async commitReportCardSnapshot() {
-    if(!this.value?.reportCardsSnapshotInProgress||!this.value.reportCardsSnapshotPullCursor)throw new Error("snapshot staging missing");
+    if(!this.value?.reportCardsSnapshotInProgress||!this.value.reportCardsSnapshotHighWaterCursor)throw new Error("snapshot staging missing");
     this.reportCardRecords=new Map(this.reportCardStaging);
     this.reportCardStaging.clear();
-    this.value={...this.value,cursor:this.value.reportCardsSnapshotPullCursor,reportCardsInitialized:true,reportCardsReadable:true,
-      reportCardsSnapshotInProgress:false,reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:null};
+    this.value={...this.value,reportCardsInitialized:true,reportCardsReadable:true,
+      reportCardsSnapshotInProgress:false,reportCardsSnapshotPageCursor:null,reportCardsSnapshotHighWaterCursor:null};
   }
   async upsertAssessment(row:LocalAssessment) { this.assessmentRecords.set(row.assessment.id,row); }
   async setAssessmentSyncState(id:string,syncState:"SYNCED"|"CONFLICT") { const row=this.assessmentRecords.get(id);if(row)this.assessmentRecords.set(id,{...row,syncState}); }
@@ -179,6 +179,7 @@ nodeTest("report-card snapshot resumes after network interruption without replac
   assert.deepEqual(requested,["first","page-2","page-2"]);
   assert.equal(store.value?.reportCardsInitialized,true);
   assert.equal(store.value?.reportCardsSnapshotInProgress,false);
+  assert.equal(store.value?.cursor,"pull-after-snapshot");
 });
 
 nodeTest("PWA local storage is isolated by organization and membership", () => {
