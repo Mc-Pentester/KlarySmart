@@ -436,19 +436,17 @@ export async function processSyncInboxBatch(
         await fail(tx, operation, "INVALID_DOMAIN_DELETE_OPERATION_KIND");
         return "failed" as const;
       }
-      let permission: string;
+      let permissions: string[];
       if (operation.aggregateType === "student") {
-        permission = isCreate ? "student.create" : isDelete ? "student.archive" : "student.update";
+        permissions = [isCreate ? "student.create" : isDelete ? "student.archive" : "student.update"];
       } else if (operation.aggregateType === "student_enrollment") {
-        permission = isCreate ? "enrollment.create" : "enrollment.withdraw";
+        permissions = [isCreate ? "enrollment.create" : "enrollment.withdraw"];
       } else if (operation.aggregateType === "attendance_sheet") {
-        permission = isCreate ? "attendance.create" : "attendance.update";
+        permissions = [isCreate ? "attendance.create" : "attendance.update"];
       } else {
-        const existingGrades = await tx.$queryRaw<Array<{ count: number }>>`
-          SELECT COUNT(*)::int AS "count" FROM public."Grade"
-          WHERE "organizationId" = ${organizationId}::uuid AND "assessmentId" = ${operation.aggregateId}::uuid
-        `;
-        permission = (existingGrades[0]?.count ?? 0) > 0 ? "grade.update" : "grade.create";
+        // A complete roster save may insert some grades and update others.
+        // Require both permissions so a mixed upsert cannot bypass least privilege.
+        permissions = ["grade.create", "grade.update"];
       }
       const grants = await tx.$queryRaw<Array<{ grantedCount: number }>>`
         SELECT COUNT(DISTINCT permission."key")::int AS "grantedCount"
@@ -459,10 +457,10 @@ export async function processSyncInboxBatch(
         JOIN public."Permission" permission ON permission."id" = role_permission."permissionId"
         WHERE membership_role."organizationId" = ${organizationId}::uuid
           AND membership_role."membershipId" = ${operation.membershipId}::uuid
-          AND permission."key" = ${permission}
+          AND permission."key" = ANY(${permissions}::text[])
       `;
-      if ((grants[0]?.grantedCount ?? 0) !== 1) {
-        await fail(tx, operation, "STUDENT_PERMISSION_REVOKED");
+      if ((grants[0]?.grantedCount ?? 0) !== permissions.length) {
+        await fail(tx, operation, "SYNC_PERMISSION_REVOKED");
         return "failed" as const;
       }
 
