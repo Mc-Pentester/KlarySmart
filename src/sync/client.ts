@@ -50,7 +50,7 @@ export interface SyncClientStore {
   enrollments(): Promise<LocalEnrollment[]>;
   attendanceSheets?(): Promise<LocalAttendanceSheet[]>;
   upsertAttendanceSheet?(sheet:LocalAttendanceSheet):Promise<void>;
-  applyAttendanceSnapshot?(sheets:LocalAttendanceSheet[],complete:boolean,readable?:boolean):Promise<void>;
+  applyAttendanceSnapshot?(sheets:LocalAttendanceSheet[],complete:boolean,readable?:boolean,excludedIds?:readonly string[]):Promise<void>;
   setAttendanceSyncState?(sheetId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   upsertEnrollment(enrollment:LocalEnrollment):Promise<void>;
   setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
@@ -356,12 +356,12 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const current=normalizeAttendanceSheet(await this.cipher.decrypt(stored.payload,stored.context));if(!current)return;
     await this.upsertAttendanceSheet({...current,syncState});
   }
-  async applyAttendanceSnapshot(sheets:LocalAttendanceSheet[],complete:boolean,readable=true):Promise<void> {
+  async applyAttendanceSnapshot(sheets:LocalAttendanceSheet[],complete:boolean,readable=true,excludedIds:readonly string[]=[]):Promise<void> {
     if(sheets.length>5000||sheets.some(row=>!normalizeAttendanceSheet(row)))throw new Error("Snapshot des présences invalide ou trop volumineux.");
     const local=complete?await this.attendanceSheets():[];
     const merged=new Map<string,LocalAttendanceSheet>();
     for(const row of sheets)merged.set(row.id,{...row,syncState:"SYNCED"});
-    if(complete&&readable)for(const row of local)if(row.syncState==="PENDING"||row.syncState==="CONFLICT"){const current=merged.get(row.id);if(!current||row.syncVersion>current.syncVersion)merged.set(row.id,row);}
+    if(complete&&readable)for(const row of local)if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const current=merged.get(row.id);if(!current||row.syncVersion>current.syncVersion)merged.set(row.id,row);}
     const encrypted:StoredAttendanceSheet[]=await Promise.all([...merged.values()].map(async sheet=>{const context=contextForAttendanceSheet(sheet);return{id:sheet.id,version:sheet.syncVersion,context,payload:await this.cipher.encrypt(sheet as unknown as Record<string,unknown>,context)};}));
     const db=await this.open();
     await new Promise<void>((resolve,reject)=>{const tx=db.transaction(["attendance-sheets","sync-meta"],"readwrite");const store=tx.objectStore("attendance-sheets");store.clear();for(const row of encrypted)store.put(row);const meta=tx.objectStore("sync-meta"),get=meta.get("state");get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),attendanceInitialized:complete,attendanceReadable:readable}});tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
@@ -836,7 +836,7 @@ export class PwaSyncClient {
     const snapshot=await this.json<{attendanceSheets:LocalAttendanceSheet[];attendanceReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,attendanceOnly:true});
     if(!Array.isArray(snapshot.attendanceSheets)||snapshot.attendanceReadable!==true)throw new Error("ATTENDANCE_READ_PERMISSION_REQUIRED");
     await this.outbox.discardBlockedAggregate("attendance_sheet",sheetId);
-    await this.store.applyAttendanceSnapshot(snapshot.attendanceSheets,true,true);
+    await this.store.applyAttendanceSnapshot(snapshot.attendanceSheets,true,true,[sheetId]);
     return this.store.attendanceSheets();
   }
   async enqueueStudentMutation(student: LocalStudent, operationKind: "CREATE" | "UPDATE"): Promise<void> {
