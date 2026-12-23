@@ -154,7 +154,8 @@ export function mergeEnrollmentSnapshotRows(
   complete: boolean,
   excludedIds: readonly string[] = [],
 ): LocalEnrollment[] {
-  const merged = new Map(serverRows.map(row => [row.id, { ...row, syncState: "SYNCED" as const }]));
+  const merged = new Map<string, LocalEnrollment>();
+  for (const row of serverRows) merged.set(row.id, { ...row, syncState: "SYNCED" });
   if (!complete) return [...merged.values()];
   const excluded = new Set(excludedIds);
   for (const row of localRows) {
