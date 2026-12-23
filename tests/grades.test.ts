@@ -34,7 +34,7 @@ function fixture(options: FixtureOptions = {}) {
   const values: unknown[][] = [];
   const inserted: string[] = [];
   const opts = {
-    permissionCount: 2,
+    permissionCount: 1,
     existingGrades: 0,
     assessmentStatus: "DRAFT",
     maxPoints: 20,
@@ -103,7 +103,7 @@ function gradePayload(ids: string[] = [enrollmentA, enrollmentB], points = 15) {
 const gradePath = "/api/school/assessments/" + assessmentId + "/grades";
 
 test("grade writes are tenant-scoped and audit the saved roster", async () => {
-  const f = fixture();
+  const f = fixture({ permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
   assert.equal(response.status, 200);
   assert.equal(f.inserted.filter((x) => x === "grade").length, 2);
@@ -116,21 +116,21 @@ test("grade writes are tenant-scoped and audit the saved roster", async () => {
 });
 
 test("grade entry rejects a score above the assessment maximum", async () => {
-  const f = fixture({ maxPoints: 10 });
+  const f = fixture({ permissionCount: 2, maxPoints: 10 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload([enrollmentA, enrollmentB], 11)));
   assert.equal(response.status, 400);
   assert.equal(f.inserted.includes("grade"), false);
 });
 
 test("grade entry rejects an incomplete or foreign class roster", async () => {
-  const f = fixture();
+  const f = fixture({ permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload([enrollmentA])));
   assert.equal(response.status, 400);
   assert.equal(f.inserted.includes("grade"), false);
 });
 
 test("grade entry rejects duplicate enrollment identifiers", async () => {
-  const f = fixture();
+  const f = fixture({ permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, { grades: [
     { enrollmentId: enrollmentA, points: 12 }, { enrollmentId: enrollmentA, points: 14 },
   ] }));
@@ -139,7 +139,7 @@ test("grade entry rejects duplicate enrollment identifiers", async () => {
 });
 
 test("published assessments reject further grade changes", async () => {
-  const f = fixture({ assessmentStatus: "PUBLISHED" });
+  const f = fixture({ permissionCount: 2, assessmentStatus: "PUBLISHED" });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
   assert.equal(response.status, 409);
   assert.equal(f.inserted.includes("grade"), false);
@@ -153,7 +153,7 @@ test("publication requires one grade for every active enrollment", async () => {
 });
 
 test("publication writes publication metadata and an audit event", async () => {
-  const f = fixture();
+  const f = fixture({ permissionCount: 2 });
   const response = await f.handlers.publish(request("POST", "/api/school/assessments/" + assessmentId + "/publish", {}));
   assert.equal(response.status, 200);
   assert.ok(f.inserted.includes("publish"));
