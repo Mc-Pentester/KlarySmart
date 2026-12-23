@@ -81,7 +81,7 @@ export function PwaRegister() {
           throw new Error("SESSION_IDENTITY_INVALID");
         }
         if (disposed) return;
-        rememberSyncScope(window.localStorage, organizationId, membershipId);
+        try { rememberSyncScope(window.localStorage, organizationId, membershipId); } catch { /* Offline scope persistence is optional. */ }
 
         const client = createScopedPwaSyncClient(organizationId, membershipId);
         const lockName = "klarysmart-sync:" + organizationId.toLowerCase() + ":" + membershipId.toLowerCase();
