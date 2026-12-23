@@ -284,10 +284,11 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
   const body = await readBody(request);
   if (!body || typeof body !== "object" || Array.isArray(body) ||
-      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly", "attendanceSheets", "assessmentsOnly", "reportCardsOnly", "reportCardsPageCursor"].includes(key)) ||
+      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly", "attendanceSheets", "assessmentsOnly", "reportCardsOnly", "reportCardsPageCursor", "reportCardsPagination"].includes(key)) ||
       typeof (body as Record<string, unknown>).deviceId !== "string" ||
       !UUID.test((body as Record<string, unknown>).deviceId as string) ||
-      ((body as Record<string, unknown>).reportCardsPageCursor !== undefined && (typeof (body as Record<string, unknown>).reportCardsPageCursor !== "string" || ((body as Record<string, unknown>).reportCardsPageCursor as string).length > 1024 || (body as Record<string, unknown>).reportCardsOnly !== true)) ||
+      ((body as Record<string, unknown>).reportCardsPageCursor !== undefined && (typeof (body as Record<string, unknown>).reportCardsPageCursor !== "string" || ((body as Record<string, unknown>).reportCardsPageCursor as string).length > 1024 || (body as Record<string, unknown>).reportCardsOnly !== true || (body as Record<string, unknown>).reportCardsPagination !== true)) ||
+      ((body as Record<string, unknown>).reportCardsPagination !== undefined && ((body as Record<string, unknown>).reportCardsPagination !== true || (body as Record<string, unknown>).reportCardsOnly !== true)) ||
       ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true) || ((body as Record<string, unknown>).catalogOnly !== undefined && (body as Record<string, unknown>).catalogOnly !== true) || ((body as Record<string, unknown>).enrollmentsOnly !== undefined && (body as Record<string, unknown>).enrollmentsOnly !== true) || ((body as Record<string, unknown>).attendanceOnly !== undefined && (body as Record<string, unknown>).attendanceOnly !== true) || ((body as Record<string, unknown>).attendanceSheets !== undefined && (body as Record<string, unknown>).attendanceSheets !== true) || ((body as Record<string, unknown>).assessmentsOnly !== undefined && (body as Record<string, unknown>).assessmentsOnly !== true) || ((body as Record<string, unknown>).reportCardsOnly !== undefined && (body as Record<string, unknown>).reportCardsOnly !== true) || [((body as Record<string, unknown>).academicYearsOnly === true),((body as Record<string, unknown>).catalogOnly === true),((body as Record<string, unknown>).enrollmentsOnly === true),((body as Record<string, unknown>).attendanceOnly === true),((body as Record<string, unknown>).assessmentsOnly === true),((body as Record<string, unknown>).reportCardsOnly === true)].filter(Boolean).length > 1) {
     return json(400, { error: "Requête de snapshot invalide." });
   }
@@ -299,6 +300,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   const attendanceSheetsCapability = (body as { attendanceSheets?: boolean }).attendanceSheets === true;
   const assessmentsOnly = (body as { assessmentsOnly?: boolean }).assessmentsOnly === true;
   const reportCardsOnly = (body as { reportCardsOnly?: boolean }).reportCardsOnly === true;
+  const reportCardsPagination = (body as Record<string, unknown>).reportCardsPagination === true;
   const reportCardsPageCursorValue = (body as Record<string, unknown>).reportCardsPageCursor as string | undefined;
   const devices = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM public."Device"
@@ -390,8 +392,9 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   ` : [];
   const assessments = assessmentsOnly && canReadAssessments ? await loadAssessmentSnapshot(tx, context.organizationId) : [];
   const reportCardsPage = reportCardsOnly && canReadReportCards
-    ? await loadReportCardSnapshot(tx, context.organizationId, reportCardsPageState ? { issuedAt: reportCardsPageState.issuedAt, id: reportCardsPageState.lastId } : null, 200)
+    ? await loadReportCardSnapshot(tx, context.organizationId, reportCardsPageState ? { issuedAt: reportCardsPageState.issuedAt, id: reportCardsPageState.lastId } : null, reportCardsPagination ? 200 : 5000)
     : { cards: [], hasMore: false, next: null };
+  if (reportCardsOnly && !reportCardsPagination && reportCardsPage.hasMore) return json(413, { error: "Snapshot trop volumineux pour cette version du client.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
   if (students.length > 5000 || campuses.length > 5000 || academicYears.length > 5000 || classes.length > 5000 || subjects.length > 5000 || classSubjects.length > 5000 || enrollments.length > 5000 || attendanceSheets.length > 5000 || assessments.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
   await tx.$executeRaw!`
     UPDATE public."Device" SET "lastSeenAt" = now()
@@ -400,12 +403,12 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   `;
   const snapshotSequence = String(highWater[0]?.sequence ?? 0);
   const cursor = reportCardsPageState?.snapshotCursor ?? signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: snapshotSequence }, secret);
-  const reportCardsNextCursor = reportCardsPage.hasMore && reportCardsPage.next
+  const reportCardsNextCursor = reportCardsPagination && reportCardsPage.hasMore && reportCardsPage.next
     ? signReportCardPageCursor({ v: 1, organizationId: context.organizationId, deviceId, sequence: snapshotSequence,
         issuedAt: reportCardsPage.next.issuedAt, lastId: reportCardsPage.next.id, snapshotCursor: cursor }, secret)
     : null;
   const catalogComplete = !reportCardsOnly && canReadClasses && canReadSubjects && canReadAcademicYear;
-  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, enrollments, attendanceSheets, assessments, assessmentsReadable: canReadAssessments, reportCards: reportCardsPage.cards, reportCardsReadable: canReadReportCards, reportCardsHasMore: reportCardsPage.hasMore, reportCardsNextCursor, reportCardsSnapshotCursor: cursor, enrollmentsComplete: canReadEnrollments, attendanceReadable: canReadAttendance, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, enrollmentsOnly, attendanceOnly, assessmentsOnly, reportCardsOnly, catalogComplete });
+  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, enrollments, attendanceSheets, assessments, assessmentsReadable: canReadAssessments, reportCards: reportCardsPage.cards, reportCardsReadable: canReadReportCards, reportCardsHasMore: reportCardsPage.hasMore, reportCardsNextCursor, reportCardsPagination, reportCardsSnapshotCursor: cursor, enrollmentsComplete: canReadEnrollments, attendanceReadable: canReadAttendance, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, enrollmentsOnly, attendanceOnly, assessmentsOnly, reportCardsOnly, catalogComplete });
 };
 
 export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
