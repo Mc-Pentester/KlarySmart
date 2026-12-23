@@ -123,8 +123,24 @@ export function AttendanceManager() {
   }
   async function loadHistory() {
     if(!classId||!historyDate)return;
-    try { const data=await api(`/api/school/attendance?classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(historyDate)}`); setHistory(data.records as AttendanceRow[]); }
-    catch(e){setError(e instanceof Error?e.message:"Historique indisponible.");}
+    try {
+      if(syncClient&&await syncClient.isAttendanceReady()) {
+        const [enrollments,students,sheets]=await Promise.all([syncClient.localEnrollments(),syncClient.localStudents(),syncClient.localAttendanceSheets()]);
+        const sheet=sheets.find(row=>row.schoolClassId===classId&&row.attendanceDate===historyDate);
+        const studentMap=new Map(students.map(row=>[row.id,row]));
+        const recordMap=new Map((sheet?.records??[]).map(row=>[row.enrollmentId,row]));
+        const rows:AttendanceRow[]=enrollments.filter(row=>row.schoolClassId===classId&&row.status==="ACTIVE").flatMap(enrollment=>{
+          const student=studentMap.get(enrollment.studentId);if(!student)return[];
+          const record=recordMap.get(enrollment.id);
+          return [{enrollmentId:enrollment.id,studentCode:student.studentCode,firstName:student.firstName,lastName:student.lastName,
+            attendanceId:sheet?.id??null,status:record?.status??null,reason:record?.reason??null}];
+        });
+        setHistory(rows);
+      } else if(isOnline) {
+        const data=await api(`/api/school/attendance?classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(historyDate)}`);
+        setHistory(data.records as AttendanceRow[]);
+      } else throw new Error("L’historique demandé n’est pas disponible hors ligne.");
+    } catch(e){setError(e instanceof Error?e.message:"Historique indisponible.");}
   }
   function exportCsv() {
     const header=["Code d’identification","Nom","Prénom","Statut","Motif"];
