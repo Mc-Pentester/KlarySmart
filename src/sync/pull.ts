@@ -80,7 +80,7 @@ function signReportCardPageCursor(state: ReportCardPageCursor, secret: string): 
   return [iv.toString("base64url"), encrypted.toString("base64url"), cipher.getAuthTag().toString("base64url")].join(".");
 }
 function verifyReportCardPageCursor(value: string, secret: string, organizationId: string, deviceId: string): ReportCardPageCursor | null {
-  if (value.length > 1024 || !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(value)) return null;
+  if (value.length > 1024 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
   const [encodedIv, encodedPayload, encodedTag] = value.split(".");
   try {
     const iv = Buffer.from(encodedIv, "base64url"), encrypted = Buffer.from(encodedPayload, "base64url"), tag = Buffer.from(encodedTag, "base64url");
@@ -286,6 +286,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
       Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly", "attendanceSheets", "assessmentsOnly", "reportCardsOnly", "reportCardsPageCursor"].includes(key)) ||
       typeof (body as Record<string, unknown>).deviceId !== "string" ||
       !UUID.test((body as Record<string, unknown>).deviceId as string) ||
+      ((body as Record<string, unknown>).reportCardsPageCursor !== undefined && (typeof (body as Record<string, unknown>).reportCardsPageCursor !== "string" || ((body as Record<string, unknown>).reportCardsPageCursor as string).length > 1024 || (body as Record<string, unknown>).reportCardsOnly !== true)) ||
       ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true) || ((body as Record<string, unknown>).catalogOnly !== undefined && (body as Record<string, unknown>).catalogOnly !== true) || ((body as Record<string, unknown>).enrollmentsOnly !== undefined && (body as Record<string, unknown>).enrollmentsOnly !== true) || ((body as Record<string, unknown>).attendanceOnly !== undefined && (body as Record<string, unknown>).attendanceOnly !== true) || ((body as Record<string, unknown>).attendanceSheets !== undefined && (body as Record<string, unknown>).attendanceSheets !== true) || ((body as Record<string, unknown>).assessmentsOnly !== undefined && (body as Record<string, unknown>).assessmentsOnly !== true) || ((body as Record<string, unknown>).reportCardsOnly !== undefined && (body as Record<string, unknown>).reportCardsOnly !== true) || [((body as Record<string, unknown>).academicYearsOnly === true),((body as Record<string, unknown>).catalogOnly === true),((body as Record<string, unknown>).enrollmentsOnly === true),((body as Record<string, unknown>).attendanceOnly === true),((body as Record<string, unknown>).assessmentsOnly === true),((body as Record<string, unknown>).reportCardsOnly === true)].filter(Boolean).length > 1) {
     return json(400, { error: "Requête de snapshot invalide." });
   }
