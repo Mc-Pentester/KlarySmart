@@ -163,7 +163,7 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     // write must be rejected without overwriting the committed grade.
     await enqueueAssessment(3,4,{grades:[{enrollmentId,points:16,comment:"Appareil un"}]},randomUUID(),deviceId);
     assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:1,failed:0});
-    const staleDeviceKey=await enqueueAssessment(3,4,{grades:[{enrollmentId,points:14,comment:"Appareil deux"}]},randomUUID(),secondDeviceId);
+    const staleDeviceKey=await enqueueAssessment(3,5,{grades:[{enrollmentId,points:14,comment:"Appareil deux"}]},randomUUID(),secondDeviceId);
     assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:0,failed:1});
     const winningGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
       SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
