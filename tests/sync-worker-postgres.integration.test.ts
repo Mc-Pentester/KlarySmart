@@ -23,6 +23,8 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
   const schoolClassId = randomUUID();
   const enrollmentId = randomUUID();
   const attendanceSheetId = randomUUID();
+  const subjectId = randomUUID();
+  const assessmentId = randomUUID();
   const studentPayload = { studentCode: studentIdentificationCode(studentId), firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null };
   const enqueue = async (operationKind: "CREATE" | "UPDATE" | "DELETE", baseVersion: number, sequence: number, payload: Record<string, unknown>, idempotencyKey = randomUUID(), aggregateId = studentId) => {
     const payloadHash = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
@@ -46,6 +48,17 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     `;
     return idempotencyKey;
   };
+  const enqueueAssessment = async (baseVersion:number,sequence:number,payload:Record<string,unknown>,idempotencyKey=randomUUID()) => {
+    const payloadHash=createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+    await admin.$executeRaw`
+      INSERT INTO public."SyncInboxOperation"
+        ("id","organizationId","deviceId","idempotencyKey","aggregateType","aggregateId","sequence","baseVersion","operationKind","payloadHash","payload","status")
+      VALUES (${randomUUID()}::uuid,${organizationId}::uuid,${deviceId}::uuid,${idempotencyKey},
+        'assessment',${assessmentId}::uuid,${sequence},${baseVersion},'UPDATE',${payloadHash},
+        ${JSON.stringify(payload)}::jsonb,'PENDING'::"SyncOperationStatus")
+    `;
+    return idempotencyKey;
+  };
   const database: TenantDatabase = {
     $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>, options?: { maxWait?: number; timeout?: number; isolationLevel?: "ReadCommitted" | "RepeatableRead" | "Serializable" }) => admin.$transaction(async (transaction) => {
       await transaction.$executeRawUnsafe("SET LOCAL ROLE klarysmart_runtime");
@@ -58,8 +71,8 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     await admin.$executeRaw`INSERT INTO public."Membership" ("id","organizationId","userId","status") VALUES (${membershipId}::uuid,${organizationId}::uuid,${userId}::uuid,'ACTIVE')`;
     await admin.$executeRaw`INSERT INTO public."Device" ("id","organizationId","membershipId","deviceKey","platform") VALUES (${deviceId}::uuid,${organizationId}::uuid,${membershipId}::uuid,${"sync-worker-"+deviceId},'WEB')`;
     await admin.$executeRaw`INSERT INTO public."Role" ("id","organizationId","scopeOrganizationId","key","name") VALUES (${roleId}::uuid,${organizationId}::uuid,${organizationId}::uuid,'sync-worker-test','Sync Worker Test')`;
-    const permissions = await admin.$queryRaw<Array<{ id: string; key: string }>>`SELECT "id","key" FROM public."Permission" WHERE "key" IN ('student.create','student.update','student.archive','attendance.create','attendance.update')`;
-    assert.equal(permissions.length, 5, "student and attendance permissions must be seeded");
+    const permissions = await admin.$queryRaw<Array<{ id: string; key: string }>>`SELECT "id","key" FROM public."Permission" WHERE "key" IN ('student.create','student.update','student.archive','attendance.create','attendance.update','grade.create','grade.update')`;
+    assert.equal(permissions.length, 7, "student, attendance and grade permissions must be seeded");
     for (const permission of permissions) await admin.$executeRaw`INSERT INTO public."RolePermission" ("roleId","permissionId") VALUES (${roleId}::uuid,${permission.id}::uuid)`;
     await admin.$executeRaw`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") VALUES (${organizationId}::uuid,${membershipId}::uuid,${roleId}::uuid,${organizationId}::uuid)`;
 
@@ -99,6 +112,68 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
       INSERT INTO public."StudentEnrollment" ("id","organizationId","studentId","academicYearId","schoolClassId","status")
       VALUES (${enrollmentId}::uuid,${organizationId}::uuid,${studentId}::uuid,${academicYearId}::uuid,${schoolClassId}::uuid,'ACTIVE')
     `;
+    await admin.$executeRaw`
+      INSERT INTO public."Subject" ("id","organizationId","code","name","updatedAt")
+      VALUES (${subjectId}::uuid,${organizationId}::uuid,'MATH','Mathématiques',now())
+    `;
+    await admin.$executeRaw`
+      INSERT INTO public."Assessment"
+        ("id","organizationId","schoolClassId","academicYearId","subjectId","title","assessmentType","period","heldOn","maxPoints","coefficient","status","createdByUserId","syncVersion","createdAt","updatedAt")
+      VALUES (${assessmentId}::uuid,${organizationId}::uuid,${schoolClassId}::uuid,${academicYearId}::uuid,
+        ${subjectId}::uuid,'Contrôle','TEST','T1','2026-12-10',20,1,'DRAFT'::"AssessmentStatus",
+        ${userId}::uuid,1,now(),now())
+    `;
+    const gradePayload={grades:[{enrollmentId,points:17.5,comment:"Bien"}]};
+    await enqueueAssessment(1,2,gradePayload);
+    assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:1,failed:0});
+    let assessment=await admin.$queryRaw<Array<{syncVersion:number;status:string}>>`
+      SELECT "syncVersion","status"::text AS "status" FROM public."Assessment"
+      WHERE "organizationId"=${organizationId}::uuid AND "id"=${assessmentId}::uuid
+    `;
+    assert.equal(assessment[0]?.syncVersion,2);
+    const firstGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number;comment:string|null}>>`
+      SELECT "points"::text AS "points","syncVersion","comment" FROM public."Grade"
+      WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
+    `;
+    assert.equal(firstGrade[0]?.points,"17.50");
+    assert.equal(firstGrade[0]?.syncVersion,2);
+    assert.equal(firstGrade[0]?.comment,"Bien");
+
+    await enqueueAssessment(2,3,{grades:[{enrollmentId,points:19,comment:"Très bien"}]});
+    assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:1,failed:0});
+    assessment=await admin.$queryRaw<Array<{syncVersion:number;status:string}>>`
+      SELECT "syncVersion","status"::text AS "status" FROM public."Assessment"
+      WHERE "organizationId"=${organizationId}::uuid AND "id"=${assessmentId}::uuid
+    `;
+    assert.equal(assessment[0]?.syncVersion,3);
+    const updatedGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
+      SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
+      WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
+    `;
+    assert.equal(updatedGrade[0]?.points,"19.00");
+    assert.equal(updatedGrade[0]?.syncVersion,3);
+
+    await enqueueAssessment(2,3,{grades:[{enrollmentId,points:12,comment:"Stale"}]});
+    assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:0,failed:1});
+    const afterConflict=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
+      SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
+      WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
+    `;
+    assert.equal(afterConflict[0]?.points,"19.00");
+    assert.equal(afterConflict[0]?.syncVersion,3);
+    const assessmentChanges=await admin.$queryRaw<Array<{metadata:unknown;changeVersion:number}>>`
+      SELECT "metadata","changeVersion" FROM public."SyncChange"
+      WHERE "organizationId"=${organizationId}::uuid AND "entityType"='assessment'
+      ORDER BY "sequence"
+    `;
+    assert.equal(assessmentChanges.length,2);
+    assert.equal(assessmentChanges[0]?.changeVersion,2);
+    const metadata=assessmentChanges[0]?.metadata as {assessment?:Record<string,unknown>;grades?:Array<Record<string,unknown>>};
+    assert.equal(metadata.assessment?.id,assessmentId);
+    assert.equal(metadata.grades?.[0]?.enrollmentId,enrollmentId);
+    assert.equal("firstName" in (metadata.grades?.[0]??{}),false);
+    assert.equal("studentCode" in (metadata.grades?.[0]??{}),false);
+
     const attendancePayload={classId:schoolClassId,attendanceDate:"2026-12-10",
       records:[{enrollmentId,status:"PRESENT",reason:null}]};
     await enqueueAttendance("CREATE",0,1,attendancePayload);
