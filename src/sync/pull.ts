@@ -13,7 +13,7 @@ const DEFAULT_LIMIT = 50;
 
 type CursorState = { v: 2; organizationId: string; deviceId: string; sequence: string };
 type LegacyCursorState = { v: 1; organizationId: string; deviceId: string; after: string; id: string };
-type ReportCardPageCursor = { v: 1; organizationId: string; deviceId: string; sequence: string; issuedAt: string; lastId: string };
+type ReportCardPageCursor = { v: 1; organizationId: string; deviceId: string; sequence: string; issuedAt: string; lastId: string; snapshotCursor: string };
 type ChangeRow = { id: string; entityType: string; entityId: string; changeVersion: number; sequence: bigint | string; metadata: unknown; createdAt: Date | string };
 
 function json(status: number, body: unknown): Response {
@@ -88,12 +88,14 @@ function verifyReportCardPageCursor(value: string, secret: string, organizationI
     const decipher = createDecipheriv("aes-256-gcm", cursorKey(secret), iv);
     decipher.setAuthTag(tag);
     const decoded = JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8")) as Record<string, unknown>;
-    if (Object.keys(decoded).sort().join(",") !== "deviceId,issuedAt,lastId,organizationId,sequence,v" || decoded.v !== 1 ||
+    if (Object.keys(decoded).sort().join(",") !== "deviceId,issuedAt,lastId,organizationId,sequence,snapshotCursor,v" || decoded.v !== 1 ||
       decoded.organizationId !== organizationId || decoded.deviceId !== deviceId ||
       typeof decoded.sequence !== "string" || !/^(0|[1-9][0-9]{0,18})$/.test(decoded.sequence) ||
       BigInt(decoded.sequence) > 9223372036854775807n || typeof decoded.issuedAt !== "string" ||
       Number.isNaN(Date.parse(decoded.issuedAt)) || new Date(decoded.issuedAt).toISOString() !== decoded.issuedAt ||
-      typeof decoded.lastId !== "string" || !UUID.test(decoded.lastId)) return null;
+      typeof decoded.lastId !== "string" || !UUID.test(decoded.lastId) || typeof decoded.snapshotCursor !== "string" || decoded.snapshotCursor.length > 1024) return null;
+    const snapshotState = verifyCursor(decoded.snapshotCursor, secret, organizationId, deviceId);
+    if (!snapshotState || snapshotState.v !== 2 || snapshotState.sequence !== decoded.sequence) return null;
     return decoded as ReportCardPageCursor;
   } catch { return null; }
 }
@@ -397,10 +399,10 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
       AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
   `;
   const snapshotSequence = String(highWater[0]?.sequence ?? 0);
-  const cursor = signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: snapshotSequence }, secret);
+  const cursor = reportCardsPageState?.snapshotCursor ?? signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: snapshotSequence }, secret);
   const reportCardsNextCursor = reportCardsPage.hasMore && reportCardsPage.next
     ? signReportCardPageCursor({ v: 1, organizationId: context.organizationId, deviceId, sequence: snapshotSequence,
-        issuedAt: reportCardsPage.next.issuedAt, lastId: reportCardsPage.next.id }, secret)
+        issuedAt: reportCardsPage.next.issuedAt, lastId: reportCardsPage.next.id, snapshotCursor: cursor }, secret)
     : null;
   const catalogComplete = !reportCardsOnly && canReadClasses && canReadSubjects && canReadAcademicYear;
   return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, enrollments, attendanceSheets, assessments, assessmentsReadable: canReadAssessments, reportCards: reportCardsPage.cards, reportCardsReadable: canReadReportCards, reportCardsHasMore: reportCardsPage.hasMore, reportCardsNextCursor, reportCardsSnapshotCursor: cursor, enrollmentsComplete: canReadEnrollments, attendanceReadable: canReadAttendance, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, enrollmentsOnly, attendanceOnly, assessmentsOnly, reportCardsOnly, catalogComplete });
