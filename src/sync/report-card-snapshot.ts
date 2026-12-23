@@ -38,11 +38,11 @@ export async function loadReportCardSnapshot(
 ): Promise<ReportCardSnapshotPage> {
   const rows = await tx.$queryRaw<Array<{
     id: string; enrollmentId: string; academicYearId: string; period: string; status: string;
-    snapshot: unknown; issuedAt: Date | string; voidedAt: Date | string | null;
+    snapshot: unknown; issuedAt: Date | string; issuedAtCursor: string; voidedAt: Date | string | null;
     voidReason: string | null; syncVersion: number;
   }>>`
     SELECT "id","enrollmentId","academicYearId","period","status"::text AS "status",
-      "snapshot","issuedAt","voidedAt","voidReason","syncVersion"
+      "snapshot","issuedAt","issuedAt"::text AS "issuedAtCursor","voidedAt","voidReason","syncVersion"
     FROM public."ReportCard"
     WHERE "organizationId"=${organizationId}::uuid
       AND (${after?.issuedAt ?? null}::timestamptz IS NULL
@@ -71,6 +71,6 @@ export async function loadReportCardSnapshot(
   return {
     cards,
     hasMore,
-    next: hasMore && last ? { issuedAt: toIso(last.issuedAt), id: last.id } : null,
+    next: hasMore && last ? { issuedAt: last.issuedAtCursor, id: last.id } : null,
   };
 }
