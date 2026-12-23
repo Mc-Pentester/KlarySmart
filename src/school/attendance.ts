@@ -90,6 +90,25 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
       AND "enrollmentId" = ANY(${body.records.map((record) => record.enrollmentId)}::uuid[])`;
   if (!correction && existing.length) return json(409, { error: "Une feuille existe déjà pour au moins un élève. Utilisez la correction pour modifier les données.", existing: existing.length });
   if (correction && existing.length === 0) return json(409, { error: "Aucune feuille existante à corriger pour cette classe et cette date." });
+  let sheetId: string;
+  if (correction) {
+    const sheets = await tx.$queryRaw<Array<{ id: string }>>`
+      UPDATE public."AttendanceSheet"
+      SET "syncVersion" = "syncVersion" + 1, "updatedByUserId" = ${context.userId}::uuid, "updatedAt" = now()
+      WHERE "organizationId" = ${context.organizationId}::uuid
+        AND "schoolClassId" = ${body.classId}::uuid AND "attendanceDate" = ${body.date}::date
+      RETURNING "id"`;
+    if (sheets.length !== 1) return json(409, { error: "La feuille de présence est introuvable ou a changé. Rechargez-la avant de corriger." });
+    sheetId = sheets[0].id;
+  } else {
+    const sheets = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO public."AttendanceSheet"
+        ("id", "organizationId", "schoolClassId", "attendanceDate", "recordedByUserId")
+      VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${body.classId}::uuid, ${body.date}::date, ${context.userId}::uuid)
+      RETURNING "id"`;
+    if (sheets.length !== 1) return json(409, { error: "Impossible de créer la feuille de présence." });
+    sheetId = sheets[0].id;
+  }
   const before = new Map(existing.map((record) => [record.enrollmentId, record]));
   for (const record of body.records) {
     const old = before.get(record.enrollmentId);
@@ -103,8 +122,8 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
         VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid, 'attendance.correct', 'AttendanceRecord', ${old.id}, ${JSON.stringify({ date: body.date, before: { status: old.status, reason: old.reason }, after: { status: record.status, reason: record.reason?.trim() || null } })}::jsonb)`;
     } else {
       const inserted = await tx.$queryRaw<Array<{ id: string }>> `
-        INSERT INTO public."AttendanceRecord" ("id", "organizationId", "enrollmentId", "attendanceDate", "status", "reason", "recordedByUserId")
-        VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${record.enrollmentId}::uuid, ${body.date}::date, ${record.status}::public."AttendanceStatus", ${record.reason?.trim() || null}, ${context.userId}::uuid) RETURNING "id"`;
+        INSERT INTO public."AttendanceRecord" ("id", "organizationId", "sheetId", "enrollmentId", "attendanceDate", "status", "reason", "recordedByUserId")
+        VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${sheetId}::uuid, ${record.enrollmentId}::uuid, ${body.date}::date, ${record.status}::public."AttendanceStatus", ${record.reason?.trim() || null}, ${context.userId}::uuid) RETURNING "id"`;
       await tx.$queryRaw<unknown[]> `
         INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
         VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid, 'attendance.record', 'AttendanceRecord', ${inserted[0].id}, ${JSON.stringify({ date: body.date, status: record.status, reason: record.reason?.trim() || null })}::jsonb)`;
