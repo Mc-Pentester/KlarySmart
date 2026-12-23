@@ -54,7 +54,4 @@ CREATE POLICY "AttendanceSheet_tenant_isolation" ON public."AttendanceSheet"
   USING ("organizationId" = app_current_organization_id())
   WITH CHECK ("organizationId" = app_current_organization_id());
 
--- The runtime role uses this table for online attendance and the tenant-scoped sync worker.
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."AttendanceSheet" TO klarysmart_runtime;
-
 COMMIT;
