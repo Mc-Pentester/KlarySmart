@@ -36,8 +36,9 @@ export function AttendanceManager() {
   const loadClasses = useCallback(async () => {
     let list:SchoolClass[]=[];
     if(syncClient&&await syncClient.isInitialized()) {
-      const catalog=await syncClient.localSchoolCatalog();
-      list=catalog.classes.map(row=>({id:row.id,name:row.name,code:row.code,gradeLevel:row.gradeLevel,academicYearName:(awaitYearName(row.academicYearId))}));
+      const [catalog,years]=await Promise.all([syncClient.localSchoolCatalog(),syncClient.localAcademicYears()]);
+      const yearNames=new Map(years.map(year=>[year.id,year.name]));
+      list=catalog.classes.map(row=>({id:row.id,name:row.name,code:row.code,gradeLevel:row.gradeLevel,academicYearName:yearNames.get(row.academicYearId)??""}));
     } else if(isOnline) {
       const data=await api("/api/school/classes?limit=1000");
       list=(data.classes||[]) as SchoolClass[];
