@@ -610,10 +610,11 @@ nodeTest("accepted Push acknowledgement survives a failed Pull request", async (
     deviceId: "70000000-0000-4000-8000-000000000001", cursor: "cursor-0", initialized: true, academicYearsInitialized: true, catalogInitialized: true, enrollmentsInitialized: true };
   const queue = new EmptyQueue();
   let failPull = true;
+  const originalNetworkError = new TypeError("network interrupted");
   const fetcher = async (input: RequestInfo | URL) => {
     if (String(input).endsWith("/push")) return response({ accepted: 1, operations: [{ idempotencyKey: "70000000-0000-4000-8000-000000000088", status: "COMPLETED" }] }, 202);
     if (String(input).endsWith("/pull")) {
-      if (failPull) throw new Error("network interrupted");
+      if (failPull) throw originalNetworkError;
       return response({ changes: [{ entityType: "student", entityId: student.id, changeVersion: 1,
         data: { student } }], nextCursor: "cursor-2", hasMore: false });
     }
@@ -621,7 +622,13 @@ nodeTest("accepted Push acknowledgement survives a failed Pull request", async (
   };
   const client = new PwaSyncClient(store, fetcher, new SyncOutbox(queue), () => "70000000-0000-4000-8000-000000000088");
   await client.enqueueStudentMutation(student, "CREATE");
-  await assert.rejects(() => client.syncOnce(), /NETWORK_UNAVAILABLE/);
+  await assert.rejects(() => client.syncOnce(), (error: unknown) =>
+    error instanceof SyncHttpError &&
+    error.status === 0 &&
+    error.code === "NETWORK_UNAVAILABLE" &&
+    error.originalError === originalNetworkError &&
+    typeof error.requestPath === "string" &&
+    error.requestPath.endsWith("/pull"));
   assert.equal(store.value?.awaiting?.length, 1);
   failPull = false;
   const resumed = await client.syncOnce();
