@@ -116,6 +116,8 @@ jobs:
         run: npm run test:auth
       - name: Run catalog soft-delete route tests
         run: npx tsx --test tests/catalog-soft-delete.test.ts
+      - name: Run enrollment and bidirectional sync unit tests
+        run: npx tsx --test tests/class_enrollment.test.ts tests/enrollment-sync-worker.test.ts tests/sync-pull.test.ts tests/sync-client.test.ts
       - name: Run catalog soft-delete PostgreSQL integration test
         run: npx tsx --test tests/catalog-soft-delete-postgres.integration.test.ts
         env:
@@ -149,6 +151,12 @@ jobs:
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/reports_statistics_integration.sql
       - name: Run device lifecycle PostgreSQL integration test
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/sync_devices_integration.sql
+      - name: Run enrollment sync PostgreSQL integration test
+        timeout-minutes: 21
+        run: npx tsx --test tests/enrollment-sync-postgres.integration.test.ts
+        env:
+          DATABASE_URL: postgresql://klarysmart:klarysmart@localhost:5432/klarysmart?schema=public
+          ENROLLMENT_SYNC_POSTGRES_INTEGRATION: "1"
       - name: Run student sync tombstone PostgreSQL integration test
         run: psql "postgresql://klarysmart:klarysmart@localhost:5432/klarysmart" -v ON_ERROR_STOP=1 -f tests/student_sync_tombstones_integration.sql
       - name: Run campus sync PostgreSQL integration test

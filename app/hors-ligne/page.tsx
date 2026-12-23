@@ -1,5 +1,6 @@
 import { Sidebar } from "../components/sidebar";
 import { StudentManager } from "../eleves/student-manager";
+import { OfflineEnrollmentManager } from "../classes/offline-enrollment-manager";
 
 export const dynamic = "force-static";
 
@@ -36,7 +37,16 @@ export default function OfflinePage() {
             </div>
           </div>
 
-          <StudentManager offlineMode />
+          <nav className="offline-module-links" aria-label="Modules hors ligne">
+            <a href="#offline-students">Élèves</a>
+            <a href="#offline-enrollments">Classes & affectations</a>
+          </nav>
+          <section id="offline-students" aria-label="Gestion des élèves">
+            <StudentManager offlineMode />
+          </section>
+          <section id="offline-enrollments" aria-label="Classes et affectations">
+            <OfflineEnrollmentManager />
+          </section>
         </div>
       </main>
     </div>

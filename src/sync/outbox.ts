@@ -131,6 +131,17 @@ export class SyncOutbox {
     return (await this.store.all()).filter((entry) => entry.state !== "BLOCKED").length;
   }
 
+  async blockedEntries(): Promise<SyncQueueEntry[]> {
+    return (await this.store.all()).filter((entry) => entry.state === "BLOCKED");
+  }
+
+  async discardBlockedAggregate(aggregateType:string,aggregateId:string):Promise<number> {
+    const matching=(await this.store.all()).filter(entry=>entry.aggregateType===aggregateType&&entry.aggregateId===aggregateId);
+    if(matching.some(entry=>entry.state!=="BLOCKED"))throw new Error("SYNC_AGGREGATE_HAS_PENDING_OPERATIONS");
+    for(const entry of matching)await this.store.remove(entry.id);
+    return matching.length;
+  }
+
   async flush(
     send: (entry: SyncQueueEntry) => Promise<SyncSendResult>,
     options: { batchSize?: number; leaseMs?: number } = {},
@@ -197,7 +208,7 @@ export class SyncOutbox {
 }
 
 const DB_NAME = "klarysmart-sync";
-const DB_VERSION = 4;
+const DB_VERSION = 8;
 const STORE_NAME = "outbox";
 
 export class IndexedDbSyncQueueStore implements SyncQueueStore {

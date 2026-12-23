@@ -813,3 +813,40 @@ body {
   }
 }
 
+
+
+/* Offline enrollment workspace */
+.offline-module-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 22px;
+}
+.offline-module-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--navy);
+  font-size: 14px;
+  font-weight: 650;
+  text-decoration: none;
+}
+.offline-module-links a:hover {
+  border-color: #b8c8da;
+  background: #f5f8fc;
+}
+.offline-enrollment-workspace {
+  display: grid;
+  gap: 14px;
+  margin-top: 22px;
+}
+.offline-enrollment-workspace .class-table-wrap {
+  overflow-x: auto;
+}
+.offline-enrollment-workspace .class-table {
+  min-width: 760px;
+}

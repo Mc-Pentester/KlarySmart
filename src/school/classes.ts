@@ -3,6 +3,7 @@ import type { AuthHttpService } from "../auth/http.js";
 import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute, type TenantTransaction } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
 import { recordCatalogChange } from "../sync/catalog-journal.js";
+import { recordEnrollmentChange, type EnrollmentSyncRow } from "../sync/enrollment-journal.js";
 
 type Obj=Record<string,unknown>;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -63,7 +64,7 @@ const closeYear:TenantRoute=async(r,c,tx)=>{
  const b=await body(r);if(!b||Object.keys(b).length!==1||!(b.status==="CLOSED"||b.status==="ACTIVE"))return json(400,{error:"Statut d'année scolaire invalide."});
  if(b.status==="ACTIVE"){
   // Serialize activations per organization so concurrent requests cannot race the partial unique index.
-  await tx.$queryRaw<unknown[]> `SELECT pg_advisory_xact_lock(hashtextextended(${c.organizationId}, 0))`;
+  await tx.$queryRaw<unknown[]> `SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${c.organizationId}, 0))) AS advisory_lock`;
   const target=await tx.$queryRaw<Array<{id:string;status:string}>> `SELECT "id","status"::text AS "status" FROM public."AcademicYear" WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid FOR UPDATE`;
   if(!target.length)return json(404,{error:"Année scolaire introuvable."});
   if(target[0].status==="ACTIVE")return json(200,{academicYear:target[0]});
@@ -199,36 +200,60 @@ const assignStudent:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const b=await body(r);if(!b||Object.keys(b).some(k=>!["schoolClassId","studentId","replaceEnrollmentId"].includes(k))||typeof b.studentId!=="string"||!UUID.test(b.studentId)||typeof b.schoolClassId!=="string"||!UUID.test(b.schoolClassId)||(b.replaceEnrollmentId!==undefined&&(typeof b.replaceEnrollmentId!=="string"||!UUID.test(b.replaceEnrollmentId))))return json(400,{error:"Affectation invalide."});
  // Serialize all assignment changes for one student; the transaction keeps the old class if insertion fails.
- await tx.$queryRaw<unknown[]> `SELECT pg_advisory_xact_lock(hashtextextended(${b.studentId}, 0))`;
+ await tx.$queryRaw<unknown[]> `SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${b.studentId}, 0))) AS advisory_lock`;
  const students=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."Student" WHERE "id"=${b.studentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' FOR SHARE`;
  if(!students.length)return json(404,{error:"Élève actif introuvable dans cet établissement."});
- const classes=await tx.$queryRaw<Array<{id:string;academicYearId:string;capacity:number|null;enrolledCount:number}>> `
- SELECT cl."id",cl."academicYearId",cl."capacity",(SELECT count(*)::int FROM public."StudentEnrollment" e WHERE e."organizationId"=cl."organizationId" AND e."schoolClassId"=cl."id" AND e."status"='ACTIVE' AND (${b.replaceEnrollmentId??null}::uuid IS NULL OR e."id"<>${b.replaceEnrollmentId??null}::uuid)) AS "enrolledCount"
+ // Lock first; the count runs separately and sees commits made by prior lock holders.
+ const classes=await tx.$queryRaw<Array<{id:string;academicYearId:string;capacity:number|null}>> `
+ SELECT cl."id",cl."academicYearId",cl."capacity"
  FROM public."SchoolClass" cl JOIN public."AcademicYear" ay ON ay."organizationId"=cl."organizationId" AND ay."id"=cl."academicYearId"
- WHERE cl."id"=${b.schoolClassId}::uuid AND cl."organizationId"=${c.organizationId}::uuid AND cl."deletedAt" IS NULL AND ay."status"='ACTIVE' FOR UPDATE OF cl`;
+ WHERE cl."id"=${b.schoolClassId}::uuid AND cl."organizationId"=${c.organizationId}::uuid AND cl."deletedAt" IS NULL AND ay."deletedAt" IS NULL AND ay."status"='ACTIVE' FOR UPDATE OF cl`;
  if(!classes.length)return json(404,{error:"Classe ou année scolaire active introuvable."});
  const cls=classes[0];
+ const counts=await tx.$queryRaw<Array<{enrolledCount:number}>> `
+ SELECT count(*)::int AS "enrolledCount" FROM public."StudentEnrollment" e
+ WHERE e."organizationId"=${c.organizationId}::uuid AND e."schoolClassId"=${cls.id}::uuid
+ AND e."status"='ACTIVE' AND e."deletedAt" IS NULL
+ AND (${b.replaceEnrollmentId??null}::uuid IS NULL OR e."id"<>${b.replaceEnrollmentId??null}::uuid)`;
+ const enrolledCount=counts[0]?.enrolledCount??0;
  if(b.replaceEnrollmentId){
   const previous=await tx.$queryRaw<Array<{id:string;studentId:string;academicYearId:string;schoolClassId:string}>> `SELECT "id","studentId","academicYearId","schoolClassId" FROM public."StudentEnrollment" WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "studentId"=${b.studentId}::uuid AND "status"='ACTIVE' FOR UPDATE`;
   if(!previous.length)return json(409,{error:"L’affectation à remplacer n’est plus active. Actualisez le dossier."});
   if(previous[0].academicYearId!==cls.academicYearId)return json(409,{error:"Le changement de classe doit concerner la même année scolaire."});
   if(previous[0].schoolClassId===cls.id)return json(409,{error:"L’élève est déjà inscrit dans cette classe."});
  }
- if(cls.capacity!==null&&cls.enrolledCount>=cls.capacity)return json(409,{error:"La capacité maximale de cette classe est atteinte."});
- if(b.replaceEnrollmentId)await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='WITHDRAWN',"withdrawnAt"=now(),"updatedAt"=now() WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'`;
- const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."StudentEnrollment" ("id","organizationId","studentId","academicYearId","schoolClassId") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${b.studentId}::uuid,${cls.academicYearId}::uuid,${cls.id}::uuid) ON CONFLICT DO NOTHING RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","enrolledAt"`;
+ if(cls.capacity!==null&&enrolledCount>=cls.capacity)return json(409,{error:"La capacité maximale de cette classe est atteinte."});
+ let replacedEnrollment: EnrollmentSyncRow | null = null;
+ if(b.replaceEnrollmentId){
+  const withdrawn=await tx.$queryRaw<EnrollmentSyncRow[]> `UPDATE public."StudentEnrollment"
+   SET "status"='WITHDRAWN',"withdrawnAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
+   WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'
+   RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","syncVersion","deletedAt","enrolledAt","withdrawnAt","createdAt","updatedAt"`;
+  replacedEnrollment=withdrawn[0]??null;
+ }
+ const rows=await tx.$queryRaw<EnrollmentSyncRow[]> `INSERT INTO public."StudentEnrollment" ("id","organizationId","studentId","academicYearId","schoolClassId")
+  VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${b.studentId}::uuid,${cls.academicYearId}::uuid,${cls.id}::uuid)
+  ON CONFLICT DO NOTHING
+  RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","syncVersion","deletedAt","enrolledAt","withdrawnAt","createdAt","updatedAt"`;
  if(!rows.length){
-  if(b.replaceEnrollmentId)await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='ACTIVE',"withdrawnAt"=NULL,"updatedAt"=now() WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "studentId"=${b.studentId}::uuid AND "status"='WITHDRAWN'`;
+  if(replacedEnrollment)await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='ACTIVE',"withdrawnAt"=NULL,"syncVersion"="syncVersion"-1,"updatedAt"=now() WHERE "id"=${b.replaceEnrollmentId}::uuid AND "organizationId"=${c.organizationId}::uuid AND "studentId"=${b.studentId}::uuid AND "status"='WITHDRAWN'`;
   return json(409,{error:"Cet élève possède déjà une affectation active pour cette année scolaire."});
  }
+ if(replacedEnrollment)await recordEnrollmentChange(tx,c.organizationId,replacedEnrollment);
+ await recordEnrollmentChange(tx,c.organizationId,rows[0]);
  return json(201,{enrollment:rows[0],replacedEnrollmentId:b.replaceEnrollmentId??null});
 };
 const withdrawEnrollment:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const id=idFrom(r,"enrollments");if(!id)return json(400,{error:"Affectation invalide."});
  const b=await body(r);if(!b||Object.keys(b).length!==1||b.status!=="WITHDRAWN")return json(400,{error:"Retrait explicite requis."});
- const rows=await tx.$queryRaw<unknown[]> `UPDATE public."StudentEnrollment" SET "status"='WITHDRAWN',"withdrawnAt"=now(),"updatedAt"=now() WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE' RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","withdrawnAt"`;
- return rows.length?json(200,{enrollment:rows[0]}):json(404,{error:"Affectation active introuvable."});
+ const rows=await tx.$queryRaw<EnrollmentSyncRow[]> `UPDATE public."StudentEnrollment"
+  SET "status"='WITHDRAWN',"withdrawnAt"=now(),"syncVersion"="syncVersion"+1,"updatedAt"=now()
+  WHERE "id"=${id}::uuid AND "organizationId"=${c.organizationId}::uuid AND "status"='ACTIVE'
+  RETURNING "id","studentId","academicYearId","schoolClassId","status"::text AS "status","syncVersion","deletedAt","enrolledAt","withdrawnAt","createdAt","updatedAt"`;
+ if(!rows.length)return json(404,{error:"Affectation active introuvable."});
+ await recordEnrollmentChange(tx,c.organizationId,rows[0]);
+ return json(200,{enrollment:rows[0]});
 };
 export function createClassRouteHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){
  const protect=(permission:string,route:TenantRoute)=>createTenantContextMiddleware(auth,database,requirePermissions([permission],route));
