@@ -1,7 +1,7 @@
 "use client";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createScopedPwaSyncClient,readRememberedSyncScope,rememberSyncScope,type PwaSyncClient,type LocalReportCard} from "@/src/sync/client";
-type Year={id:string;name:string;status:string};type Class={id:string;name:string;code:string;academicYearId:string;academicYearName:string;enrolledCount:number};
+type Year={id:string;name:string;status:string};type Class={id:string;name:string;code:string;academicYearId:string;academicYearName:string;enrolledCount?:number};
 type Student={enrollmentId:string;studentId:string;studentCode:string;firstName:string;lastName:string;subjects:Array<{subjectId:string;subjectName:string;averageOn20:number;coefficient:number;assessmentCount:number;comments:Array<{comment:string}>}>;overallAverageOn20:string|null;assessmentsCount:number;absenceCount:number};
 type Card={id:string;period:string;status:string;issuedAt:string;academicYearId?:string;snapshot:{student:{firstName:string;lastName:string;studentCode?:string;admissionNumber?:string};schoolClass:{name:string;code:string;yearName:string;organizationName:string};overallAverageOn20:string|null;subjects:Array<{subjectName:string;averageOn20:number;coefficient:number;comments:Array<{comment:string}>}>;generalComment:string|null;absenceCount:number}};
 async function api(url:string,init?:RequestInit){const r=await fetch(url,{...init,headers:{...(init?.body?{"Content-Type":"application/json"}:{}),...init?.headers},cache:"no-store"});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Une erreur est survenue.");return d;}
