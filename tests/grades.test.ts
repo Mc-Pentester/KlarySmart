@@ -63,7 +63,7 @@ function fixture(options: FixtureOptions = {}) {
         return [{ id: assessmentId, schoolClassId: classId, academicYearId: yearId, subjectId,
           title: "Composition", assessmentType: "EXAM", period: "T1", heldOn: "2026-12-10",
           maxPoints: "20.00", coefficient: "1.00", status: "DRAFT", publishedAt: null,
-          syncVersion: 2, createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }] as T;
+          syncVersion: inserted.includes("assessment") ? 1 : 2, createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }] as T;
       }
       if (query.includes('FROM public."Grade"') && query.includes('ORDER BY "enrollmentId"')) {
         return opts.roster.map((enrollmentId, index) => ({ id: "c0000000-0000-4000-8000-00000000000" + (index + 1),
