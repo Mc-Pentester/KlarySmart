@@ -251,10 +251,10 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
   const body = await readBody(request);
   if (!body || typeof body !== "object" || Array.isArray(body) ||
-      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly"].includes(key)) ||
+      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly", "attendanceSheets"].includes(key)) ||
       typeof (body as Record<string, unknown>).deviceId !== "string" ||
       !UUID.test((body as Record<string, unknown>).deviceId as string) ||
-      ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true) || ((body as Record<string, unknown>).catalogOnly !== undefined && (body as Record<string, unknown>).catalogOnly !== true) || ((body as Record<string, unknown>).enrollmentsOnly !== undefined && (body as Record<string, unknown>).enrollmentsOnly !== true) || ((body as Record<string, unknown>).attendanceOnly !== undefined && (body as Record<string, unknown>).attendanceOnly !== true) || [((body as Record<string, unknown>).academicYearsOnly === true),((body as Record<string, unknown>).catalogOnly === true),((body as Record<string, unknown>).enrollmentsOnly === true),((body as Record<string, unknown>).attendanceOnly === true)].filter(Boolean).length > 1) {
+      ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true) || ((body as Record<string, unknown>).catalogOnly !== undefined && (body as Record<string, unknown>).catalogOnly !== true) || ((body as Record<string, unknown>).enrollmentsOnly !== undefined && (body as Record<string, unknown>).enrollmentsOnly !== true) || ((body as Record<string, unknown>).attendanceOnly !== undefined && (body as Record<string, unknown>).attendanceOnly !== true) || ((body as Record<string, unknown>).attendanceSheets !== undefined && (body as Record<string, unknown>).attendanceSheets !== true) || [((body as Record<string, unknown>).academicYearsOnly === true),((body as Record<string, unknown>).catalogOnly === true),((body as Record<string, unknown>).enrollmentsOnly === true),((body as Record<string, unknown>).attendanceOnly === true)].filter(Boolean).length > 1) {
     return json(400, { error: "Requête de snapshot invalide." });
   }
   const deviceId = (body as { deviceId: string }).deviceId;
@@ -262,6 +262,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   const catalogOnly = (body as { catalogOnly?: boolean }).catalogOnly === true;
   const enrollmentsOnly = (body as { enrollmentsOnly?: boolean }).enrollmentsOnly === true;
   const attendanceOnly = (body as { attendanceOnly?: boolean }).attendanceOnly === true;
+  const attendanceSheetsCapability = (body as { attendanceSheets?: boolean }).attendanceSheets === true;
   const devices = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM public."Device"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
@@ -317,7 +318,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   const canReadEnrollments = !academicYearsOnly && !catalogOnly
     && await hasTenantPermission(tx, context.organizationId, context.membershipId, "enrollment.read")
     && canReadClasses && canReadAcademicYear;
-  const canReadAttendance = await hasTenantPermission(tx, context.organizationId, context.membershipId, "attendance.read") && canReadEnrollments;
+  const canReadAttendance = (attendanceOnly || attendanceSheetsCapability) && await hasTenantPermission(tx, context.organizationId, context.membershipId, "attendance.read") && canReadEnrollments;
   if (attendanceOnly && !canReadAttendance) return json(403, { error: "Permission de lecture des présences et des inscriptions requise." });
   const enrollments = canReadEnrollments && !attendanceOnly ? await tx.$queryRaw<SnapshotEnrollmentRow[]>`
     SELECT "id","studentId","academicYearId","schoolClassId","status"::text AS "status","syncVersion",
