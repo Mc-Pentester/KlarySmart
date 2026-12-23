@@ -32,7 +32,7 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
       if (sql.includes('FROM public."ReportCard"')) {
         if (options.reportCardRows) {
-          const afterDate=params[1] as string|null, afterId=params[3] as string|null, limit=params[4] as number;
+          const afterDate=params[1] as string|null, afterId=params[4] as string|null, limit=params[5] as number;
           const ordered=[...options.reportCardRows].sort((a,b)=>String(b.issuedAt).localeCompare(String(a.issuedAt))||String(a.id).localeCompare(String(b.id)));
           const filtered=afterDate===null?ordered:ordered.filter(row=>String(row.issuedAt)<afterDate||(String(row.issuedAt)===afterDate&&String(row.id)>String(afterId)));
           return filtered.slice(0,limit) as T;
