@@ -66,7 +66,8 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public."AcademicYear" TO klarysmart_runtim
 GRANT SELECT, INSERT, UPDATE ON TABLE public."SchoolClass" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."StudentEnrollment" TO klarysmart_runtime;
 
--- Attendance records are tenant-scoped and protected by RLS and attendance permissions.
+-- Attendance sheets and records are tenant-scoped and protected by RLS and attendance permissions.
+GRANT SELECT, INSERT, UPDATE ON TABLE public."AttendanceSheet" TO klarysmart_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE public."AttendanceRecord" TO klarysmart_runtime;
 
 -- Subjects, class assignments, assessments and grades are tenant-scoped.
