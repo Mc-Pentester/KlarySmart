@@ -136,13 +136,33 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
         studentId: raceStudentId, schoolClassId: raceClassId,
       })),
     ));
-    assert.deepEqual(raceResponses.map(response => response.status).sort(), [201, 409]);
+    const raceResponseDetails = await Promise.all(raceResponses.map(async response => ({
+      status: response.status,
+      body: await response.clone().text(),
+    })));
+    assert.deepEqual(
+      raceResponseDetails.map(response => response.status).sort(),
+      [201, 409],
+      `capacity race must produce one success and one conflict: ${JSON.stringify(raceResponseDetails)}`,
+    );
+    const raceRows = await admin.$queryRaw<Array<{
+      id: string; studentId: string; schoolClassId: string; status: string; deletedAt: Date | null;
+    }>>`
+      SELECT "id","studentId","schoolClassId","status"::text AS "status","deletedAt"
+      FROM public."StudentEnrollment"
+      WHERE "organizationId"=${organizationId}::uuid AND "schoolClassId"=${raceClassId}::uuid
+      ORDER BY "createdAt","id"
+    `;
     const raceCount = await admin.$queryRaw<Array<{ count: number }>>`
       SELECT count(*)::int AS "count" FROM public."StudentEnrollment"
       WHERE "organizationId"=${organizationId}::uuid AND "schoolClassId"=${raceClassId}::uuid
         AND "status"='ACTIVE' AND "deletedAt" IS NULL
     `;
-    assert.equal(raceCount[0]?.count, 1, "a capacity-one class must never accept concurrent over-enrollment");
+    assert.equal(
+      raceCount[0]?.count,
+      1,
+      `capacity-one class must have exactly one active enrollment; rows=${JSON.stringify(raceRows)}; responses=${JSON.stringify(raceResponseDetails)}`,
+    );
 
     const created = await classes.enrollmentCreate(request(tokenA, "POST", "/api/school/enrollments", {
       studentId, schoolClassId: classId,
