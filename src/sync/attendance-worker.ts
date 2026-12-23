@@ -178,7 +178,7 @@ export async function applyAttendanceSheetOperation(
     INSERT INTO public."AuditEvent"
       ("id","organizationId","actorUserId","action","entityType","entityId","metadata")
     VALUES (${randomUUID()}::uuid,${operation.organizationId}::uuid,${operation.actorUserId}::uuid,
-      ${isCreate ? "attendance.sheet.record" : "attendance.sheet.correct"},"AttendanceSheet",${operation.aggregateId},
+      ${isCreate ? "attendance.sheet.record" : "attendance.sheet.correct"},${"AttendanceSheet"},${operation.aggregateId},
       ${JSON.stringify({ classId: payload.classId, date: payload.attendanceDate, records: payload.records.length, syncVersion: version })}::jsonb)
   `;
   await recordChange(tx, operation, { id: operation.aggregateId, classId: payload.classId,
