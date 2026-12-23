@@ -3,6 +3,7 @@ import type { AuthHttpService } from "../auth/http.js";
 import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
 import { recordCatalogChange } from "../sync/catalog-journal.js";
+import { recordAssessmentChange } from "../sync/assessment-journal.js";
 
 type Obj = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -91,9 +92,11 @@ const assessmentCreate:TenantRoute=async(r,c,tx)=>{
  if(!classRows.length)return json(404,{error:"Classe ou année scolaire active introuvable."});
  const linked=await tx.$queryRaw<Array<{id:string}>> `SELECT cs."subjectId" AS "id" FROM public."ClassSubject" cs JOIN public."Subject" s ON s."organizationId"=cs."organizationId" AND s."id"=cs."subjectId" WHERE cs."organizationId"=${c.organizationId}::uuid AND cs."schoolClassId"=${b.classId}::uuid AND cs."academicYearId"=${b.academicYearId}::uuid AND cs."subjectId"=${b.subjectId}::uuid AND cs."deletedAt" IS NULL AND s."deletedAt" IS NULL FOR SHARE OF cs,s`;
  if(!linked.length)return json(409,{error:"Cette matière n’est pas affectée à la classe pour cette année scolaire."});
- const rows=await tx.$queryRaw<unknown[]> `INSERT INTO public."Assessment" ("id","organizationId","schoolClassId","academicYearId","subjectId","title","assessmentType","period","heldOn","maxPoints","coefficient","createdByUserId")
+ const rows=await tx.$queryRaw<Array<{id:string;syncVersion:number}>> `INSERT INTO public."Assessment" ("id","organizationId","schoolClassId","academicYearId","subjectId","title","assessmentType","period","heldOn","maxPoints","coefficient","createdByUserId")
  VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${b.classId}::uuid,${b.academicYearId}::uuid,${b.subjectId}::uuid,${title},${type},${period},${b.heldOn}::date,${max},${coef},${c.userId}::uuid)
- RETURNING "id","title","assessmentType","period","heldOn","maxPoints","coefficient","status"::text AS "status"`;
+ RETURNING "id","syncVersion","title","assessmentType","period","heldOn","maxPoints","coefficient","status"::text AS "status"`;
+ if(!rows.length)return json(500,{error:"Création de l’évaluation impossible."});
+ await recordAssessmentChange(tx,c.organizationId,rows[0].id,rows[0].syncVersion);
  return json(201,{assessment:rows[0]});
 };
 const gradesList:TenantRoute=async(r,c,tx)=>{
@@ -113,26 +116,32 @@ const gradesSave:TenantRoute=async(r,c,tx)=>{
  const id=pathId(r,"assessments");if(!id)return json(400,{error:"Identifiant d’évaluation invalide."});
  const b=await body(r);if(!b||Object.keys(b).length!==1||!Array.isArray(b.grades)||b.grades.length<1||b.grades.length>500)return json(400,{error:"Liste de notes invalide."});
  const seen=new Set<string>();for(const row of b.grades){if(!row||typeof row!=="object"||Array.isArray(row))return json(400,{error:"Ligne de note invalide."});const x=row as Obj;if(typeof x.enrollmentId!=="string"||!UUID.test(x.enrollmentId)||seen.has(x.enrollmentId)||typeof x.points!=="number"||!Number.isFinite(x.points)||x.points<0||x.points>10000||(x.comment!==undefined&&x.comment!==null&&(typeof x.comment!=="string"||x.comment.length>500)))return json(400,{error:"Chaque élève doit avoir une note numérique valide et unique."});seen.add(x.enrollmentId);}
- const a=await tx.$queryRaw<Array<{classId:string;yearId:string;maxPoints:number;status:string}>> `SELECT "schoolClassId" AS "classId","academicYearId" AS "yearId","maxPoints"::float8 AS "maxPoints","status"::text AS "status" FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${id}::uuid FOR UPDATE`;
+ const a=await tx.$queryRaw<Array<{classId:string;yearId:string;maxPoints:number;status:string;syncVersion:number}>> `SELECT "schoolClassId" AS "classId","academicYearId" AS "yearId","maxPoints"::float8 AS "maxPoints","status"::text AS "status","syncVersion" FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${id}::uuid FOR UPDATE`;
  if(!a.length)return json(404,{error:"Évaluation introuvable."});if(a[0].status!=="DRAFT")return json(409,{error:"Cette évaluation est publiée et ne peut plus être modifiée."});
  const expected=await tx.$queryRaw<Array<{id:string}>> `SELECT "id" FROM public."StudentEnrollment" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${a[0].classId}::uuid AND "academicYearId"=${a[0].yearId}::uuid AND "status"='ACTIVE' ORDER BY "id" FOR SHARE`;
  const ids=expected.map(x=>x.id).sort(),submitted=[...seen].sort();if(ids.length!==submitted.length||ids.some((x,i)=>x!==submitted[i]))return json(400,{error:"La saisie doit couvrir exactement tous les élèves actifs de la classe."});
  if((b.grades as Obj[]).some(x=>Number(x.points)>a[0].maxPoints))return json(400,{error:"Une note dépasse le barème de cette évaluation."});
- for(const row of b.grades as Obj[]){await tx.$queryRaw<unknown[]> `INSERT INTO public."Grade" ("id","organizationId","assessmentId","enrollmentId","schoolClassId","academicYearId","points","comment","recordedByUserId")
- VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${id}::uuid,${row.enrollmentId}::uuid,${a[0].classId}::uuid,${a[0].yearId}::uuid,${row.points},${typeof row.comment==="string"?row.comment.trim()||null:null},${c.userId}::uuid)
- ON CONFLICT ("organizationId","assessmentId","enrollmentId") DO UPDATE SET "points"=EXCLUDED."points","comment"=EXCLUDED."comment","updatedByUserId"=${c.userId}::uuid,"updatedAt"=now()`;}
- await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'grade.save','Assessment',${id},${JSON.stringify({count:(b.grades as Obj[]).length})}::jsonb)`;
- return json(200,{saved:(b.grades as Obj[]).length});
+ const nextVersion=a[0].syncVersion+1;
+ await tx.$queryRaw<unknown[]> `UPDATE public."Assessment" SET "syncVersion"=${nextVersion},"updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${id}::uuid AND "syncVersion"=${a[0].syncVersion}`;
+ for(const row of b.grades as Obj[]){await tx.$queryRaw<unknown[]> `INSERT INTO public."Grade" ("id","organizationId","assessmentId","enrollmentId","schoolClassId","academicYearId","points","comment","recordedByUserId","syncVersion")
+ VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${id}::uuid,${row.enrollmentId}::uuid,${a[0].classId}::uuid,${a[0].yearId}::uuid,${row.points},${typeof row.comment==="string"?row.comment.trim()||null:null},${c.userId}::uuid,${nextVersion})
+ ON CONFLICT ("organizationId","assessmentId","enrollmentId") DO UPDATE SET "points"=EXCLUDED."points","comment"=EXCLUDED."comment","syncVersion"=EXCLUDED."syncVersion","updatedByUserId"=${c.userId}::uuid,"updatedAt"=now()`;}
+ await recordAssessmentChange(tx,c.organizationId,id,nextVersion);
+ await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'grade.save','Assessment',${id},${JSON.stringify({count:(b.grades as Obj[]).length,syncVersion:nextVersion})}::jsonb)`;
+ return json(200,{saved:(b.grades as Obj[]).length,syncVersion:nextVersion});
 };
 const publish:TenantRoute=async(r,c,tx)=>{
  if(r.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(r))return json(403,{error:"Origine non autorisée."});
  const id=pathId(r,"assessments");if(!id)return json(400,{error:"Identifiant d’évaluation invalide."});
- const a=await tx.$queryRaw<Array<{classId:string;yearId:string;status:string}>> `SELECT "schoolClassId" AS "classId","academicYearId" AS "yearId","status"::text AS "status" FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${id}::uuid FOR UPDATE`;
+ const a=await tx.$queryRaw<Array<{classId:string;yearId:string;status:string;syncVersion:number}>> `SELECT "schoolClassId" AS "classId","academicYearId" AS "yearId","status"::text AS "status","syncVersion" FROM public."Assessment" WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${id}::uuid FOR UPDATE`;
  if(!a.length)return json(404,{error:"Évaluation introuvable."});if(a[0].status==="PUBLISHED")return json(409,{error:"Cette évaluation est déjà publiée."});
  const counts=await tx.$queryRaw<Array<{students:number;grades:number}>> `SELECT (SELECT count(*)::int FROM public."StudentEnrollment" WHERE "organizationId"=${c.organizationId}::uuid AND "schoolClassId"=${a[0].classId}::uuid AND "academicYearId"=${a[0].yearId}::uuid AND "status"='ACTIVE') AS students,(SELECT count(*)::int FROM public."Grade" WHERE "organizationId"=${c.organizationId}::uuid AND "assessmentId"=${id}::uuid) AS grades`;
  if(!counts[0]||counts[0].students===0||counts[0].students!==counts[0].grades)return json(409,{error:"Publication impossible : chaque élève actif doit avoir une note."});
- const rows=await tx.$queryRaw<unknown[]> `UPDATE public."Assessment" SET "status"='PUBLISHED',"publishedAt"=now(),"publishedByUserId"=${c.userId}::uuid,"updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${id}::uuid RETURNING "id","status"::text AS "status","publishedAt"`;
- await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'grade.publish','Assessment',${id},'{}'::jsonb)`;
+ const nextVersion=a[0].syncVersion+1;
+ const rows=await tx.$queryRaw<unknown[]> `UPDATE public."Assessment" SET "status"='PUBLISHED',"publishedAt"=now(),"publishedByUserId"=${c.userId}::uuid,"syncVersion"=${nextVersion},"updatedAt"=now() WHERE "organizationId"=${c.organizationId}::uuid AND "id"=${id}::uuid AND "syncVersion"=${a[0].syncVersion} RETURNING "id","status"::text AS "status","publishedAt","syncVersion"`;
+ if(!rows.length)return json(409,{error:"L’évaluation a été modifiée simultanément."});
+ await recordAssessmentChange(tx,c.organizationId,id,nextVersion);
+ await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'grade.publish','Assessment',${id},${JSON.stringify({syncVersion:nextVersion})}::jsonb)`;
  return json(200,{assessment:rows[0]});
 };
 
