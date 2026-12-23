@@ -83,6 +83,22 @@ test("worker fails closed when device is revoked or permission was removed", asy
   assert.equal(denied.inserted, 0);
 });
 
+test("assessment worker requires both grade permissions for complete roster upserts", async () => {
+  const f = fixture({
+    aggregateType: "assessment",
+    operationKind: "UPDATE",
+    sequence: 2,
+    baseVersion: 1,
+    payload: { grades: [{ enrollmentId: studentId, points: 15, comment: null }] },
+  });
+  // The fixture grants only one permission; a complete grade upsert needs both.
+  assert.deepEqual(await processSyncInboxBatch(f.database, organizationId, 1), {
+    processed: 1, applied: 0, failed: 1,
+  });
+  assert.equal(f.status, "FAILED");
+  assert.equal(f.sql.some(query => query.includes('INSERT INTO public."Grade"')), false);
+});
+
 test("worker rejects stale versions, invalid payloads and duplicate student codes", async () => {
   for (const options of [
     { sequence: 2 },
