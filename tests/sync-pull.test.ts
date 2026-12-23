@@ -433,3 +433,21 @@ test("assessment snapshot is isolated and requires both assessment and grade rea
     body: JSON.stringify({ deviceId, assessmentsOnly: true }),
   }))).status, 403);
 });
+
+test("pull delivers assessment aggregates only to capable devices with both read permissions", async () => {
+  const assessmentId="61000000-0000-4000-8000-000000000001";
+  const metadata={assessment:{id:assessmentId,syncVersion:2,status:"DRAFT"},grades:[]};
+  const f=fixture([{id:"80000000-0000-4000-8000-000000000011",sequence:2n,entityType:"assessment",
+    entityId:assessmentId,changeVersion:2,metadata,createdAt:new Date("2026-12-11T18:00:00.000Z")}],
+    {assessmentAllowed:true,gradeAllowed:true});
+  const response=await f.handler(request({deviceId,assessmentGrades:true}));
+  assert.equal(response.status,200);
+  const body=await response.json() as {changes:Array<{entityType:string;entityId:string;data:typeof metadata}>;assessmentsReadable:boolean};
+  assert.equal(body.assessmentsReadable,true);
+  assert.equal(body.changes[0]?.entityType,"assessment");
+  assert.equal(body.changes[0]?.entityId,assessmentId);
+  assert.deepEqual(body.changes[0]?.data,metadata);
+  const query=f.queries.find(sql=>sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("change.\"entityType\" = 'assessment'"));
+  assert.ok(query?.includes("NOT ?::boolean AND unsupported.\"entityType\" = 'assessment'"));
+});
