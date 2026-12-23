@@ -915,6 +915,49 @@ export class PwaSyncClient {
   async localAttendanceSheets():Promise<LocalAttendanceSheet[]> {
     return this.store.attendanceSheets ? this.store.attendanceSheets() : [];
   }
+
+  async localAssessments():Promise<LocalAssessment[]> { return this.store.assessments ? this.store.assessments() : []; }
+  async isAssessmentReady():Promise<boolean> {
+    const state=await this.store.state();
+    return !!state?.initialized && state.assessmentInitialized===true && state.assessmentReadable===true && !!this.store.assessments;
+  }
+  async enqueueAssessmentGrades(assessmentId:string, grades:Array<{enrollmentId:string;points:number;comment?:string|null}>):Promise<LocalAssessment> {
+    const state=await this.store.state();
+    if(!state?.initialized||state.assessmentInitialized!==true||state.assessmentReadable!==true||!this.store.upsertAssessment||!this.store.assessments)
+      throw new Error("SYNC_ASSESSMENT_SNAPSHOT_REQUIRED");
+    const current=(await this.store.assessments()).find(row=>row.assessment.id===assessmentId);
+    if(!current)throw new Error("ASSESSMENT_NOT_AVAILABLE_OFFLINE");
+    if(current.assessment.status!=="DRAFT")throw new Error("ASSESSMENT_ALREADY_PUBLISHED");
+    if(current.syncState==="CONFLICT")throw new Error("ASSESSMENT_CONFLICT_REQUIRES_RESOLUTION");
+    if(!Array.isArray(grades)||grades.length<1||grades.length>500)throw new Error("INVALID_ASSESSMENT_GRADE_SET");
+    const roster=(await this.store.enrollments()).filter(row=>row.schoolClassId===current.assessment.schoolClassId&&row.academicYearId===current.assessment.academicYearId&&row.status==="ACTIVE"&&row.syncState!=="CONFLICT").map(row=>row.id).sort();
+    const submitted=grades.map(row=>row.enrollmentId).sort();
+    if(roster.length!==submitted.length||roster.some((id,index)=>id!==submitted[index])||new Set(submitted).size!==submitted.length)
+      throw new Error("ASSESSMENT_ROSTER_MISMATCH");
+    if(grades.some(row=>!Number.isFinite(row.points)||row.points<0||row.points>Number(current.assessment.maxPoints)||(row.comment!==undefined&&row.comment!==null&&(typeof row.comment!=="string"||row.comment.length>500))))
+      throw new Error("INVALID_ASSESSMENT_GRADE");
+    const now=new Date().toISOString(), nextVersion=current.assessment.syncVersion+1;
+    const existing=new Map(current.grades.map(row=>[row.enrollmentId,row]));
+    const next:LocalAssessment={assessment:{...current.assessment,syncVersion:nextVersion,updatedAt:now},
+      grades:grades.map(row=>({id:existing.get(row.enrollmentId)?.id??this.makeId(),enrollmentId:row.enrollmentId,
+        points:String(row.points),comment:row.comment?.trim()||null,syncVersion:nextVersion,updatedAt:now})),syncState:"PENDING"};
+    const payload={grades:next.grades.map(({enrollmentId,points,comment})=>({enrollmentId,points:Number(points),comment}))};
+    if(new TextEncoder().encode(JSON.stringify(payload)).byteLength>64*1024)throw new Error("ASSESSMENT_GRADE_PAYLOAD_TOO_LARGE");
+    await this.outbox.enqueue({idempotencyKey:this.makeId(),aggregateType:"assessment",aggregateId:assessmentId,
+      operationKind:"UPDATE",sequence:nextVersion,baseVersion:current.assessment.syncVersion,payload});
+    await this.store.upsertAssessment(next);
+    return next;
+  }
+  async resolveAssessmentConflict(assessmentId:string):Promise<LocalAssessment[]> {
+    const state=await this.store.state();
+    if(!state?.initialized||!state.deviceId||!this.store.applyAssessmentSnapshot||!this.store.assessments)throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    const snapshot=await this.json<{assessments:LocalAssessment[];assessmentsReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,assessmentsOnly:true});
+    if(!Array.isArray(snapshot.assessments)||snapshot.assessmentsReadable!==true)throw new Error("ASSESSMENT_READ_PERMISSION_REQUIRED");
+    await this.outbox.discardBlockedAggregate("assessment",assessmentId);
+    await this.store.applyAssessmentSnapshot(snapshot.assessments,true,true,[assessmentId]);
+    return this.store.assessments();
+  }
+
   async localSchoolCatalog(): Promise<{classes:LocalSchoolClass[];subjects:LocalSubject[];classSubjects:LocalClassSubject[]}> {
     return this.store.catalog();
   }
@@ -1168,6 +1211,9 @@ export class PwaSyncClient {
       } else if(entry.aggregateType==="attendance_sheet") {
         await this.store.setAttendanceSyncState?.(entry.aggregateId,"CONFLICT");
       }
+      else if(entry.aggregateType==="assessment") {
+        await this.store.setAssessmentSyncState?.(entry.aggregateId,"CONFLICT");
+      }
     }
     const awaiting = new Map((state.awaiting ?? []).map(item => [item.aggregateId + ":" + item.version, item]));
     for (const item of acceptedForPull) awaiting.set(item.aggregateId + ":" + item.version, item);
@@ -1176,8 +1222,8 @@ export class PwaSyncClient {
     let pulled = 0, pages = 0, hasMore = false;
     let cursor = state.cursor;
     do {
-      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean }>("/api/school/sync/pull", {
-        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true,
+      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean }>("/api/school/sync/pull", {
+        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
         throw new Error("Réponse Pull invalide.");
