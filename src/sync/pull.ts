@@ -91,14 +91,14 @@ function verifyCursor(value: string, secret: string, organizationId: string, dev
   } catch { return null; }
 }
 
-function parseRequest(value: unknown): { deviceId: string; cursor: string | null; limit: number } | null {
+function parseRequest(value: unknown): { deviceId: string; cursor: string | null; limit: number; attendanceSheets:boolean } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const body = value as Record<string, unknown>;
-  if (Object.keys(body).some((key) => !["deviceId", "cursor", "limit"].includes(key)) ||
+  if (Object.keys(body).some((key) => !["deviceId", "cursor", "limit", "attendanceSheets"].includes(key)) ||
       typeof body.deviceId !== "string" || !UUID.test(body.deviceId) ||
       (body.cursor !== undefined && body.cursor !== null && (typeof body.cursor !== "string" || body.cursor.length > 1024)) ||
-      (body.limit !== undefined && (!Number.isInteger(body.limit) || (body.limit as number) < 1 || (body.limit as number) > MAX_LIMIT))) return null;
-  return { deviceId: body.deviceId, cursor: typeof body.cursor === "string" ? body.cursor : null, limit: (body.limit as number | undefined) ?? DEFAULT_LIMIT };
+      (body.limit !== undefined && (!Number.isInteger(body.limit) || (body.limit as number) < 1 || (body.limit as number) > MAX_LIMIT)) || (body.attendanceSheets !== undefined && body.attendanceSheets !== true)) return null;
+  return { deviceId: body.deviceId, cursor: typeof body.cursor === "string" ? body.cursor : null, limit: (body.limit as number | undefined) ?? DEFAULT_LIMIT, attendanceSheets: body.attendanceSheets === true };
 }
 
 async function hasTenantPermission(
@@ -164,7 +164,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
   const canReadClassSubjects = canReadClasses && canReadSubjects && canReadAcademicYear;
   const canReadEnrollments = await hasTenantPermission(tx, context.organizationId, context.membershipId, "enrollment.read")
     && canReadClasses && canReadAcademicYear;
-  const canReadAttendance = await hasTenantPermission(tx, context.organizationId, context.membershipId, "attendance.read")
+  const canReadAttendance = parsed.attendanceSheets && await hasTenantPermission(tx, context.organizationId, context.membershipId, "attendance.read")
     && canReadEnrollments;
   const rows = await tx.$queryRaw<ChangeRow[]>`
     SELECT change."id", change."entityType", change."entityId", change."changeVersion",
