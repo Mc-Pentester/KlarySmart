@@ -833,6 +833,9 @@ export class PwaSyncClient {
   async resolveAttendanceConflict(sheetId:string):Promise<LocalAttendanceSheet[]> {
     const state=await this.store.state();
     if(!state?.initialized||!state.deviceId||!this.store.applyAttendanceSnapshot||!this.store.attendanceSheets)throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    const rosterSnapshot=await this.json<{enrollments:LocalEnrollment[];enrollmentsComplete:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,enrollmentsOnly:true});
+    if(!Array.isArray(rosterSnapshot.enrollments)||rosterSnapshot.enrollmentsComplete!==true)throw new Error("ENROLLMENT_READ_PERMISSION_REQUIRED");
+    await this.store.applyEnrollmentSnapshot(rosterSnapshot.enrollments,true);
     const snapshot=await this.json<{attendanceSheets:LocalAttendanceSheet[];attendanceReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,attendanceOnly:true});
     if(!Array.isArray(snapshot.attendanceSheets)||snapshot.attendanceReadable!==true)throw new Error("ATTENDANCE_READ_PERMISSION_REQUIRED");
     await this.outbox.discardBlockedAggregate("attendance_sheet",sheetId);
