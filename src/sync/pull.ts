@@ -92,7 +92,7 @@ function verifyReportCardPageCursor(value: string, secret: string, organizationI
       decoded.organizationId !== organizationId || decoded.deviceId !== deviceId ||
       typeof decoded.sequence !== "string" || !/^(0|[1-9][0-9]{0,18})$/.test(decoded.sequence) ||
       BigInt(decoded.sequence) > 9223372036854775807n || typeof decoded.issuedAt !== "string" ||
-      decoded.issuedAt.length > 64 || !/^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}(?::?\\d{2})?)$/.test(decoded.issuedAt) ||
+      decoded.issuedAt.length > 64 || !/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(decoded.issuedAt) ||
       typeof decoded.lastId !== "string" || !UUID.test(decoded.lastId) || typeof decoded.snapshotCursor !== "string" || decoded.snapshotCursor.length > 1024) return null;
     const snapshotState = verifyCursor(decoded.snapshotCursor, secret, organizationId, deviceId);
     if (!snapshotState || snapshotState.v !== 2 || snapshotState.sequence !== decoded.sequence) return null;
