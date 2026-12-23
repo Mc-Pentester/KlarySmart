@@ -22,7 +22,7 @@ La PR ajoute la fondation serveur et le premier parcours client de synchronisati
 
 ## Limites restantes avant activation complète
 
-- Ajouter un test d'intégration PostgreSQL réel qui exerce le Push d'une note depuis deux appareils et vérifie l'idempotence, les permissions, le rollback et le conflit de version.
+- Le test PostgreSQL réel du worker exerce des mises à jour versionnées depuis deux appareils et vérifie le journal agrégé ainsi que l’absence de retraitement d’une opération terminée. Les refus de permissions et conflits de séquence HTTP restent à couvrir en intégration.
 - Tester la perte réseau et la reconnexion avec le worker réel et le client IndexedDB dans un navigateur.
 - Relier les écrans de saisie des notes au nouveau service client et vérifier les états de synchronisation visibles.
 - Vérifier les migrations sur une base de test isolée. La migration additive n'est pas appliquée à la base utilisateur.
