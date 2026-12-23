@@ -53,9 +53,15 @@ async function recordChange(
   sheet: { id: string; classId: string; attendanceDate: string; syncVersion: number },
   records: AttendanceInput[],
 ): Promise<void> {
+  const timestamps=await tx.$queryRaw<Array<{createdAt:Date|string;updatedAt:Date|string}>>`
+    SELECT "createdAt","updatedAt" FROM public."AttendanceSheet"
+    WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${sheet.id}::uuid
+  `;
+  if(timestamps.length!==1)throw new Error("Attendance sheet journal source is missing.");
   const syncOperationId = randomUUID();
   const metadata = { attendanceSheet: { id: sheet.id, schoolClassId: sheet.classId,
-    attendanceDate: sheet.attendanceDate, syncVersion: sheet.syncVersion, records } };
+    attendanceDate: sheet.attendanceDate, syncVersion: sheet.syncVersion,
+    createdAt:new Date(timestamps[0].createdAt).toISOString(),updatedAt:new Date(timestamps[0].updatedAt).toISOString(),records } };
   await tx.$queryRaw`
     INSERT INTO public."SyncOperation"
       ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","receivedAt","completedAt")
