@@ -13,6 +13,7 @@ const DEFAULT_LIMIT = 50;
 
 type CursorState = { v: 2; organizationId: string; deviceId: string; sequence: string };
 type LegacyCursorState = { v: 1; organizationId: string; deviceId: string; after: string; id: string };
+type ReportCardPageCursor = { v: 1; organizationId: string; deviceId: string; sequence: string; issuedAt: string; lastId: string };
 type ChangeRow = { id: string; entityType: string; entityId: string; changeVersion: number; sequence: bigint | string; metadata: unknown; createdAt: Date | string };
 
 function json(status: number, body: unknown): Response {
@@ -72,6 +73,30 @@ function signCursor(state: CursorState, secret: string): string {
   return [iv.toString("base64url"), encrypted.toString("base64url"), tag.toString("base64url")].join(".");
 }
 
+function signReportCardPageCursor(state: ReportCardPageCursor, secret: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", cursorKey(secret), iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(state), "utf8"), cipher.final()]);
+  return [iv.toString("base64url"), encrypted.toString("base64url"), cipher.getAuthTag().toString("base64url")].join(".");
+}
+function verifyReportCardPageCursor(value: string, secret: string, organizationId: string, deviceId: string): ReportCardPageCursor | null {
+  if (value.length > 1024 || !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(value)) return null;
+  const [encodedIv, encodedPayload, encodedTag] = value.split(".");
+  try {
+    const iv = Buffer.from(encodedIv, "base64url"), encrypted = Buffer.from(encodedPayload, "base64url"), tag = Buffer.from(encodedTag, "base64url");
+    if (iv.length !== 12 || tag.length !== 16 || encrypted.length < 2 || encrypted.length > 512) return null;
+    const decipher = createDecipheriv("aes-256-gcm", cursorKey(secret), iv);
+    decipher.setAuthTag(tag);
+    const decoded = JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8")) as Record<string, unknown>;
+    if (Object.keys(decoded).sort().join(",") !== "deviceId,issuedAt,lastId,organizationId,sequence,v" || decoded.v !== 1 ||
+      decoded.organizationId !== organizationId || decoded.deviceId !== deviceId ||
+      typeof decoded.sequence !== "string" || !/^(0|[1-9][0-9]{0,18})$/.test(decoded.sequence) ||
+      BigInt(decoded.sequence) > 9223372036854775807n || typeof decoded.issuedAt !== "string" ||
+      Number.isNaN(Date.parse(decoded.issuedAt)) || new Date(decoded.issuedAt).toISOString() !== decoded.issuedAt ||
+      typeof decoded.lastId !== "string" || !UUID.test(decoded.lastId)) return null;
+    return decoded as ReportCardPageCursor;
+  } catch { return null; }
+}
 function verifyCursor(value: string, secret: string, organizationId: string, deviceId: string): CursorState | LegacyCursorState | null {
   if (value.length > 1024 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
   const [encodedIv, encodedPayload, encodedTag] = value.split(".");
@@ -131,6 +156,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
   const parsed = parseRequest(await readBody(request));
   if (!parsed) return json(400, { error: "Requête de synchronisation invalide." });
 
+  const reportCardsPageCursorValue = (body as Record<string, unknown>).reportCardsPageCursor as string | undefined;
   const devices = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM public."Device"
     WHERE "organizationId" = ${context.organizationId}::uuid
@@ -257,7 +283,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
   const body = await readBody(request);
   if (!body || typeof body !== "object" || Array.isArray(body) ||
-      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly", "attendanceSheets", "assessmentsOnly", "reportCardsOnly"].includes(key)) ||
+      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly", "attendanceSheets", "assessmentsOnly", "reportCardsOnly", "reportCardsPageCursor"].includes(key)) ||
       typeof (body as Record<string, unknown>).deviceId !== "string" ||
       !UUID.test((body as Record<string, unknown>).deviceId as string) ||
       ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true) || ((body as Record<string, unknown>).catalogOnly !== undefined && (body as Record<string, unknown>).catalogOnly !== true) || ((body as Record<string, unknown>).enrollmentsOnly !== undefined && (body as Record<string, unknown>).enrollmentsOnly !== true) || ((body as Record<string, unknown>).attendanceOnly !== undefined && (body as Record<string, unknown>).attendanceOnly !== true) || ((body as Record<string, unknown>).attendanceSheets !== undefined && (body as Record<string, unknown>).attendanceSheets !== true) || ((body as Record<string, unknown>).assessmentsOnly !== undefined && (body as Record<string, unknown>).assessmentsOnly !== true) || ((body as Record<string, unknown>).reportCardsOnly !== undefined && (body as Record<string, unknown>).reportCardsOnly !== true) || [((body as Record<string, unknown>).academicYearsOnly === true),((body as Record<string, unknown>).catalogOnly === true),((body as Record<string, unknown>).enrollmentsOnly === true),((body as Record<string, unknown>).attendanceOnly === true),((body as Record<string, unknown>).assessmentsOnly === true),((body as Record<string, unknown>).reportCardsOnly === true)].filter(Boolean).length > 1) {
@@ -286,12 +312,15 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   if (assessmentsOnly && !canReadAssessments) return json(403, { error: "Permissions de lecture des évaluations et des notes requises." });
   if (reportCardsOnly && !canReadReportCards) return json(403, { error: "Permission de lecture des bulletins requise." });
   if (academicYearsOnly && !canReadAcademicYear) return json(403, { error: "Permission de lecture des années académiques requise." });
-  // This row lock is held until the snapshot transaction commits. The SyncChange trigger
-  // allocates every new sequence by updating the same row, so no write can slip between
-  // the snapshot contents and its high-water cursor.
-  const highWater = await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
-    SELECT public.lock_sync_journal_state(${context.organizationId}::uuid) AS "sequence"
-  `;
+  const reportCardsPageState = reportCardsPageCursorValue
+    ? verifyReportCardPageCursor(reportCardsPageCursorValue, secret, context.organizationId, deviceId)
+    : null;
+  if (reportCardsPageCursorValue && !reportCardsPageState) return json(400, { error: "Curseur de pagination des bulletins invalide.", code: "REPORT_CARD_SNAPSHOT_CURSOR_INVALID" });
+  const highWater = reportCardsPageState
+    ? [{ sequence: reportCardsPageState.sequence }]
+    : await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
+        SELECT public.lock_sync_journal_state(${context.organizationId}::uuid) AS "sequence"
+      `;
   const students = academicYearsOnly || catalogOnly || enrollmentsOnly || attendanceOnly || assessmentsOnly || reportCardsOnly ? [] : await tx.$queryRaw<SnapshotStudentRow[]>`
     SELECT "id", "studentCode", "firstName", "lastName", "dateOfBirth", "campusId",
       "status"::text AS "status", "syncVersion"
@@ -357,16 +386,23 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     LIMIT 5001
   ` : [];
   const assessments = assessmentsOnly && canReadAssessments ? await loadAssessmentSnapshot(tx, context.organizationId) : [];
-  const reportCards = reportCardsOnly && canReadReportCards ? await loadReportCardSnapshot(tx, context.organizationId) : [];
-  if (students.length > 5000 || campuses.length > 5000 || academicYears.length > 5000 || classes.length > 5000 || subjects.length > 5000 || classSubjects.length > 5000 || enrollments.length > 5000 || attendanceSheets.length > 5000 || assessments.length > 5000 || reportCards.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
+  const reportCardsPage = reportCardsOnly && canReadReportCards
+    ? await loadReportCardSnapshot(tx, context.organizationId, reportCardsPageState ? { issuedAt: reportCardsPageState.issuedAt, id: reportCardsPageState.lastId } : null, 200)
+    : { cards: [], hasMore: false, next: null };
+  if (students.length > 5000 || campuses.length > 5000 || academicYears.length > 5000 || classes.length > 5000 || subjects.length > 5000 || classSubjects.length > 5000 || enrollments.length > 5000 || attendanceSheets.length > 5000 || assessments.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
   await tx.$executeRaw!`
     UPDATE public."Device" SET "lastSeenAt" = now()
     WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
       AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
   `;
-  const cursor = signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: String(highWater[0]?.sequence ?? 0) }, secret);
+  const snapshotSequence = String(highWater[0]?.sequence ?? 0);
+  const cursor = signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: snapshotSequence }, secret);
+  const reportCardsNextCursor = reportCardsPage.hasMore && reportCardsPage.next
+    ? signReportCardPageCursor({ v: 1, organizationId: context.organizationId, deviceId, sequence: snapshotSequence,
+        issuedAt: reportCardsPage.next.issuedAt, lastId: reportCardsPage.next.id }, secret)
+    : null;
   const catalogComplete = !reportCardsOnly && canReadClasses && canReadSubjects && canReadAcademicYear;
-  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, enrollments, attendanceSheets, assessments, assessmentsReadable: canReadAssessments, reportCards, reportCardsReadable: canReadReportCards, enrollmentsComplete: canReadEnrollments, attendanceReadable: canReadAttendance, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, enrollmentsOnly, attendanceOnly, assessmentsOnly, reportCardsOnly, catalogComplete });
+  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, enrollments, attendanceSheets, assessments, assessmentsReadable: canReadAssessments, reportCards: reportCardsPage.cards, reportCardsReadable: canReadReportCards, reportCardsHasMore: reportCardsPage.hasMore, reportCardsNextCursor, reportCardsSnapshotCursor: cursor, enrollmentsComplete: canReadEnrollments, attendanceReadable: canReadAttendance, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, enrollmentsOnly, attendanceOnly, assessmentsOnly, reportCardsOnly, catalogComplete });
 };
 
 export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
