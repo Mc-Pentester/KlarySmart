@@ -755,14 +755,18 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     await new Promise<void>((resolve,reject)=>{
       const tx=db.transaction(["report-cards","report-card-staging","sync-meta"],"readwrite");
       const target=tx.objectStore("report-cards"),staging=tx.objectStore("report-card-staging"),meta=tx.objectStore("sync-meta");
-      const rows=staging.getAll();
-      rows.onsuccess=()=>{
+      const cursor=staging.openCursor();
+      cursor.onsuccess=()=>{
+        const current=cursor.result;
+        if(current) {
+          target.put(current.value as StoredReportCard);
+          current.continue();
+          return;
+        }
         const stateRequest=meta.get("state");
         stateRequest.onsuccess=()=>{
           const state=(stateRequest.result?.value??{}) as ClientState;
           if(!state.reportCardsSnapshotInProgress||!state.reportCardsSnapshotPullCursor){tx.abort();return;}
-          target.clear();
-          for(const row of rows.result as StoredReportCard[])target.put(row);
           staging.clear();
           meta.put({id:"state",value:{...state,cursor:state.reportCardsSnapshotPullCursor,
             reportCardsInitialized:true,reportCardsReadable:true,reportCardsSnapshotInProgress:false,
