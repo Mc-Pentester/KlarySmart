@@ -172,6 +172,7 @@ nodeTest("report-card snapshot resumes after network interruption without replac
   const client=new PwaSyncClient(store,fetcher,new SyncOutbox(new EmptyQueue()));
   await assert.rejects(()=>client.syncOnce(),error=>error instanceof SyncHttpError&&error.code==="NETWORK_UNAVAILABLE");
   assert.deepEqual([...store.reportCardRecords.keys()],[oldCard.reportCard.id]);
+  assert.equal(store.value?.cursor,"old-cursor");
   assert.equal(store.reportCardStaging.has(firstCard.reportCard.id),true);
   assert.equal(store.value?.reportCardsSnapshotPageCursor,"page-2");
   await client.syncOnce();
