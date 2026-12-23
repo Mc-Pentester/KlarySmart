@@ -458,7 +458,7 @@ test("pull delivers assessment aggregates only to capable devices with both read
   const deniedBody=await deniedResponse.json() as {assessmentsReadable:boolean};
   assert.equal(deniedBody.assessmentsReadable,false);
   const deniedQuery=deniedPull.queries.find(sql=>sql.includes('FROM public."SyncChange"'));
-  assert.ok(deniedQuery?.includes("NOT ?::boolean AND unsupported.\\"entityType\\" = 'assessment'"));
+  assert.ok(deniedQuery?.includes("NOT ?::boolean AND unsupported.\"entityType\" = 'assessment'"));
   assert.ok(deniedPull.values[deniedPull.queries.indexOf(deniedQuery!)].includes(false));
 
   const deniedSnapshot=fixture([], {assessmentAllowed:true,gradeAllowed:false});
