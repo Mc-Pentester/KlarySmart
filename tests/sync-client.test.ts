@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { clearRememberedSyncScope, mergeEnrollmentSnapshotRows, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type LocalSchoolClass, type LocalSubject, type LocalClassSubject, type LocalEnrollment, type LocalAssessment, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { clearRememberedSyncScope, mergeEnrollmentSnapshotRows, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type LocalSchoolClass, type LocalSubject, type LocalClassSubject, type LocalEnrollment, type LocalAssessment, type LocalReportCard, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 import { studentIdentificationCode } from "../src/sync/student-code.js";
 
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", studentCode: studentIdentificationCode("60000000-0000-4000-8000-000000000001"),
   firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 };
 class MemoryStore implements SyncClientStore {
-  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean; assessmentInitialized?:boolean; assessmentReadable?:boolean; attendanceInitialized?:boolean; attendanceReadable?:boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
+  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean; assessmentInitialized?:boolean; assessmentReadable?:boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean; attendanceInitialized?:boolean; attendanceReadable?:boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
   records = new Map<string, LocalStudent>();
   campusRecords = new Map<string, LocalCampus>();
   academicYearRecords = new Map<string, LocalAcademicYear>();
@@ -16,13 +16,16 @@ class MemoryStore implements SyncClientStore {
   classSubjectRecords = new Map<string, LocalClassSubject>();
   enrollmentRecords = new Map<string, LocalEnrollment>();
   assessmentRecords = new Map<string, LocalAssessment>();
-  async state() { if(this.value?.initialized&&this.value.assessmentInitialized===undefined)this.value={...this.value,assessmentInitialized:true,assessmentReadable:false}; return this.value; }
+  reportCardRecords = new Map<string, LocalReportCard>();
+  async state() { if(this.value?.initialized&&this.value.assessmentInitialized===undefined)this.value={...this.value,assessmentInitialized:true,assessmentReadable:false}; if(this.value?.initialized&&this.value.reportCardsInitialized===undefined)this.value={...this.value,reportCardsInitialized:true,reportCardsReadable:false}; return this.value; }
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
   async students() { return [...this.records.values()]; }
   async campuses() { return [...this.campusRecords.values()]; }
   async academicYears() { return [...this.academicYearRecords.values()]; }
   async enrollments() { return [...this.enrollmentRecords.values()]; }
   async assessments() { return [...this.assessmentRecords.values()]; }
+  async reportCards() { return [...this.reportCardRecords.values()]; }
+  async applyReportCardSnapshot(rows:LocalReportCard[],complete:boolean,readable=true) { this.reportCardRecords=new Map((readable?rows:[]).map(row=>[row.reportCard.id,row]));this.value={...this.value!,reportCardsInitialized:complete,reportCardsReadable:readable}; }
   async upsertAssessment(row:LocalAssessment) { this.assessmentRecords.set(row.assessment.id,row); }
   async setAssessmentSyncState(id:string,syncState:"SYNCED"|"CONFLICT") { const row=this.assessmentRecords.get(id);if(row)this.assessmentRecords.set(id,{...row,syncState}); }
   async applyAssessmentSnapshot(rows:LocalAssessment[],complete:boolean,readable=true,excludedIds:readonly string[]=[]) { const merged=new Map<string,LocalAssessment>();for(const row of rows)merged.set(row.assessment.id,{...row,syncState:"SYNCED"});if(complete&&readable)for(const row of this.assessmentRecords.values())if(!excludedIds.includes(row.assessment.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const server=merged.get(row.assessment.id);if(!server||row.assessment.syncVersion>server.assessment.syncVersion)merged.set(row.assessment.id,row);}this.assessmentRecords=merged;this.value={...this.value!,assessmentInitialized:complete,assessmentReadable:readable}; }
@@ -51,6 +54,11 @@ class MemoryStore implements SyncClientStore {
       if (change.entityType === "school_class") { if(change.data.tombstone)this.classRecords.delete(change.entityId); else if(change.data.schoolClass)this.classRecords.set(change.entityId,change.data.schoolClass); else throw new Error("Invalid class change");
       } else if (change.entityType === "subject") { if(change.data.tombstone)this.subjectRecords.delete(change.entityId); else if(change.data.subject)this.subjectRecords.set(change.entityId,change.data.subject); else throw new Error("Invalid subject change");
       } else if (change.entityType === "class_subject") { const key=change.entityId; if(change.data.tombstone)this.classSubjectRecords.delete(key); else if(change.data.classSubject)this.classSubjectRecords.set(key,change.data.classSubject); else throw new Error("Invalid class subject change");
+      } else if (change.entityType === "report_card") {
+        const current=this.reportCardRecords.get(change.entityId);
+        if(current&&current.reportCard.syncVersion>=change.changeVersion)continue;
+        if(change.data.reportCard)this.reportCardRecords.set(change.entityId,{reportCard:change.data.reportCard});
+        else throw new Error("Invalid report-card change");
       } else if (change.entityType === "assessment") {
         const current=this.assessmentRecords.get(change.entityId);
         if(current&&current.assessment.syncVersion>change.changeVersion)continue;
@@ -98,6 +106,25 @@ class EmptyQueue implements SyncQueueStore {
   async remove(id: string) { this.rows = this.rows.filter(row => row.id !== id); }
 }
 function response(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }); }
+
+
+nodeTest("report-card pull changes are stored locally as read-only snapshots", async () => {
+  const store=new MemoryStore();
+  store.value={deviceKey:"device-key",deviceId:"device",cursor:"cursor-1",initialized:true};
+  const id="63000000-0000-4000-8000-000000000001";
+  const card:LocalReportCard={reportCard:{id,enrollmentId:"61000000-0000-4000-8000-000000000001",
+    academicYearId:"50000000-0000-4000-8000-000000000001",period:"T1",status:"ISSUED",
+    snapshot:{student:{firstName:"Marie",lastName:"Jean"}},issuedAt:"2026-12-10T00:00:00.000Z",
+    voidedAt:null,voidReason:null,syncVersion:1}};
+  await store.applyReportCardSnapshot([card],true,true);
+  assert.deepEqual(await store.reportCards(),[card]);
+  await store.applyChanges([{entityType:"report_card",entityId:id,changeVersion:2,
+    data:{reportCard:{...card.reportCard,status:"VOIDED",voidedAt:"2026-12-11T00:00:00.000Z",voidReason:"Correction",syncVersion:2}}}], "cursor-2");
+  assert.equal((await store.reportCards())[0]?.reportCard.status,"VOIDED");
+  assert.equal(store.value?.cursor,"cursor-2");
+  await store.applyReportCardSnapshot([],true,false);
+  assert.deepEqual(await store.reportCards(),[]);
+});
 
 nodeTest("PWA local storage is isolated by organization and membership", () => {
   const organizationA = "10000000-0000-4000-8000-000000000001";

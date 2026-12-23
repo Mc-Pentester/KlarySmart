@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
 import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
+import { recordReportCardChange } from "../sync/report-card-journal.js";
 
 type Body = { classId: string; academicYearId: string; period: string; comment?: string };
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -67,6 +68,7 @@ const issue:TenantRoute=async(r,c,tx)=>{
   const snapshot={version:1,schoolClass:data.schoolClass,period:b.period,student:{id:student.studentId,studentCode:student.studentCode,firstName:student.firstName,lastName:student.lastName},subjects:student.subjects,overallAverageOn20:student.overallAverageOn20,assessmentsCount:student.assessmentsCount,absenceCount:student.absenceCount,generalComment:b.comment?.trim()||null,issuedAt:new Date().toISOString()};
   const id=randomUUID();
   await tx.$queryRaw<unknown[]> `INSERT INTO public."ReportCard" ("id","organizationId","enrollmentId","academicYearId","period","snapshot","issuedByUserId") VALUES (${id}::uuid,${c.organizationId}::uuid,${student.enrollmentId}::uuid,${b.academicYearId}::uuid,${b.period},${JSON.stringify(snapshot)}::jsonb,${c.userId}::uuid)`;
+  await recordReportCardChange(tx, c.organizationId, id);
   await tx.$queryRaw<unknown[]> `INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${c.organizationId}::uuid,${c.userId}::uuid,'report_card.issued','ReportCard',${id}::uuid,jsonb_build_object('period',${b.period},'enrollmentId',${student.enrollmentId}))`;
   issued.push(id);
  }
