@@ -14,7 +14,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
 const changeId = "80000000-0000-4000-8000-000000000001";
 
-function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; assessmentAllowed?:boolean; gradeAllowed?:boolean; deviceActive?: boolean; secret?: string } = {}) {
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; assessmentAllowed?:boolean; gradeAllowed?:boolean; reportCardAllowed?:boolean; deviceActive?: boolean; secret?: string } = {}) {
   const queries: string[] = [];
   const executions: string[] = [];
   const values: unknown[][] = [];
@@ -24,12 +24,13 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes("set_config")) return [] as T;
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) {
-        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read" || value === "assessment.read" || value === "grade.read"));
-        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : permission === "enrollment.read" ? options.enrollmentAllowed !== false : permission === "attendance.read" ? options.attendanceAllowed !== false : permission === "assessment.read" ? options.assessmentAllowed !== false : permission === "grade.read" ? options.gradeAllowed !== false : options.campusAllowed !== false }] as T;
+        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read" || value === "assessment.read" || value === "grade.read" || value === "report.academic.read"));
+        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : permission === "enrollment.read" ? options.enrollmentAllowed !== false : permission === "attendance.read" ? options.attendanceAllowed !== false : permission === "assessment.read" ? options.assessmentAllowed !== false : permission === "grade.read" ? options.gradeAllowed !== false : permission === "report.academic.read" ? options.reportCardAllowed !== false : options.campusAllowed !== false }] as T;
       }
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
       if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
+      if (sql.includes('FROM public."ReportCard"')) return [{ reportCard: { id: "63000000-0000-4000-8000-000000000001", enrollmentId: "61000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", period: "T1", status: "ISSUED", snapshot: { student: { firstName: "Marie" } }, issuedAt: "2026-12-10T00:00:00.000Z", voidedAt: null, voidReason: null, syncVersion: 1 } }] as T;
       if (sql.includes('FROM public."Assessment" a')) return [{ aggregate: {
         assessment: { id: "61000000-0000-4000-8000-000000000001", schoolClassId: "51000000-0000-4000-8000-000000000001",
           academicYearId: "50000000-0000-4000-8000-000000000001", subjectId: "52000000-0000-4000-8000-000000000001",
@@ -432,6 +433,57 @@ test("assessment snapshot is isolated and requires both assessment and grade rea
     headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
     body: JSON.stringify({ deviceId, assessmentsOnly: true }),
   }))).status, 403);
+});
+
+
+test("report-card snapshot is isolated and requires report.academic.read", async () => {
+  const f = fixture([], { reportCardAllowed: true });
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId, reportCardsOnly: true }),
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { reportCards: Array<{ reportCard: { id: string; syncVersion: number } }>; reportCardsReadable: boolean; reportCardsOnly: boolean };
+  assert.equal(body.reportCardsReadable, true);
+  assert.equal(body.reportCardsOnly, true);
+  assert.equal(body.reportCards.length, 1);
+  assert.equal(body.reportCards[0].reportCard.syncVersion, 1);
+  assert.ok(f.queries.some(sql => sql.includes('FROM public."ReportCard"')));
+  const denied = fixture([], { reportCardAllowed: false });
+  const deniedResponse = await denied.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId, reportCardsOnly: true }),
+  }));
+  assert.equal(deniedResponse.status, 403);
+  assert.equal(denied.queries.some(sql => sql.includes("lock_sync_journal_state")), false);
+});
+
+test("pull delivers report-card snapshots only to capable devices with report.academic.read", async () => {
+  const id = "63000000-0000-4000-8000-000000000001";
+  const metadata = { reportCard: { id, status: "ISSUED", syncVersion: 1, snapshot: { student: { firstName: "Marie" } } } };
+  const f = fixture([{ id: "80000000-0000-4000-8000-000000000013", sequence: 3n, entityType: "report_card",
+    entityId: id, changeVersion: 1, metadata, createdAt: new Date("2026-12-11T18:02:00.000Z") }], { reportCardAllowed: true });
+  const response = await f.handler(request({ deviceId, reportCards: true }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { changes: Array<{ entityType: string; entityId: string; data: typeof metadata }>; reportCardsReadable: boolean };
+  assert.equal(body.reportCardsReadable, true);
+  assert.equal(body.changes[0]?.entityType, "report_card");
+  assert.equal(body.changes[0]?.entityId, id);
+  assert.deepEqual(body.changes[0]?.data, metadata);
+  const query = f.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("change.\"entityType\" = 'report_card'"));
+  assert.ok(query?.includes("NOT ?::boolean AND unsupported.\"entityType\" = 'report_card'"));
+  const denied = fixture([{ id: "80000000-0000-4000-8000-000000000014", sequence: 4n, entityType: "report_card",
+    entityId: id, changeVersion: 1, metadata, createdAt: new Date("2026-12-11T18:03:00.000Z") }], { reportCardAllowed: false });
+  const deniedResponse = await denied.handler(request({ deviceId, reportCards: true }));
+  assert.equal(deniedResponse.status, 200);
+  const deniedBody = await deniedResponse.json() as { reportCardsReadable: boolean };
+  assert.equal(deniedBody.reportCardsReadable, false);
+  const deniedQuery = denied.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(deniedQuery?.includes("NOT ?::boolean AND unsupported.\"entityType\" = 'report_card'"));
+  assert.ok(denied.values[denied.queries.indexOf(deniedQuery!)].includes(false));
 });
 
 test("pull delivers assessment aggregates only to capable devices with both read permissions", async () => {
