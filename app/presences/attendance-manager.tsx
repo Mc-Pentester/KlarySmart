@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createScopedPwaSyncClient, readRememberedSyncScope, type PwaSyncClient } from "@/src/sync/client";
 
 type Status = "PRESENT" | "ABSENT" | "LATE" | "EXCUSED";
 type SchoolClass = { id: string; name: string; code: string; gradeLevel: string; academicYearName: string };
@@ -29,29 +30,69 @@ export function AttendanceManager() {
   const [hasSheet,setHasSheet] = useState(false);
   const [history,setHistory] = useState<AttendanceRow[]>([]);
   const [historyDate,setHistoryDate] = useState("");
+  const [syncClient,setSyncClient] = useState<PwaSyncClient|null>(null);
+  const [sheetId,setSheetId] = useState<string|null>(null);
 
   const loadClasses = useCallback(async () => {
-    const data = await api("/api/school/classes?limit=1000");
-    const list = (data.classes || []) as SchoolClass[];
+    let list:SchoolClass[]=[];
+    if(syncClient&&await syncClient.isInitialized()) {
+      const catalog=await syncClient.localSchoolCatalog();
+      list=catalog.classes.map(row=>({id:row.id,name:row.name,code:row.code,gradeLevel:row.gradeLevel,academicYearName:(awaitYearName(row.academicYearId))}));
+    } else if(isOnline) {
+      const data=await api("/api/school/classes?limit=1000");
+      list=(data.classes||[]) as SchoolClass[];
+    } else throw new Error("Le catalogue des classes n’est pas encore disponible hors ligne.");
     setClasses(list);
-    if (!classId && list[0]) setClassId(list[0].id);
-  }, [classId]);
+    if(!classId&&list[0])setClassId(list[0].id);
+  },[classId,isOnline,syncClient]);
 
   const loadSheet = useCallback(async () => {
-    if (!classId || !date) { setRows([]); setDraft([]); setLoading(false); return; }
-    setLoading(true); setError(""); setNotice("");
+    if(!classId||!date){setRows([]);setDraft([]);setLoading(false);return;}
+    setLoading(true);setError("");setNotice("");
     try {
-      const data = await api(`/api/school/attendance?classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`);
-      const list = (data.records || []) as AttendanceRow[];
-      setRows(list);
-      setSummary(data.summary);
-      setHasSheet(list.some(row => !!row.attendanceId));
-      setDraft(list.map(row => ({ enrollmentId: row.enrollmentId, status: row.status || "", reason: row.reason || "" })));
-    } catch (e) { setError(e instanceof Error ? e.message : "Impossible de charger la feuille."); }
-    finally { setLoading(false); }
-  }, [classId,date]);
+      if(syncClient&&await syncClient.isAttendanceReady()) {
+        const [catalog,enrollments,students,sheets]=await Promise.all([syncClient.localSchoolCatalog(),syncClient.localEnrollments(),syncClient.localStudents(),syncClient.localAttendanceSheets()]);
+        const studentMap=new Map(students.map(row=>[row.id,row]));
+        const sheet=sheets.find(row=>row.schoolClassId===classId&&row.attendanceDate===date);
+        const recordMap=new Map((sheet?.records??[]).map(row=>[row.enrollmentId,row]));
+        const list:AttendanceRow[]=enrollments.filter(row=>row.schoolClassId===classId&&row.status==="ACTIVE").flatMap(enrollment=>{
+          const student=studentMap.get(enrollment.studentId);if(!student)return[];
+          const record=recordMap.get(enrollment.id);
+          return [{enrollmentId:enrollment.id,studentCode:student.studentCode,firstName:student.firstName,lastName:student.lastName,
+            attendanceId:sheet?.id??null,status:record?.status??null,reason:record?.reason??null}];
+        }).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
+        setRows(list);setSheetId(sheet?.id??null);setHasSheet(!!sheet);
+        setSummary({total:list.length,present:list.filter(r=>r.status==="PRESENT").length,absent:list.filter(r=>r.status==="ABSENT").length,
+          late:list.filter(r=>r.status==="LATE").length,excused:list.filter(r=>r.status==="EXCUSED").length,unmarked:list.filter(r=>!r.status).length});
+        setDraft(list.map(row=>({enrollmentId:row.enrollmentId,status:row.status||"",reason:row.reason||""})));
+      } else if(isOnline) {
+        const data=await api(`/api/school/attendance?classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`);
+        const list=(data.records||[]) as AttendanceRow[];setRows(list);setSummary(data.summary);
+        setHasSheet(list.some(row=>!!row.attendanceId));setSheetId(null);
+        setDraft(list.map(row=>({enrollmentId:row.enrollmentId,status:row.status||"",reason:row.reason||""})));
+      } else throw new Error("La feuille de présence n’a pas encore été synchronisée sur cet appareil.");
+    } catch(e){setError(e instanceof Error?e.message:"Impossible de charger la feuille.");}
+    finally{setLoading(false);}
+  },[classId,date,isOnline,syncClient]);
 
   useEffect(() => { const today=localDate(); setDate(current=>current||today); setHistoryDate(current=>current||today); const update=()=>setIsOnline(navigator.onLine); update(); window.addEventListener("online",update); window.addEventListener("offline",update); return ()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);}; }, []);
+  useEffect(()=>{let disposed=false;const initialize=async()=>{
+    try{
+      let scope=readRememberedSyncScope(window.localStorage);
+      if(navigator.onLine){
+        try{const session=await api("/api/auth/session");const organizationId=session.principal?.organizationId;const membershipId=session.principal?.membershipId;
+          if(typeof organizationId==="string"&&typeof membershipId==="string")scope={organizationId,membershipId};}catch{/* use the remembered tenant scope while the server is unavailable */}
+      }
+      if(!scope||disposed)return;
+      const client=createScopedPwaSyncClient(scope.organizationId,scope.membershipId);
+      if(navigator.onLine&&navigator.locks){
+        const lockName="klarysmart-sync:"+scope.organizationId.toLowerCase()+":"+scope.membershipId.toLowerCase();
+        await navigator.locks.request(lockName,{mode:"exclusive"},()=>client.syncOnce());
+      }
+      if(disposed)return;setSyncClient(client);
+    }catch(e){if(!disposed&&navigator.onLine)setError(e instanceof Error?e.message:"Initialisation hors ligne impossible.");}
+  };void initialize();return()=>{disposed=true;};},[]);
+
   useEffect(() => { void loadClasses().catch(e=>setError(e instanceof Error?e.message:"Chargement impossible.")); }, [loadClasses]);
   useEffect(() => { void loadSheet(); }, [loadSheet]);
 
@@ -62,12 +103,19 @@ export function AttendanceManager() {
   async function save() {
     if (!classId || !draft.length) return;
     if (draft.some(row=>!row.status)) { setError("Choisissez un statut pour chaque élève avant d'enregistrer."); return; }
-    if (!isOnline) { setError("Le serveur de l'établissement est inaccessible. Reconnectez-vous au réseau local pour enregistrer la feuille."); return; }
     setBusy(true); setError(""); setNotice("");
     try {
-      const payload={classId,date,records:draft.map(row=>({enrollmentId:row.enrollmentId,status:row.status,reason:row.reason.trim()||undefined}))};
-      const result=await api("/api/school/attendance",{method:hasSheet?"PATCH":"POST",body:JSON.stringify(payload)});
-      setNotice(hasSheet?`Correction enregistrée pour ${result.saved} élève(s).`:`Présences enregistrées pour ${result.saved} élève(s).`);
+      const records=draft.map(row=>({enrollmentId:row.enrollmentId,status:row.status as Status,reason:row.reason.trim()||null}));
+      if(syncClient&&await syncClient.isAttendanceReady()){
+        await syncClient.enqueueAttendanceSheet({id:sheetId??undefined,schoolClassId:classId,attendanceDate:date,records,operationKind:hasSheet?"UPDATE":"CREATE"});
+        setNotice("Feuille enregistrée sur cet appareil. La synchronisation sera reprise automatiquement.");
+        window.dispatchEvent(new Event("klarysmart:sync"));
+      } else {
+        if(!isOnline)throw new Error("La synchronisation initiale des présences est nécessaire avant la saisie hors ligne.");
+        const payload={classId,date,records:draft.map(row=>({enrollmentId:row.enrollmentId,status:row.status,reason:row.reason.trim()||undefined}))};
+        const result=await api("/api/school/attendance",{method:hasSheet?"PATCH":"POST",body:JSON.stringify(payload)});
+        setNotice(hasSheet?`Correction enregistrée pour ${result.saved} élève(s).`:`Présences enregistrées pour ${result.saved} élève(s).`);
+      }
       await loadSheet();
     } catch(e) { setError(e instanceof Error?e.message:"Enregistrement impossible."); }
     finally { setBusy(false); }
