@@ -167,7 +167,7 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:1,failed:0});
     await assert.rejects(
       () => enqueueAssessment(3,4,{grades:[{enrollmentId,points:14,comment:"Appareil deux"}]},randomUUID(),secondDeviceId),
-      /Unique constraint|unique constraint|duplicate key/i,
+      /Code: `23505`|Unique constraint|unique constraint|duplicate key/i,
     );
     const winningGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
       SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
