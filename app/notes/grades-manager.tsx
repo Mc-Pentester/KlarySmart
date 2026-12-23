@@ -17,14 +17,19 @@ export function GradesManager(){
  async function getSyncClient():Promise<PwaSyncClient>{
   if(syncClient.current)return syncClient.current;
   let scope=readRememberedSyncScope(window.localStorage);
-  if(!scope){
-   const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
-   if(!response.ok)throw new Error("Une première connexion au serveur est nécessaire pour initialiser la synchronisation.");
-   const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
-   const organizationId=session.principal?.organizationId,membershipId=session.principal?.membershipId;
-   if(!organizationId||!membershipId)throw new Error("Identité de synchronisation indisponible.");
-   scope={organizationId,membershipId};rememberSyncScope(window.localStorage,organizationId,membershipId);
+  if(navigator.onLine){
+   try{
+    const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+    if(response.status===401)throw new Error("Connexion requise pour accéder aux notes.");
+    if(response.ok){
+     const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
+     const organizationId=session.principal?.organizationId,membershipId=session.principal?.membershipId;
+     if(!organizationId||!membershipId)throw new Error("Identité de synchronisation indisponible.");
+     scope={organizationId,membershipId};rememberSyncScope(window.localStorage,organizationId,membershipId);
+    }else if(!scope)throw new Error("Une première connexion au serveur est nécessaire pour initialiser la synchronisation.");
+   }catch(error){if(!scope||error instanceof Error&&error.message==="Connexion requise pour accéder aux notes.")throw error;}
   }
+  if(!scope)throw new Error("Une première connexion au serveur est nécessaire pour initialiser la synchronisation.");
   syncClient.current=createScopedPwaSyncClient(scope.organizationId,scope.membershipId);
   return syncClient.current;
  }
