@@ -494,14 +494,15 @@ test("report-card snapshots paginate with an authenticated stable keyset cursor"
   assert.ok(page1.reportCardsNextCursor);
   const second=await f.snapshotHandler(makeRequest(page1.reportCardsNextCursor!));
   assert.equal(second.status,200);
-  const page2=await second.json() as {reportCards:Array<{reportCard:{id:string}}>;reportCardsHasMore:boolean;reportCardsNextCursor:string|null};
+  const page2=await second.json() as {reportCards:Array<{reportCard:{id:string}}>;reportCardsHasMore:boolean;reportCardsNextCursor:string|null;reportCardsSnapshotCursor:string};
   assert.equal(page2.reportCards.length,1);
   assert.equal(page2.reportCardsHasMore,false);
   assert.equal(page2.reportCardsNextCursor,null);
+  assert.equal(page2.reportCardsSnapshotCursor,page1.reportCardsSnapshotCursor);
   assert.equal(new Set([...page1.reportCards,...page2.reportCards].map(row=>row.reportCard.id)).size,201);
   assert.equal(f.queries.filter(sql=>sql.includes("lock_sync_journal_state")).length,1);
   const cursor=page1.reportCardsNextCursor!;
-  const tampered=cursor.slice(0,-1)+(cursor.endsWith("A")?"B":"A");
+  const tampered=(cursor.startsWith("A")?"B":"A")+cursor.slice(1);
   assert.equal((await f.snapshotHandler(makeRequest(tampered))).status,400);
 });
 
