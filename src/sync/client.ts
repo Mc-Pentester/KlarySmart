@@ -1071,11 +1071,21 @@ export class PwaSyncClient {
     }
     let pageCursor=staged?(state?.reportCardsSnapshotPageCursor??null):null;
     const collected:LocalReportCard[]=[];
-    let pages=0;
+    let pages=0, cursorRestarts=0;
     while(true) {
       if(++pages>100000)throw new Error("Pagination du snapshot des bulletins interrompue: nombre de pages anormal.");
-      const page=await this.json<{reportCards:LocalReportCard[];reportCardsReadable:boolean;reportCardsHasMore:boolean;reportCardsNextCursor:string|null;reportCardsSnapshotCursor:string}>(
-        "/api/school/sync/snapshot",{deviceId,reportCardsOnly:true,reportCardsPagination:true,...(pageCursor?{reportCardsPageCursor:pageCursor}:{})});
+      let page:{reportCards:LocalReportCard[];reportCardsReadable:boolean;reportCardsHasMore:boolean;reportCardsNextCursor:string|null;reportCardsSnapshotCursor:string};
+      try {
+        page=await this.json("/api/school/sync/snapshot",{deviceId,reportCardsOnly:true,reportCardsPagination:true,...(pageCursor?{reportCardsPageCursor:pageCursor}:{})});
+      } catch(error) {
+        if(staged&&error instanceof SyncHttpError&&error.status===400&&error.code==="REPORT_CARD_SNAPSHOT_CURSOR_INVALID"&&cursorRestarts++===0) {
+          await this.store.beginReportCardSnapshot!();
+          state=await this.store.state();
+          pageCursor=null;
+          continue;
+        }
+        throw error;
+      }
       if(!Array.isArray(page.reportCards)||page.reportCards.length>200||page.reportCardsReadable!==true||
         typeof page.reportCardsHasMore!=="boolean"||
         (page.reportCardsNextCursor!==null&&typeof page.reportCardsNextCursor!=="string")||
