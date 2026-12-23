@@ -244,7 +244,7 @@ test("complete grade saves are denied when either create or update permission is
 });
 
 test("grade entry rejects malformed and non-numeric values", async () => {
-  const f = fixture();
+  const f = fixture({ permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, { grades: [
     { enrollmentId: enrollmentA, points: "15" }, { enrollmentId: enrollmentB, points: 12 },
   ] }));
