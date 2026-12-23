@@ -1075,7 +1075,7 @@ export class PwaSyncClient {
     while(true) {
       if(++pages>100000)throw new Error("Pagination du snapshot des bulletins interrompue: nombre de pages anormal.");
       const page=await this.json<{reportCards:LocalReportCard[];reportCardsReadable:boolean;reportCardsHasMore:boolean;reportCardsNextCursor:string|null;reportCardsSnapshotCursor:string}>(
-        "/api/school/sync/snapshot",{deviceId,reportCardsOnly:true,...(pageCursor?{reportCardsPageCursor:pageCursor}:{})});
+        "/api/school/sync/snapshot",{deviceId,reportCardsOnly:true,reportCardsPagination:true,...(pageCursor?{reportCardsPageCursor:pageCursor}:{})});
       if(!Array.isArray(page.reportCards)||page.reportCards.length>200||page.reportCardsReadable!==true||
         typeof page.reportCardsHasMore!=="boolean"||
         (page.reportCardsNextCursor!==null&&typeof page.reportCardsNextCursor!=="string")||
