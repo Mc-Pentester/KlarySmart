@@ -88,11 +88,13 @@ export function AttendanceManager() {
       }
       if(!scope||disposed)return;
       const client=createScopedPwaSyncClient(scope.organizationId,scope.membershipId);
+      if(disposed)return;
+      setSyncClient(client);
       if(navigator.onLine&&navigator.locks){
         const lockName="klarysmart-sync:"+scope.organizationId.toLowerCase()+":"+scope.membershipId.toLowerCase();
-        await navigator.locks.request(lockName,{mode:"exclusive"},()=>client.syncOnce());
+        try{await navigator.locks.request(lockName,{mode:"exclusive"},()=>client.syncOnce());}
+        catch{/* Keep the encrypted local snapshot available when the server is unreachable. */}
       }
-      if(disposed)return;setSyncClient(client);
     }catch(e){if(!disposed&&navigator.onLine)setError(e instanceof Error?e.message:"Initialisation hors ligne impossible.");}
   };void initialize();return()=>{disposed=true;};},[]);
 
