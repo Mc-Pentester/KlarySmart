@@ -923,7 +923,7 @@ export class PwaSyncClient {
   }
   async enqueueAssessmentGrades(assessmentId:string, grades:Array<{enrollmentId:string;points:number;comment?:string|null}>):Promise<LocalAssessment> {
     const state=await this.store.state();
-    if(!state?.initialized||state.assessmentInitialized!==true||state.assessmentReadable!==true||!this.store.upsertAssessment||!this.store.assessments)
+    if(!state?.initialized||!state.enrollmentsInitialized||state.assessmentInitialized!==true||state.assessmentReadable!==true||!this.store.upsertAssessment||!this.store.assessments)
       throw new Error("SYNC_ASSESSMENT_SNAPSHOT_REQUIRED");
     const current=(await this.store.assessments()).find(row=>row.assessment.id===assessmentId);
     if(!current)throw new Error("ASSESSMENT_NOT_AVAILABLE_OFFLINE");
