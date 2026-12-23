@@ -849,3 +849,39 @@ nodeTest("offline assessment grade edits are validated and queued as versioned a
   assert.deepEqual(queue.rows[0].payload,{grades:[{enrollmentId,points:18,comment:"Très bien"}]});
   await assert.rejects(()=>client.enqueueAssessmentGrades(assessmentId,[{enrollmentId,points:21}]),/GRADE|ASSESSMENT/);
 });
+
+nodeTest("PWA sync loads the encrypted assessment snapshot and applies subsequent assessment Pull changes", async () => {
+  const store=new MemoryStore();
+  store.value={deviceKey:"device-key",deviceId:"70000000-0000-4000-8000-000000000001",cursor:"assessment-cursor-0",initialized:true,
+    academicYearsInitialized:true,catalogInitialized:true,enrollmentsInitialized:true,attendanceInitialized:true,attendanceReadable:true,
+    assessmentInitialized:false,assessmentReadable:false};
+  const assessmentId="61000000-0000-4000-8000-000000000002";
+  const enrollmentId="53000000-0000-4000-8000-000000000001";
+  const aggregate:LocalAssessment={assessment:{id:assessmentId,schoolClassId:"51000000-0000-4000-8000-000000000001",
+    academicYearId:"50000000-0000-4000-8000-000000000001",subjectId:"52000000-0000-4000-8000-000000000001",
+    title:"Contrôle",assessmentType:"TEST",period:"T1",heldOn:"2026-12-10",maxPoints:"20.00",coefficient:"1.00",
+    status:"DRAFT",publishedAt:null,syncVersion:1,createdAt:"2026-12-01T00:00:00.000Z",updatedAt:"2026-12-10T00:00:00.000Z"},
+    grades:[{id:"62000000-0000-4000-8000-000000000001",enrollmentId,points:"15.00",comment:null,syncVersion:1,updatedAt:"2026-12-10T00:00:00.000Z"}]};
+  const changed:LocalAssessment={...aggregate,assessment:{...aggregate.assessment,syncVersion:2,updatedAt:"2026-12-11T00:00:00.000Z"},
+    grades:[{...aggregate.grades[0],points:"18.00",syncVersion:2,updatedAt:"2026-12-11T00:00:00.000Z"}]};
+  const fetcher=async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const url=String(input);
+    if(url.endsWith("/snapshot"))return response({assessments:[aggregate],assessmentsReadable:true,assessmentsOnly:true});
+    if(url.endsWith("/pull")){
+      const body=JSON.parse(String(init?.body)) as Record<string,unknown>;
+      assert.equal(body.assessmentGrades,true);
+      return response({changes:[{entityType:"assessment",entityId:assessmentId,changeVersion:2,data:{assessment:changed}}],
+        nextCursor:"assessment-cursor-2",hasMore:false,assessmentsReadable:true});
+    }
+    throw new Error("Unexpected endpoint: "+url);
+  };
+  const client=new PwaSyncClient(store,fetcher,new SyncOutbox(new EmptyQueue()));
+  const summary=await client.syncOnce();
+  assert.equal(summary.pulled,1);
+  assert.equal(store.value?.assessmentInitialized,true);
+  assert.equal(store.value?.assessmentReadable,true);
+  assert.equal((await client.localAssessments())[0].assessment.syncVersion,2);
+  assert.equal((await client.localAssessments())[0].grades[0].points,"18.00");
+  assert.equal((await client.localAssessments())[0].syncState,"SYNCED");
+  assert.equal(store.value?.cursor,"assessment-cursor-2");
+});
