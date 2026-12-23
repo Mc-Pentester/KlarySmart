@@ -1175,7 +1175,7 @@ export class PwaSyncClient {
       }
       await this.store.saveState(state);
     }
-    if(state.initialized&&state.assessmentInitialized!==true&&this.store.applyAssessmentSnapshot) {
+    if(state.initialized&&(state.assessmentInitialized!==true||state.assessmentReadable===false)&&this.store.applyAssessmentSnapshot) {
       try {
         const snapshot=await this.json<{assessments:LocalAssessment[];assessmentsReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,assessmentsOnly:true});
         if(!Array.isArray(snapshot.assessments)||snapshot.assessmentsReadable!==true)throw new Error("Snapshot des évaluations incomplet.");
