@@ -547,7 +547,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       if (!Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1) throw new Error("Événement de synchronisation invalide; curseur conservé.");
       if (change.entityType === "attendance_sheet") {
         const existing=attendanceCurrent.get(change.entityId);
-        if(existing&&existing.version>=change.changeVersion)continue;
+        if(existing&&existing.version>change.changeVersion)continue;
         if(change.data?.attendanceSheet&&normalizeAttendanceSheet(change.data.attendanceSheet)&&
           change.data.attendanceSheet.id===change.entityId&&change.data.attendanceSheet.syncVersion===change.changeVersion){
           const sheet={...change.data.attendanceSheet,syncState:"SYNCED" as const};
