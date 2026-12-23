@@ -90,10 +90,8 @@ export function PwaRegister() {
           if (summary.blocked > 0) setSyncState("blocked");
           else if (summary.serverPending > 0) setSyncState("queued");
           else if (summary.retried > 0 || summary.hasMore) setSyncState("pending");
-          else {
-            setSyncState("synced");
-            window.dispatchEvent(new Event("klarysmart:sync-settled"));
-          }
+          else setSyncState("synced");
+          window.dispatchEvent(new Event("klarysmart:sync-settled"));
         }, (error) => {
           if (disposed) return;
           const originalError = error instanceof SyncHttpError ? error.originalError : undefined;
