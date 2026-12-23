@@ -37,7 +37,7 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
           const filtered=afterDate===null?ordered:ordered.filter(row=>String(row.issuedAt)<afterDate||(String(row.issuedAt)===afterDate&&String(row.id)>String(afterId)));
           return filtered.slice(0,limit) as T;
         }
-        return [{ id: "63000000-0000-4000-8000-000000000001", enrollmentId: "61000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", period: "T1", status: "ISSUED", snapshot: { student: { firstName: "Marie" } }, issuedAt: "2026-12-10T00:00:00.000Z", voidedAt: null, voidReason: null, syncVersion: 1 }] as T;
+        return [{ id: "63000000-0000-4000-8000-000000000001", enrollmentId: "61000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", period: "T1", status: "ISSUED", snapshot: { student: { firstName: "Marie" } }, issuedAt: "2026-12-10T00:00:00.000Z", issuedAtCursor: "2026-12-10T00:00:00.000Z", voidedAt: null, voidReason: null, syncVersion: 1 }] as T;
       }
       if (sql.includes('FROM public."Assessment" a')) return [{ aggregate: {
         assessment: { id: "61000000-0000-4000-8000-000000000001", schoolClassId: "51000000-0000-4000-8000-000000000001",
@@ -478,7 +478,7 @@ test("report-card snapshots paginate with an authenticated stable keyset cursor"
     enrollmentId:"61000000-0000-4000-8000-000000000001",
     academicYearId:"50000000-0000-4000-8000-000000000001",
     period:"T1",status:"ISSUED",snapshot:{student:{firstName:"Élève "+index}},
-    issuedAt:new Date(Date.UTC(2026,11,23,0,0,index)).toISOString(),
+    issuedAt:new Date(Date.UTC(2026,11,23,0,0,index)).toISOString(),issuedAtCursor:new Date(Date.UTC(2026,11,23,0,0,index)).toISOString(),
     voidedAt:null,voidReason:null,syncVersion:1,
   }));
   const f=fixture([],{reportCardRows:rows});
