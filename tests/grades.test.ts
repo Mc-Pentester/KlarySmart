@@ -34,7 +34,7 @@ function fixture(options: FixtureOptions = {}) {
   const values: unknown[][] = [];
   const inserted: string[] = [];
   const opts = {
-    permissionCount: 1,
+    permissionCount: 2,
     existingGrades: 0,
     assessmentStatus: "DRAFT",
     maxPoints: 20,
@@ -222,8 +222,8 @@ test("subject creation rejects foreign-origin requests", async () => {
   assert.equal(f.inserted.includes("subject"), false);
 });
 
-test("editing saved grades requires grade.update rather than grade.create", async () => {
-  const f = fixture({ existingGrades: 1, permissionCount: 1 });
+test("complete grade saves require both grade.create and grade.update", async () => {
+  const f = fixture({ existingGrades: 1, permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
   assert.equal(response.status, 200);
   assert.ok(f.queries.some((q) => q.includes('permission."key" = ANY')));
@@ -231,6 +231,13 @@ test("editing saved grades requires grade.update rather than grade.create", asyn
 
 test("grade endpoints fail closed when the membership lacks permission", async () => {
   const f = fixture({ permissionCount: 0 });
+  const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
+  assert.equal(response.status, 403);
+  assert.equal(f.inserted.includes("grade"), false);
+});
+
+test("complete grade saves are denied when either create or update permission is missing", async () => {
+  const f = fixture({ existingGrades: 1, permissionCount: 1 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
   assert.equal(response.status, 403);
   assert.equal(f.inserted.includes("grade"), false);
