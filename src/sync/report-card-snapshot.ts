@@ -15,11 +15,27 @@ export type ReportCardSnapshot = {
   };
 };
 
-/** Loads immutable report-card snapshots only; callers must enforce report.academic.read. */
+export type ReportCardSnapshotPage = {
+  cards: ReportCardSnapshot[];
+  hasMore: boolean;
+  next: { issuedAt: string; id: string } | null;
+};
+
+function toIso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+/**
+ * Reads a bounded keyset page. Ordering is stable: issuedAt DESC, id ASC.
+ * The caller pins the journal high-water mark on page one and carries it in
+ * the authenticated page cursor for all subsequent requests.
+ */
 export async function loadReportCardSnapshot(
   tx: TenantTransaction,
   organizationId: string,
-): Promise<ReportCardSnapshot[]> {
+  after: { issuedAt: string; id: string } | null = null,
+  pageSize = 200,
+): Promise<ReportCardSnapshotPage> {
   const rows = await tx.$queryRaw<Array<{
     id: string; enrollmentId: string; academicYearId: string; period: string; status: string;
     snapshot: unknown; issuedAt: Date | string; voidedAt: Date | string | null;
@@ -29,10 +45,15 @@ export async function loadReportCardSnapshot(
       "snapshot","issuedAt","voidedAt","voidReason","syncVersion"
     FROM public."ReportCard"
     WHERE "organizationId"=${organizationId}::uuid
+      AND (${after?.issuedAt ?? null}::timestamptz IS NULL
+        OR "issuedAt" < ${after?.issuedAt ?? null}::timestamptz
+        OR ("issuedAt" = ${after?.issuedAt ?? null}::timestamptz AND "id" > ${after?.id ?? null}::uuid))
     ORDER BY "issuedAt" DESC,"id" ASC
-    LIMIT 5001
+    LIMIT ${pageSize + 1}
   `;
-  return rows.map(row => ({
+  const hasMore = rows.length > pageSize;
+  const page = rows.slice(0, pageSize);
+  const cards = page.map(row => ({
     reportCard: {
       id: row.id,
       enrollmentId: row.enrollmentId,
@@ -40,10 +61,16 @@ export async function loadReportCardSnapshot(
       period: row.period,
       status: row.status as "ISSUED" | "VOIDED",
       snapshot: row.snapshot,
-      issuedAt: row.issuedAt instanceof Date ? row.issuedAt.toISOString() : new Date(row.issuedAt).toISOString(),
-      voidedAt: row.voidedAt === null ? null : row.voidedAt instanceof Date ? row.voidedAt.toISOString() : new Date(row.voidedAt).toISOString(),
+      issuedAt: toIso(row.issuedAt),
+      voidedAt: row.voidedAt === null ? null : toIso(row.voidedAt),
       voidReason: row.voidReason,
       syncVersion: row.syncVersion,
     },
   }));
+  const last = page[page.length - 1];
+  return {
+    cards,
+    hasMore,
+    next: hasMore && last ? { issuedAt: toIso(last.issuedAt), id: last.id } : null,
+  };
 }
