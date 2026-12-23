@@ -32,6 +32,7 @@ export function AttendanceManager() {
   const [historyDate,setHistoryDate] = useState("");
   const [syncClient,setSyncClient] = useState<PwaSyncClient|null>(null);
   const [sheetId,setSheetId] = useState<string|null>(null);
+  const [sheetConflict,setSheetConflict] = useState(false);
 
   const loadClasses = useCallback(async () => {
     let list:SchoolClass[]=[];
@@ -63,14 +64,14 @@ export function AttendanceManager() {
           return [{enrollmentId:enrollment.id,studentCode:student.studentCode,firstName:student.firstName,lastName:student.lastName,
             attendanceId:sheet?.id??null,status:record?.status??null,reason:record?.reason??null}];
         }).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
-        setRows(list);setSheetId(sheet?.id??null);setHasSheet(!!sheet);
+        setRows(list);setSheetId(sheet?.id??null);setHasSheet(!!sheet);setSheetConflict(sheet?.syncState==="CONFLICT");
         setSummary({total:list.length,present:list.filter(r=>r.status==="PRESENT").length,absent:list.filter(r=>r.status==="ABSENT").length,
           late:list.filter(r=>r.status==="LATE").length,excused:list.filter(r=>r.status==="EXCUSED").length,unmarked:list.filter(r=>!r.status).length});
         setDraft(list.map(row=>({enrollmentId:row.enrollmentId,status:row.status||"",reason:row.reason||""})));
       } else if(isOnline) {
         const data=await api(`/api/school/attendance?classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`);
         const list=(data.records||[]) as AttendanceRow[];setRows(list);setSummary(data.summary);
-        setHasSheet(list.some(row=>!!row.attendanceId));setSheetId(null);
+        setHasSheet(list.some(row=>!!row.attendanceId));setSheetId(null);setSheetConflict(false);
         setDraft(list.map(row=>({enrollmentId:row.enrollmentId,status:row.status||"",reason:row.reason||""})));
       } else throw new Error("La feuille de présence n’a pas encore été synchronisée sur cet appareil.");
     } catch(e){setError(e instanceof Error?e.message:"Impossible de charger la feuille.");}
@@ -146,6 +147,13 @@ export function AttendanceManager() {
     } catch(e){setError(e instanceof Error?e.message:"Historique indisponible.");}
   }
   useEffect(()=>{const refresh=()=>{void loadSheet();void loadHistory();};window.addEventListener("klarysmart:sync-settled",refresh);return()=>window.removeEventListener("klarysmart:sync-settled",refresh);},[loadSheet,classId,historyDate,syncClient]);
+  async function resolveConflict() {
+    if(!syncClient||!sheetId)return;
+    setBusy(true);setError("");setNotice("");
+    try{await syncClient.resolveAttendanceConflict(sheetId);setNotice("La version serveur a été rechargée. Vérifiez les statuts avant une nouvelle correction.");await loadSheet();}
+    catch(e){setError(e instanceof Error?e.message:"Impossible de résoudre le conflit.");}
+    finally{setBusy(false);}
+  }
   function exportCsv() {
     const header=["Code d’identification","Nom","Prénom","Statut","Motif"];
     const lines=[header,...rows.map(row=>[row.studentCode,row.lastName,row.firstName,row.status?labels[row.status]:"Non renseigné",row.reason||""])]
@@ -162,6 +170,8 @@ export function AttendanceManager() {
     </section>
     {error?<p className="campus-message error" role="alert">{error}</p>:null}
     {notice?<p className="campus-message success" role="status">{notice}</p>:null}
+    {sheetConflict?<p className="campus-message error" role="alert">Cette feuille a été modifiée sur un autre appareil. Rechargez la version serveur avant de corriger.</p>:null}
+    {sheetConflict?<button type="button" className="attendance-light-button" onClick={()=>void resolveConflict()} disabled={busy||!isOnline}>Recharger la version serveur</button>:null}
     <section className="attendance-summary">
       <article><strong>{stats.total}</strong><span>Inscrits</span></article>
       <article><strong>{stats.present}</strong><span>Présents</span></article>
@@ -174,7 +184,7 @@ export function AttendanceManager() {
       <div className="panel-head attendance-head"><div><h3>Appel de la classe</h3><p>Chaque élève doit recevoir un statut avant l'enregistrement.</p></div><div className="attendance-actions"><button type="button" className="attendance-light-button" onClick={()=>markAll("PRESENT")} disabled={!draft.length||busy}>Tous présents</button><button type="button" className="attendance-light-button" onClick={exportCsv} disabled={!rows.length}>Exporter CSV</button></div></div>
       {loading?<p className="campus-empty">Chargement de la feuille…</p>:!classId?<p className="campus-empty">Sélectionnez une classe pour commencer.</p>:rows.length===0?<p className="campus-empty">Aucun élève inscrit activement dans cette classe.</p>:
       <div className="attendance-table-wrap"><table className="attendance-table"><thead><tr><th>Élève</th><th>Statut</th><th>Motif / précision</th></tr></thead><tbody>{rows.map(row=>{const current=draft.find(item=>item.enrollmentId===row.enrollmentId);return <tr key={row.enrollmentId}><td><strong>{row.lastName} {row.firstName}</strong><small>{row.studentCode}</small></td><td><select aria-label={`Statut de ${row.firstName} ${row.lastName}`} value={current?.status||""} onChange={e=>updateDraft(row.enrollmentId,{status:e.target.value as Status|"",reason:e.target.value==="ABSENT"||e.target.value==="EXCUSED"?current?.reason||"":""})}><option value="">À renseigner</option>{(Object.keys(labels) as Status[]).map(status=><option key={status} value={status}>{labels[status]}</option>)}</select></td><td><input aria-label={`Motif pour ${row.firstName} ${row.lastName}`} maxLength={500} value={current?.reason||""} onChange={e=>updateDraft(row.enrollmentId,{reason:e.target.value})} placeholder="Facultatif"/></td></tr>})}</tbody></table></div>}
-      <div className="attendance-footer"><span>{hasSheet?"Feuille déjà enregistrée · toute modification sera tracée.":"Nouvelle feuille · enregistrement initial."}</span><button type="button" className="primary-button" onClick={()=>void save()} disabled={busy||loading||!draft.length||!isOnline}>{busy?"Enregistrement…":hasSheet?"Enregistrer les corrections":"Enregistrer les présences"}</button></div>
+      <div className="attendance-footer"><span>{hasSheet?"Feuille déjà enregistrée · toute modification sera tracée.":"Nouvelle feuille · enregistrement initial."}</span><button type="button" className="primary-button" onClick={()=>void save()} disabled={busy||loading||!draft.length||sheetConflict||(!isOnline&&!syncClient)}>{busy?"Enregistrement…":hasSheet?"Enregistrer les corrections":"Enregistrer les présences"}</button></div>
     </section>
     <section className="panel"><div className="panel-head"><div><h3>Consulter l'historique</h3><p>Revoir les statuts d'une classe à une date donnée.</p></div></div><div className="attendance-history-controls"><label>Date<input type="date" value={historyDate} onChange={e=>setHistoryDate(e.target.value)}/></label><button type="button" className="attendance-light-button" onClick={()=>void loadHistory()} disabled={!classId}>Afficher</button></div>{history.length?<div className="attendance-history-list">{history.map(row=><div key={row.enrollmentId}><span><strong>{row.lastName} {row.firstName}</strong><small>{row.studentCode}</small></span><b>{row.status?labels[row.status]:"Non renseigné"}</b></div>)}</div>:<p className="campus-empty">Choisissez une date puis affichez l'historique.</p>}</section>
   </div>;
