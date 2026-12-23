@@ -64,7 +64,7 @@ function fixture(options: {
       if (query.includes('FROM public."SchoolClass"')) return (options.classExists === false ? [] : [{
         id: classId, academicYearId: yearId, capacity: options.capacity ?? null, enrolledCount: options.enrolledCount ?? 0,
       }]) as T;
-      if (query.includes('FROM public."StudentEnrollment"') && query.includes('count(*)::int AS "enrolledCount"')) {
+      if (query.includes('FROM public."StudentEnrollment"') && query.includes('COUNT(*)::int AS "enrolledCount"')) {
         return [{ enrolledCount: options.enrolledCount ?? 0 }] as T;
       }
       if (query.includes('FROM public."StudentEnrollment"') && query.trimStart().startsWith("SELECT")) {
