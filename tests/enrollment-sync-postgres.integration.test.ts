@@ -121,6 +121,29 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
       (${deviceA2}::uuid,${organizationId}::uuid,${membershipA}::uuid,${"device-a2-" + deviceA2},'WEB'),
       (${deviceDenied}::uuid,${organizationId}::uuid,${membershipDenied}::uuid,${"device-denied-" + deviceDenied},'WEB')`;
 
+    // Regression: two distinct students concurrently compete for one seat.
+    const raceClassId = randomUUID();
+    const raceStudentIds = [randomUUID(), randomUUID()];
+    await admin.$executeRaw`INSERT INTO public."SchoolClass" ("id","organizationId","academicYearId","name","code","gradeLevel","capacity") VALUES
+      (${raceClassId}::uuid,${organizationId}::uuid,${yearId}::uuid,'Capacity Race','ENR-RACE','1',1)`;
+    for (let index = 0; index < raceStudentIds.length; index++) {
+      const raceStudentId = raceStudentIds[index];
+      await admin.$executeRaw`INSERT INTO public."Student" ("id","organizationId","studentCode","firstName","lastName") VALUES
+        (${raceStudentId}::uuid,${organizationId}::uuid,${"KLS-" + raceStudentId.replace(/-/g,"").slice(0,8).toUpperCase()},${"Race" + index},'Student')`;
+    }
+    const raceResponses = await Promise.all(raceStudentIds.map(raceStudentId =>
+      classes.enrollmentCreate(request(tokenA, "POST", "/api/school/enrollments", {
+        studentId: raceStudentId, schoolClassId: raceClassId,
+      })),
+    ));
+    assert.deepEqual(raceResponses.map(response => response.status).sort(), [201, 409]);
+    const raceCount = await admin.$queryRaw<Array<{ count: number }>>`
+      SELECT count(*)::int AS "count" FROM public."StudentEnrollment"
+      WHERE "organizationId"=${organizationId}::uuid AND "schoolClassId"=${raceClassId}::uuid
+        AND "status"='ACTIVE' AND "deletedAt" IS NULL
+    `;
+    assert.equal(raceCount[0]?.count, 1, "a capacity-one class must never accept concurrent over-enrollment");
+
     const created = await classes.enrollmentCreate(request(tokenA, "POST", "/api/school/enrollments", {
       studentId, schoolClassId: classId,
     }));
