@@ -3,7 +3,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createScopedPwaSyncClient,readRememberedSyncScope,rememberSyncScope,type PwaSyncClient,type LocalReportCard} from "@/src/sync/client";
 type Year={id:string;name:string;status:string};type Class={id:string;name:string;code:string;academicYearId:string;academicYearName:string;enrolledCount:number};
 type Student={enrollmentId:string;studentId:string;studentCode:string;firstName:string;lastName:string;subjects:Array<{subjectId:string;subjectName:string;averageOn20:number;coefficient:number;assessmentCount:number;comments:Array<{comment:string}>}>;overallAverageOn20:string|null;assessmentsCount:number;absenceCount:number};
-type Card={id:string;period:string;status:string;issuedAt:string;snapshot:{student:{firstName:string;lastName:string;studentCode?:string;admissionNumber?:string};schoolClass:{name:string;code:string;yearName:string;organizationName:string};overallAverageOn20:string|null;subjects:Array<{subjectName:string;averageOn20:number;coefficient:number;comments:Array<{comment:string}>}>;generalComment:string|null;absenceCount:number}};
+type Card={id:string;period:string;status:string;issuedAt:string;academicYearId?:string;snapshot:{student:{firstName:string;lastName:string;studentCode?:string;admissionNumber?:string};schoolClass:{name:string;code:string;yearName:string;organizationName:string};overallAverageOn20:string|null;subjects:Array<{subjectName:string;averageOn20:number;coefficient:number;comments:Array<{comment:string}>}>;generalComment:string|null;absenceCount:number}};
 async function api(url:string,init?:RequestInit){const r=await fetch(url,{...init,headers:{...(init?.body?{"Content-Type":"application/json"}:{}),...init?.headers},cache:"no-store"});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Une erreur est survenue.");return d;}
 export function ReportCardsManager(){
  const [years,setYears]=useState<Year[]>([]),[classes,setClasses]=useState<Class[]>([]),[yearId,setYearId]=useState(""),[classId,setClassId]=useState(""),[period,setPeriod]=useState("Trimestre 1"),[comment,setComment]=useState("");
@@ -32,7 +32,7 @@ export function ReportCardsManager(){
   const client=await getSyncClient();
   if(!await client.isReportCardsReady())throw new Error("Les bulletins ne sont pas encore synchronisés sur cet appareil.");
   const rows=await client.localReportCards();
-  return rows.map((row:LocalReportCard)=>({id:row.reportCard.id,period:row.reportCard.period,status:row.reportCard.status,issuedAt:row.reportCard.issuedAt,snapshot:row.reportCard.snapshot as Card["snapshot"]}));
+  return rows.map((row:LocalReportCard)=>({id:row.reportCard.id,period:row.reportCard.period,status:row.reportCard.status,issuedAt:row.reportCard.issuedAt,academicYearId:row.reportCard.academicYearId,snapshot:row.reportCard.snapshot as Card["snapshot"]}));
  },[getSyncClient]);
  useEffect(()=>{
   const loadBase=async()=>{
@@ -42,15 +42,16 @@ export function ReportCardsManager(){
     setYears(y);setClasses(catalog.classes.map(x=>({...x,academicYearName:y.find(v=>v.id===x.academicYearId)?.name??""})));
    }catch(e){setError(e instanceof Error?e.message:"Chargement impossible.");}
   };
+  setOnline(navigator.onLine);
   const onlineChanged=()=>{setOnline(navigator.onLine);if(navigator.onLine)void loadBase();};
   window.addEventListener("online",onlineChanged);window.addEventListener("offline",onlineChanged);void loadBase();
   return()=>{window.removeEventListener("online",onlineChanged);window.removeEventListener("offline",onlineChanged);};
  },[getSyncClient]);
  const filtered=useMemo(()=>classes.filter(x=>x.academicYearId===yearId),[classes,yearId]);
  async function load(){setBusy(true);setError("");setNotice("");try{
-  if(!navigator.onLine){setStudents([]);const local=await localCards();setCards(local.filter(card=>card.period===period&&((card.snapshot.schoolClass as {id?:string}|undefined)?.id===classId)&&((card.snapshot.student as {id?:string}|undefined)?.id||true)));setNotice("Consultation hors ligne : bulletins émis uniquement. L’émission et la prévisualisation nécessitent une connexion.");return;}
+  if(!navigator.onLine){setStudents([]);const local=await localCards();setCards(local.filter(card=>card.period===period&&card.academicYearId===yearId&&((card.snapshot.schoolClass as {id?:string}|undefined)?.id===classId)));setNotice("Consultation hors ligne : bulletins émis uniquement. L’émission et la prévisualisation nécessitent une connexion.");return;}
   const q=new URLSearchParams({classId,academicYearId:yearId,period});const d=await api("/api/school/report-cards?"+q);setStudents(d.students||[]);const h=await api("/api/school/report-cards?history=1&"+q);setCards(h.reportCards||[]);
- }catch(e){if(e instanceof TypeError){try{setStudents([]);const local=await localCards();setCards(local.filter(card=>card.period===period&&((card.snapshot.schoolClass as {id?:string}|undefined)?.id===classId)));setNotice("Serveur inaccessible : affichage des bulletins déjà synchronisés.");}catch(localError){setError(localError instanceof Error?localError.message:"Chargement hors ligne impossible.");}}else setError(e instanceof Error?e.message:"Chargement impossible.");}finally{setBusy(false);}}
+ }catch(e){if(e instanceof TypeError){try{setStudents([]);const local=await localCards();setCards(local.filter(card=>card.period===period&&card.academicYearId===yearId&&((card.snapshot.schoolClass as {id?:string}|undefined)?.id===classId)));setNotice("Serveur inaccessible : affichage des bulletins déjà synchronisés.");}catch(localError){setError(localError instanceof Error?localError.message:"Chargement hors ligne impossible.");}}else setError(e instanceof Error?e.message:"Chargement impossible.");}finally{setBusy(false);}}
  async function issue(){if(!navigator.onLine){setError("L’émission des bulletins est réservée au mode en ligne.");return;}if(!window.confirm("Émettre définitivement les bulletins des élèves disposant de notes publiées pour cette période ? Les bulletins émis ne pourront pas être modifiés ni supprimés."))return;setBusy(true);setError("");setNotice("");try{const d=await api("/api/school/report-cards",{method:"POST",body:JSON.stringify({classId,academicYearId:yearId,period,comment})});await load();setNotice(d.issued+" bulletin(s) émis.");}catch(e){setError(e instanceof Error?e.message:"Émission impossible.");}finally{setBusy(false);}}
  return <main className="page-shell"><header className="page-heading"><div><span className="eyebrow">SCOLARITÉ</span><h1>Bulletins scolaires</h1><p>Prévisualisez les résultats publiés, émettez les bulletins officiels et consultez les instantanés synchronisés hors ligne.</p></div></header>
  <section className="panel" style={{padding:22,marginBottom:20}}><div className="panel-head"><div><h3>Paramètres du bulletin</h3><p>Seules les évaluations publiées sont prises en compte.</p></div></div><div className="report-filters">
