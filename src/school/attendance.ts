@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
 import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
@@ -129,6 +129,35 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
         VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid, 'attendance.record', 'AttendanceRecord', ${inserted[0].id}, ${JSON.stringify({ date: body.date, status: record.status, reason: record.reason?.trim() || null })}::jsonb)`;
     }
   }
+  const sheetRows = await tx.$queryRaw<Array<{ id:string; schoolClassId:string; attendanceDate:string; syncVersion:number; createdAt:Date|string; updatedAt:Date|string; records:unknown }>>`
+    SELECT sheet."id", sheet."schoolClassId", sheet."attendanceDate"::text AS "attendanceDate",
+      sheet."syncVersion", sheet."createdAt", sheet."updatedAt",
+      COALESCE(jsonb_agg(jsonb_build_object('enrollmentId', record."enrollmentId",
+        'status', record."status"::text, 'reason', record."reason") ORDER BY record."enrollmentId")
+        FILTER (WHERE record."id" IS NOT NULL), '[]'::jsonb) AS "records"
+    FROM public."AttendanceSheet" sheet
+    LEFT JOIN public."AttendanceRecord" record
+      ON record."organizationId" = sheet."organizationId" AND record."sheetId" = sheet."id"
+    WHERE sheet."organizationId" = ${context.organizationId}::uuid AND sheet."id" = ${sheetId}::uuid
+    GROUP BY sheet."id"`;
+  if(sheetRows.length!==1)throw new Error("Attendance sheet journal source is missing.");
+  const sheet=sheetRows[0];
+  const metadata={attendanceSheet:{id:sheet.id,schoolClassId:sheet.schoolClassId,attendanceDate:sheet.attendanceDate,
+    syncVersion:sheet.syncVersion,createdAt:new Date(sheet.createdAt).toISOString(),updatedAt:new Date(sheet.updatedAt).toISOString(),
+    records:sheet.records}};
+  const syncOperationId=randomUUID();
+  const idempotencyKey=randomUUID();
+  const payloadHash=createHash("sha256").update(JSON.stringify(metadata)).digest("hex");
+  await tx.$queryRaw`
+    INSERT INTO public."SyncOperation"
+      ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","receivedAt","completedAt")
+    VALUES (${syncOperationId}::uuid,${context.organizationId}::uuid,NULL,${idempotencyKey},${payloadHash},
+      'PUSH'::"SyncOperationType",'COMPLETED'::"SyncOperationStatus",now(),now())`;
+  await tx.$queryRaw`
+    INSERT INTO public."SyncChange"
+      ("id","organizationId","operationId","entityType","entityId","changeVersion","metadata","createdAt")
+    VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${syncOperationId}::uuid,
+      'attendance_sheet',${sheetId},${sheet.syncVersion},${JSON.stringify(metadata)}::jsonb,now())`;
   return json(200, { saved: body.records.length, corrected: correction, date: body.date });
 }
 const create: TenantRoute = (request, context, tx) => save(request, context, tx, false);
