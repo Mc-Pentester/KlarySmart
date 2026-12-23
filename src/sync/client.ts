@@ -1065,6 +1065,10 @@ export class PwaSyncClient {
       await this.store.beginReportCardSnapshot!();
       state=await this.store.state();
     }
+    if(staged&&state?.reportCardsSnapshotInProgress&&state.reportCardsSnapshotPageCursor===null&&state.reportCardsSnapshotPullCursor) {
+      await this.store.commitReportCardSnapshot!();
+      return;
+    }
     let pageCursor=staged?(state?.reportCardsSnapshotPageCursor??null):null;
     const collected:LocalReportCard[]=[];
     let pages=0;
