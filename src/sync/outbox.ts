@@ -227,6 +227,9 @@ export class IndexedDbSyncQueueStore implements SyncQueueStore {
           : db.createObjectStore(STORE_NAME, { keyPath: "id" });
         if (!store.indexNames.contains("idempotencyKey")) store.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
         if (!store.indexNames.contains("aggregateSequence")) store.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
+        for (const name of ["students","campuses","academic-years","school-catalog","enrollments","attendance-sheets","sync-meta"]) {
+          if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: "id" });
+        }
         if (oldVersion < 3) {
           const cursorRequest = store.openCursor();
           cursorRequest.onsuccess = () => {
