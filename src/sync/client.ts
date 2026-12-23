@@ -952,7 +952,9 @@ export class PwaSyncClient {
     if(current.assessment.status!=="DRAFT")throw new Error("ASSESSMENT_ALREADY_PUBLISHED");
     if(current.syncState==="CONFLICT")throw new Error("ASSESSMENT_CONFLICT_REQUIRES_RESOLUTION");
     if(!Array.isArray(grades)||grades.length<1||grades.length>500)throw new Error("INVALID_ASSESSMENT_GRADE_SET");
-    const roster=(await this.store.enrollments()).filter(row=>row.schoolClassId===current.assessment.schoolClassId&&row.academicYearId===current.assessment.academicYearId&&row.status==="ACTIVE"&&row.syncState!=="CONFLICT").map(row=>row.id).sort();
+    const classEnrollments=(await this.store.enrollments()).filter(row=>row.schoolClassId===current.assessment.schoolClassId&&row.academicYearId===current.assessment.academicYearId&&row.status==="ACTIVE");
+    if(classEnrollments.some(row=>row.syncState!=="SYNCED"))throw new Error("ASSESSMENT_ROSTER_NOT_SYNCED");
+    const roster=classEnrollments.map(row=>row.id).sort();
     const submitted=grades.map(row=>row.enrollmentId).sort();
     if(roster.length!==submitted.length||roster.some((id,index)=>id!==submitted[index])||new Set(submitted).size!==submitted.length)
       throw new Error("ASSESSMENT_ROSTER_MISMATCH");
