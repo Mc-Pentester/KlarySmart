@@ -244,22 +244,24 @@ type SnapshotSchoolClassRow = { id: string; academicYearId: string; campusId: st
 type SnapshotSubjectRow = { id: string; code: string; name: string; syncVersion: number; createdAt: Date | string; updatedAt: Date | string };
 type SnapshotClassSubjectRow = { schoolClassId: string; academicYearId: string; subjectId: string; syncVersion: number; createdAt: Date | string; updatedAt: Date | string };
 type SnapshotEnrollmentRow = { id: string; studentId: string; academicYearId: string; schoolClassId: string; status: string; syncVersion: number; enrolledAt: Date | string; withdrawnAt: Date | string | null; createdAt: Date | string; updatedAt: Date | string };
+type SnapshotAttendanceSheetRow = { id: string; schoolClassId: string; attendanceDate: Date | string; syncVersion: number; createdAt: Date | string; updatedAt: Date | string; records: unknown };
 
 const snapshotRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
   const body = await readBody(request);
   if (!body || typeof body !== "object" || Array.isArray(body) ||
-      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly"].includes(key)) ||
+      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly"].includes(key)) ||
       typeof (body as Record<string, unknown>).deviceId !== "string" ||
       !UUID.test((body as Record<string, unknown>).deviceId as string) ||
-      ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true) || ((body as Record<string, unknown>).catalogOnly !== undefined && (body as Record<string, unknown>).catalogOnly !== true) || ((body as Record<string, unknown>).enrollmentsOnly !== undefined && (body as Record<string, unknown>).enrollmentsOnly !== true) || [((body as Record<string, unknown>).academicYearsOnly === true),((body as Record<string, unknown>).catalogOnly === true),((body as Record<string, unknown>).enrollmentsOnly === true)].filter(Boolean).length > 1) {
+      ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true) || ((body as Record<string, unknown>).catalogOnly !== undefined && (body as Record<string, unknown>).catalogOnly !== true) || ((body as Record<string, unknown>).enrollmentsOnly !== undefined && (body as Record<string, unknown>).enrollmentsOnly !== true) || ((body as Record<string, unknown>).attendanceOnly !== undefined && (body as Record<string, unknown>).attendanceOnly !== true) || [((body as Record<string, unknown>).academicYearsOnly === true),((body as Record<string, unknown>).catalogOnly === true),((body as Record<string, unknown>).enrollmentsOnly === true),((body as Record<string, unknown>).attendanceOnly === true)].filter(Boolean).length > 1) {
     return json(400, { error: "Requête de snapshot invalide." });
   }
   const deviceId = (body as { deviceId: string }).deviceId;
   const academicYearsOnly = (body as { academicYearsOnly?: boolean }).academicYearsOnly === true;
   const catalogOnly = (body as { catalogOnly?: boolean }).catalogOnly === true;
   const enrollmentsOnly = (body as { enrollmentsOnly?: boolean }).enrollmentsOnly === true;
+  const attendanceOnly = (body as { attendanceOnly?: boolean }).attendanceOnly === true;
   const devices = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM public."Device"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
@@ -275,7 +277,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   const highWater = await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
     SELECT public.lock_sync_journal_state(${context.organizationId}::uuid) AS "sequence"
   `;
-  const students = academicYearsOnly || catalogOnly || enrollmentsOnly ? [] : await tx.$queryRaw<SnapshotStudentRow[]>`
+  const students = academicYearsOnly || catalogOnly || enrollmentsOnly || attendanceOnly ? [] : await tx.$queryRaw<SnapshotStudentRow[]>`
     SELECT "id", "studentCode", "firstName", "lastName", "dateOfBirth", "campusId",
       "status"::text AS "status", "syncVersion"
     FROM public."Student"
@@ -283,7 +285,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   `;
-  const canReadCampus = !academicYearsOnly && !catalogOnly && !enrollmentsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
+  const canReadCampus = !academicYearsOnly && !catalogOnly && !enrollmentsOnly && !attendanceOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
   const campuses = canReadCampus ? await tx.$queryRaw<SnapshotCampusRow[]>`
     SELECT "id", "name", "code", "syncVersion", "createdAt", "updatedAt"
     FROM public."Campus"
@@ -291,7 +293,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   ` : [];
-  const academicYears = !catalogOnly && !enrollmentsOnly && canReadAcademicYear ? await tx.$queryRaw<SnapshotAcademicYearRow[]>`
+  const academicYears = !catalogOnly && !enrollmentsOnly && !attendanceOnly && canReadAcademicYear ? await tx.$queryRaw<SnapshotAcademicYearRow[]>`
     SELECT "id", "name", "startsOn", "endsOn", "status"::text AS "status", "syncVersion", "createdAt", "updatedAt"
     FROM public."AcademicYear"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL
@@ -300,22 +302,24 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   ` : [];
   const canReadClasses = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
   const canReadSubjects = !academicYearsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
-  const classes = !enrollmentsOnly && canReadClasses ? await tx.$queryRaw<SnapshotSchoolClassRow[]>`
+  const classes = !enrollmentsOnly && !attendanceOnly && canReadClasses ? await tx.$queryRaw<SnapshotSchoolClassRow[]>`
     SELECT "id","academicYearId","campusId","name","code","educationStage","gradeLevel","capacity","syncVersion","createdAt","updatedAt"
     FROM public."SchoolClass" WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL ORDER BY "id" ASC LIMIT 5001
   ` : [];
-  const subjects = !enrollmentsOnly && canReadSubjects ? await tx.$queryRaw<SnapshotSubjectRow[]>`
+  const subjects = !enrollmentsOnly && !attendanceOnly && canReadSubjects ? await tx.$queryRaw<SnapshotSubjectRow[]>`
     SELECT "id","code","name","syncVersion","createdAt","updatedAt" FROM public."Subject"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL ORDER BY "id" ASC LIMIT 5001
   ` : [];
-  const classSubjects = !enrollmentsOnly && canReadClasses && canReadSubjects && canReadAcademicYear ? await tx.$queryRaw<SnapshotClassSubjectRow[]>`
+  const classSubjects = !enrollmentsOnly && !attendanceOnly && canReadClasses && canReadSubjects && canReadAcademicYear ? await tx.$queryRaw<SnapshotClassSubjectRow[]>`
     SELECT "schoolClassId","academicYearId","subjectId","syncVersion","createdAt","updatedAt" FROM public."ClassSubject"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL ORDER BY "schoolClassId","academicYearId","subjectId" LIMIT 5001
   ` : [];
   const canReadEnrollments = !academicYearsOnly && !catalogOnly
     && await hasTenantPermission(tx, context.organizationId, context.membershipId, "enrollment.read")
     && canReadClasses && canReadAcademicYear;
-  const enrollments = canReadEnrollments ? await tx.$queryRaw<SnapshotEnrollmentRow[]>`
+  const canReadAttendance = await hasTenantPermission(tx, context.organizationId, context.membershipId, "attendance.read") && canReadEnrollments;
+  if (attendanceOnly && !canReadAttendance) return json(403, { error: "Permission de lecture des présences et des inscriptions requise." });
+  const enrollments = canReadEnrollments && !attendanceOnly ? await tx.$queryRaw<SnapshotEnrollmentRow[]>`
     SELECT "id","studentId","academicYearId","schoolClassId","status"::text AS "status","syncVersion",
       "enrolledAt","withdrawnAt","createdAt","updatedAt"
     FROM public."StudentEnrollment"
@@ -323,7 +327,21 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   ` : [];
-  if (students.length > 5000 || campuses.length > 5000 || academicYears.length > 5000 || classes.length > 5000 || subjects.length > 5000 || classSubjects.length > 5000 || enrollments.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
+  const attendanceSheets = canReadAttendance && !academicYearsOnly && !catalogOnly && !enrollmentsOnly ? await tx.$queryRaw<SnapshotAttendanceSheetRow[]>`
+    SELECT sheet."id", sheet."schoolClassId", sheet."attendanceDate"::text AS "attendanceDate",
+      sheet."syncVersion", sheet."createdAt", sheet."updatedAt",
+      COALESCE(jsonb_agg(jsonb_build_object('enrollmentId', record."enrollmentId",
+        'status', record."status"::text, 'reason', record."reason") ORDER BY record."enrollmentId")
+        FILTER (WHERE record."id" IS NOT NULL), '[]'::jsonb) AS "records"
+    FROM public."AttendanceSheet" sheet
+    LEFT JOIN public."AttendanceRecord" record
+      ON record."organizationId" = sheet."organizationId" AND record."sheetId" = sheet."id"
+    WHERE sheet."organizationId" = ${context.organizationId}::uuid
+    GROUP BY sheet."id"
+    ORDER BY sheet."attendanceDate" DESC, sheet."id" ASC
+    LIMIT 5001
+  ` : [];
+  if (students.length > 5000 || campuses.length > 5000 || academicYears.length > 5000 || classes.length > 5000 || subjects.length > 5000 || classSubjects.length > 5000 || enrollments.length > 5000 || attendanceSheets.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
   await tx.$executeRaw!`
     UPDATE public."Device" SET "lastSeenAt" = now()
     WHERE "organizationId" = ${context.organizationId}::uuid AND "membershipId" = ${context.membershipId}::uuid
@@ -331,7 +349,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   `;
   const cursor = signCursor({ v: 2, organizationId: context.organizationId, deviceId, sequence: String(highWater[0]?.sequence ?? 0) }, secret);
   const catalogComplete = canReadClasses && canReadSubjects && canReadAcademicYear;
-  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, enrollments, enrollmentsComplete: canReadEnrollments, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, enrollmentsOnly, catalogComplete });
+  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, enrollments, attendanceSheets, enrollmentsComplete: canReadEnrollments, attendanceReadable: canReadAttendance, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, enrollmentsOnly, attendanceOnly, catalogComplete });
 };
 
 export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
