@@ -12,6 +12,7 @@ function fixture(rosterIds: string[] = [enrollmentId]) {
   const tx: TenantTransaction = { $queryRaw: async <T>(strings: TemplateStringsArray, ...params: unknown[]): Promise<T> => {
     const query = strings.join("?"); queries.push(query); values.push(params);
     if (query.includes("set_config")) return [] as T;
+    if (query.includes('INSERT INTO public."AttendanceSheet"') || query.includes('UPDATE public."AttendanceSheet"')) return [{ id: "e0000000-0000-4000-8000-000000000001" }] as T;
     if (query.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
     if (query.includes('FROM public."MembershipRole"')) return [{ grantedCount: 1 }] as T;
     if (query.includes('FROM public."SchoolClass" cl')) return [{ id: classId, academicYearId: "60000000-0000-4000-8000-000000000001", startsOn: "2026-09-01", endsOn: "2027-06-30" }] as T;
