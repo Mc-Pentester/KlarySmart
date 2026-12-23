@@ -42,7 +42,7 @@ export interface LocalReportCard { reportCard: { id:string; enrollmentId:string;
 interface ClientState {
   deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean;
   awaiting?: Array<{ aggregateId: string; version: number }>;
-  attendanceInitialized?: boolean; attendanceReadable?: boolean; assessmentInitialized?: boolean; assessmentReadable?: boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean; reportCardsSnapshotInProgress?:boolean; reportCardsSnapshotPageCursor?:string|null; reportCardsSnapshotPullCursor?:string|null;
+  attendanceInitialized?: boolean; attendanceReadable?: boolean; assessmentInitialized?: boolean; assessmentReadable?: boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean; reportCardsSnapshotInProgress?:boolean; reportCardsSnapshotPageCursor?:string|null; reportCardsSnapshotHighWaterCursor?:string|null;
 }
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 interface StoredCampus { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
@@ -70,7 +70,7 @@ export interface SyncClientStore {
   reportCards?():Promise<LocalReportCard[]>;
   applyReportCardSnapshot?(cards:LocalReportCard[],complete:boolean,readable?:boolean):Promise<void>;
   beginReportCardSnapshot?():Promise<void>;
-  appendReportCardSnapshotPage?(cards:LocalReportCard[],nextPageCursor:string|null,pullCursor:string):Promise<void>;
+  appendReportCardSnapshotPage?(cards:LocalReportCard[],nextPageCursor:string|null,snapshotCursor:string):Promise<void>;
   commitReportCardSnapshot?():Promise<void>;
   upsertEnrollment(enrollment:LocalEnrollment):Promise<void>;
   setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
@@ -712,7 +712,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       if(!readable)tx.objectStore("report-card-staging").clear();
       for(const row of encrypted)store.put(row);
       const meta=tx.objectStore("sync-meta"),get=meta.get("state");
-      get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),reportCardsInitialized:complete,reportCardsReadable:readable,reportCardsSnapshotInProgress:readable?get.result?.value?.reportCardsSnapshotInProgress:false,reportCardsSnapshotPageCursor:readable?get.result?.value?.reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:readable?get.result?.value?.reportCardsSnapshotPullCursor:null}});
+      get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),reportCardsInitialized:complete,reportCardsReadable:readable,reportCardsSnapshotInProgress:readable?get.result?.value?.reportCardsSnapshotInProgress:false,reportCardsSnapshotPageCursor:readable?get.result?.value?.reportCardsSnapshotPageCursor:null,reportCardsSnapshotHighWaterCursor:readable?get.result?.value?.reportCardsSnapshotHighWaterCursor:null}});
       tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
     });
   }
@@ -723,12 +723,12 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       const tx=db.transaction(["report-card-staging","sync-meta"],"readwrite");
       tx.objectStore("report-card-staging").clear();
       const meta=tx.objectStore("sync-meta"),get=meta.get("state");
-      get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),reportCardsSnapshotInProgress:true,reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:null}});
+      get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),reportCardsSnapshotInProgress:true,reportCardsSnapshotPageCursor:null,reportCardsSnapshotHighWaterCursor:null}});
       tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
     });
   }
-  async appendReportCardSnapshotPage(cards:LocalReportCard[],nextPageCursor:string|null,pullCursor:string):Promise<void> {
-    if(cards.length>200||cards.some(card=>!normalizeReportCard(card))||typeof pullCursor!=="string"||!pullCursor)
+  async appendReportCardSnapshotPage(cards:LocalReportCard[],nextPageCursor:string|null,snapshotCursor:string):Promise<void> {
+    if(cards.length>200||cards.some(card=>!normalizeReportCard(card))||typeof snapshotCursor!=="string"||!snapshotCursor)
       throw new Error("Page de snapshot des bulletins invalide.");
     const encrypted:StoredReportCard[]=await Promise.all(cards.map(async value=>{
       const normalized=normalizeReportCard(value)!;const context=contextForReportCard(normalized);
@@ -743,9 +743,9 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       const meta=tx.objectStore("sync-meta"),get=meta.get("state");
       get.onsuccess=()=>{
         const state=(get.result?.value??{}) as ClientState;
-        if(state.reportCardsSnapshotPullCursor&&state.reportCardsSnapshotPullCursor!==pullCursor){tx.abort();return;}
+        if(state.reportCardsSnapshotHighWaterCursor&&state.reportCardsSnapshotHighWaterCursor!==snapshotCursor){tx.abort();return;}
         meta.put({id:"state",value:{...state,reportCardsSnapshotInProgress:true,
-          reportCardsSnapshotPageCursor:nextPageCursor,reportCardsSnapshotPullCursor:pullCursor}});
+          reportCardsSnapshotPageCursor:nextPageCursor,reportCardsSnapshotHighWaterCursor:snapshotCursor}});
       };
       tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??new Error("Écriture du staging des bulletins interrompue."));
     });
@@ -767,11 +767,11 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         const stateRequest=meta.get("state");
         stateRequest.onsuccess=()=>{
           const state=(stateRequest.result?.value??{}) as ClientState;
-          if(!state.reportCardsSnapshotInProgress||!state.reportCardsSnapshotPullCursor){tx.abort();return;}
+          if(!state.reportCardsSnapshotInProgress||!state.reportCardsSnapshotHighWaterCursor){tx.abort();return;}
           staging.clear();
-          meta.put({id:"state",value:{...state,cursor:state.reportCardsSnapshotPullCursor,
+          meta.put({id:"state",value:{...state,
             reportCardsInitialized:true,reportCardsReadable:true,reportCardsSnapshotInProgress:false,
-            reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:null}});
+            reportCardsSnapshotPageCursor:null,reportCardsSnapshotHighWaterCursor:null}});
         };
       };
       tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??new Error("Promotion du snapshot des bulletins interrompue."));
@@ -1065,7 +1065,7 @@ export class PwaSyncClient {
       await this.store.beginReportCardSnapshot!();
       state=await this.store.state();
     }
-    if(staged&&state?.reportCardsSnapshotInProgress&&state.reportCardsSnapshotPageCursor===null&&state.reportCardsSnapshotPullCursor) {
+    if(staged&&state?.reportCardsSnapshotInProgress&&state.reportCardsSnapshotPageCursor===null&&state.reportCardsSnapshotHighWaterCursor) {
       await this.store.commitReportCardSnapshot!();
       return;
     }
@@ -1103,7 +1103,7 @@ export class PwaSyncClient {
         else {
           await this.store.applyReportCardSnapshot?.(collected,true,true);
           const latest=await this.store.state();
-          if(latest)await this.store.saveState({...latest,cursor:page.reportCardsSnapshotCursor,reportCardsInitialized:true,reportCardsReadable:true});
+          if(latest)await this.store.saveState({...latest,reportCardsInitialized:true,reportCardsReadable:true});
         }
         return;
       }
