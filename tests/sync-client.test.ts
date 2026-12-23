@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { clearRememberedSyncScope, mergeEnrollmentSnapshotRows, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type LocalSchoolClass, type LocalSubject, type LocalClassSubject, type LocalEnrollment, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { clearRememberedSyncScope, mergeEnrollmentSnapshotRows, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type LocalSchoolClass, type LocalSubject, type LocalClassSubject, type LocalEnrollment, type LocalAssessment, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 import { studentIdentificationCode } from "../src/sync/student-code.js";
 
 const student: LocalStudent = { id: "60000000-0000-4000-8000-000000000001", studentCode: studentIdentificationCode("60000000-0000-4000-8000-000000000001"),
   firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 };
 class MemoryStore implements SyncClientStore {
-  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
+  value: { deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean; assessmentInitialized?:boolean; assessmentReadable?:boolean; attendanceInitialized?:boolean; attendanceReadable?:boolean; awaiting?: Array<{aggregateId:string;version:number}> } | null = null;
   records = new Map<string, LocalStudent>();
   campusRecords = new Map<string, LocalCampus>();
   academicYearRecords = new Map<string, LocalAcademicYear>();
@@ -15,12 +15,17 @@ class MemoryStore implements SyncClientStore {
   subjectRecords = new Map<string, LocalSubject>();
   classSubjectRecords = new Map<string, LocalClassSubject>();
   enrollmentRecords = new Map<string, LocalEnrollment>();
-  async state() { return this.value; }
+  assessmentRecords = new Map<string, LocalAssessment>();
+  async state() { if(this.value?.initialized&&this.value.assessmentInitialized===undefined)this.value={...this.value,assessmentInitialized:true,assessmentReadable:false}; return this.value; }
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
   async students() { return [...this.records.values()]; }
   async campuses() { return [...this.campusRecords.values()]; }
   async academicYears() { return [...this.academicYearRecords.values()]; }
   async enrollments() { return [...this.enrollmentRecords.values()]; }
+  async assessments() { return [...this.assessmentRecords.values()]; }
+  async upsertAssessment(row:LocalAssessment) { this.assessmentRecords.set(row.assessment.id,row); }
+  async setAssessmentSyncState(id:string,syncState:"SYNCED"|"CONFLICT") { const row=this.assessmentRecords.get(id);if(row)this.assessmentRecords.set(id,{...row,syncState}); }
+  async applyAssessmentSnapshot(rows:LocalAssessment[],complete:boolean,readable=true,excludedIds:readonly string[]=[]) { const merged=new Map<string,LocalAssessment>();for(const row of rows)merged.set(row.assessment.id,{...row,syncState:"SYNCED"});if(complete&&readable)for(const row of this.assessmentRecords.values())if(!excludedIds.includes(row.assessment.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const server=merged.get(row.assessment.id);if(!server||row.assessment.syncVersion>server.assessment.syncVersion)merged.set(row.assessment.id,row);}this.assessmentRecords=merged;this.value={...this.value!,assessmentInitialized:complete,assessmentReadable:readable}; }
   async upsertEnrollment(row:LocalEnrollment) { this.enrollmentRecords.set(row.id,row); }
   async setEnrollmentSyncState(id:string,syncState:"SYNCED"|"CONFLICT") { const row=this.enrollmentRecords.get(id); if(row)this.enrollmentRecords.set(id,{...row,syncState}); }
   async applyEnrollmentSnapshot(rows:LocalEnrollment[],complete:boolean,excludedIds:readonly string[] = []) { this.enrollmentRecords=new Map(mergeEnrollmentSnapshotRows(rows,[...this.enrollmentRecords.values()],complete,excludedIds).map(row=>[row.id,row])); this.value={...this.value!,enrollmentsInitialized:complete}; }
@@ -35,7 +40,7 @@ class MemoryStore implements SyncClientStore {
     this.academicYearRecords = new Map(academicYears.map(row => [row.id, row]));
     this.classRecords = new Map(classes.map(row => [row.id,row])); this.subjectRecords = new Map(subjects.map(row => [row.id,row])); this.classSubjectRecords = new Map(classSubjects.map(row => [[row.schoolClassId,row.academicYearId,row.subjectId].join(":"),row]));
     this.enrollmentRecords = new Map(enrollments.map(row => [row.id,{...row,syncState:"SYNCED"}]));
-    this.value = { ...this.value!, cursor, initialized: true, academicYearsInitialized: true, catalogInitialized:catalogComplete };
+    this.value = { ...this.value!, cursor, initialized: true, academicYearsInitialized: true, catalogInitialized:catalogComplete,assessmentInitialized:true,assessmentReadable:false };
   }
   async applyAcademicYearSnapshot(years: LocalAcademicYear[]) {
     this.academicYearRecords = new Map(years.map(row => [row.id, row]));
@@ -46,6 +51,11 @@ class MemoryStore implements SyncClientStore {
       if (change.entityType === "school_class") { if(change.data.tombstone)this.classRecords.delete(change.entityId); else if(change.data.schoolClass)this.classRecords.set(change.entityId,change.data.schoolClass); else throw new Error("Invalid class change");
       } else if (change.entityType === "subject") { if(change.data.tombstone)this.subjectRecords.delete(change.entityId); else if(change.data.subject)this.subjectRecords.set(change.entityId,change.data.subject); else throw new Error("Invalid subject change");
       } else if (change.entityType === "class_subject") { const key=change.entityId; if(change.data.tombstone)this.classSubjectRecords.delete(key); else if(change.data.classSubject)this.classSubjectRecords.set(key,change.data.classSubject); else throw new Error("Invalid class subject change");
+      } else if (change.entityType === "assessment") {
+        const current=this.assessmentRecords.get(change.entityId);
+        if(current&&current.assessment.syncVersion>change.changeVersion)continue;
+        if(change.data.assessment)this.assessmentRecords.set(change.entityId,{...change.data.assessment,syncState:"SYNCED"});
+        else throw new Error("Invalid assessment change");
       } else if (change.entityType === "student_enrollment") {
         const current = this.enrollmentRecords.get(change.entityId);
         if (current && current.syncVersion > change.changeVersion) continue;
@@ -811,4 +821,70 @@ nodeTest("existing initialized clients refresh only academic years without reset
   assert.deepEqual(await client.localStudents(), [student]);
   assert.equal(store.value?.cursor, "after-existing-cursor");
   assert.equal(store.value?.academicYearsInitialized, true);
+});
+
+nodeTest("offline assessment grade edits are validated and queued as versioned aggregate operations", async () => {
+  const store=new MemoryStore();
+  const assessmentId="61000000-0000-4000-8000-000000000001";
+  const enrollmentId="53000000-0000-4000-8000-000000000001";
+  store.value={deviceKey:"device-key",deviceId:"70000000-0000-4000-8000-000000000001",cursor:"cursor",initialized:true,
+    academicYearsInitialized:true,catalogInitialized:true,enrollmentsInitialized:true,assessmentInitialized:true,assessmentReadable:true};
+  store.enrollmentRecords.set(enrollmentId,{id:enrollmentId,studentId:student.id,academicYearId:"50000000-0000-4000-8000-000000000001",
+    schoolClassId:"51000000-0000-4000-8000-000000000001",status:"ACTIVE",syncVersion:1,enrolledAt:"2026-08-01T00:00:00.000Z",
+    withdrawnAt:null,createdAt:"2026-08-01T00:00:00.000Z",updatedAt:"2026-08-01T00:00:00.000Z",syncState:"SYNCED"});
+  const assessment:LocalAssessment={assessment:{id:assessmentId,schoolClassId:"51000000-0000-4000-8000-000000000001",
+    academicYearId:"50000000-0000-4000-8000-000000000001",subjectId:"52000000-0000-4000-8000-000000000001",
+    title:"Contrôle",assessmentType:"TEST",period:"T1",heldOn:"2026-12-10",maxPoints:"20.00",coefficient:"1.00",
+    status:"DRAFT",publishedAt:null,syncVersion:3,createdAt:"2026-12-01T00:00:00.000Z",updatedAt:"2026-12-10T00:00:00.000Z"},grades:[],syncState:"SYNCED"};
+  store.assessmentRecords.set(assessmentId,assessment);
+  const queue=new EmptyQueue();
+  const client=new PwaSyncClient(store,async()=>response({}),new SyncOutbox(queue),()=>"80000000-0000-4000-8000-000000000001");
+  const updated=await client.enqueueAssessmentGrades(assessmentId,[{enrollmentId,points:18,comment:"Très bien"}]);
+  assert.equal(updated.assessment.syncVersion,4);
+  assert.equal(updated.syncState,"PENDING");
+  assert.equal(queue.rows.length,1);
+  assert.equal(queue.rows[0].aggregateType,"assessment");
+  assert.equal(queue.rows[0].sequence,4);
+  assert.equal(queue.rows[0].baseVersion,3);
+  assert.deepEqual(queue.rows[0].payload,{grades:[{enrollmentId,points:18,comment:"Très bien"}]});
+  store.enrollmentRecords.set(enrollmentId,{...store.enrollmentRecords.get(enrollmentId)!,syncState:"PENDING"});
+  await assert.rejects(()=>client.enqueueAssessmentGrades(assessmentId,[{enrollmentId,points:19}]),/ASSESSMENT_ROSTER_NOT_SYNCED/);
+  store.enrollmentRecords.set(enrollmentId,{...store.enrollmentRecords.get(enrollmentId)!,syncState:"SYNCED"});
+  await assert.rejects(()=>client.enqueueAssessmentGrades(assessmentId,[{enrollmentId,points:21}]),/GRADE|ASSESSMENT/);
+});
+
+nodeTest("PWA sync loads the encrypted assessment snapshot and applies subsequent assessment Pull changes", async () => {
+  const store=new MemoryStore();
+  store.value={deviceKey:"device-key",deviceId:"70000000-0000-4000-8000-000000000001",cursor:"assessment-cursor-0",initialized:true,
+    academicYearsInitialized:true,catalogInitialized:true,enrollmentsInitialized:true,attendanceInitialized:true,attendanceReadable:true,
+    assessmentInitialized:false,assessmentReadable:false};
+  const assessmentId="61000000-0000-4000-8000-000000000002";
+  const enrollmentId="53000000-0000-4000-8000-000000000001";
+  const aggregate:LocalAssessment={assessment:{id:assessmentId,schoolClassId:"51000000-0000-4000-8000-000000000001",
+    academicYearId:"50000000-0000-4000-8000-000000000001",subjectId:"52000000-0000-4000-8000-000000000001",
+    title:"Contrôle",assessmentType:"TEST",period:"T1",heldOn:"2026-12-10",maxPoints:"20.00",coefficient:"1.00",
+    status:"DRAFT",publishedAt:null,syncVersion:1,createdAt:"2026-12-01T00:00:00.000Z",updatedAt:"2026-12-10T00:00:00.000Z"},
+    grades:[{id:"62000000-0000-4000-8000-000000000001",enrollmentId,points:"15.00",comment:null,syncVersion:1,updatedAt:"2026-12-10T00:00:00.000Z"}]};
+  const changed:LocalAssessment={...aggregate,assessment:{...aggregate.assessment,syncVersion:2,updatedAt:"2026-12-11T00:00:00.000Z"},
+    grades:[{...aggregate.grades[0],points:"18.00",syncVersion:2,updatedAt:"2026-12-11T00:00:00.000Z"}]};
+  const fetcher=async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const url=String(input);
+    if(url.endsWith("/snapshot"))return response({assessments:[aggregate],assessmentsReadable:true,assessmentsOnly:true});
+    if(url.endsWith("/pull")){
+      const body=JSON.parse(String(init?.body)) as Record<string,unknown>;
+      assert.equal(body.assessmentGrades,true);
+      return response({changes:[{entityType:"assessment",entityId:assessmentId,changeVersion:2,data:{assessment:changed}}],
+        nextCursor:"assessment-cursor-2",hasMore:false,assessmentsReadable:true});
+    }
+    throw new Error("Unexpected endpoint: "+url);
+  };
+  const client=new PwaSyncClient(store,fetcher,new SyncOutbox(new EmptyQueue()));
+  const summary=await client.syncOnce();
+  assert.equal(summary.pulled,1);
+  assert.equal(store.value?.assessmentInitialized,true);
+  assert.equal(store.value?.assessmentReadable,true);
+  assert.equal((await client.localAssessments())[0].assessment.syncVersion,2);
+  assert.equal((await client.localAssessments())[0].grades[0].points,"18.00");
+  assert.equal((await client.localAssessments())[0].syncState,"SYNCED");
+  assert.equal(store.value?.cursor,"assessment-cursor-2");
 });

@@ -16,6 +16,7 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
   const userId = randomUUID();
   const membershipId = randomUUID();
   const deviceId = randomUUID();
+  const secondDeviceId = randomUUID();
   const roleId = randomUUID();
   const studentId = randomUUID();
   const rollbackStudentId = randomUUID();
@@ -23,6 +24,8 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
   const schoolClassId = randomUUID();
   const enrollmentId = randomUUID();
   const attendanceSheetId = randomUUID();
+  const subjectId = randomUUID();
+  const assessmentId = randomUUID();
   const studentPayload = { studentCode: studentIdentificationCode(studentId), firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null };
   const enqueue = async (operationKind: "CREATE" | "UPDATE" | "DELETE", baseVersion: number, sequence: number, payload: Record<string, unknown>, idempotencyKey = randomUUID(), aggregateId = studentId) => {
     const payloadHash = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
@@ -46,6 +49,17 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     `;
     return idempotencyKey;
   };
+  const enqueueAssessment = async (baseVersion:number,sequence:number,payload:Record<string,unknown>,idempotencyKey=randomUUID(),sourceDeviceId=deviceId) => {
+    const payloadHash=createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+    await admin.$executeRaw`
+      INSERT INTO public."SyncInboxOperation"
+        ("id","organizationId","deviceId","idempotencyKey","aggregateType","aggregateId","sequence","baseVersion","operationKind","payloadHash","payload","status")
+      VALUES (${randomUUID()}::uuid,${organizationId}::uuid,${sourceDeviceId}::uuid,${idempotencyKey},
+        'assessment',${assessmentId}::uuid,${sequence},${baseVersion},'UPDATE',${payloadHash},
+        ${JSON.stringify(payload)}::jsonb,'PENDING'::"SyncOperationStatus")
+    `;
+    return idempotencyKey;
+  };
   const database: TenantDatabase = {
     $transaction: async <T>(callback: (transaction: TenantTransaction) => Promise<T>, options?: { maxWait?: number; timeout?: number; isolationLevel?: "ReadCommitted" | "RepeatableRead" | "Serializable" }) => admin.$transaction(async (transaction) => {
       await transaction.$executeRawUnsafe("SET LOCAL ROLE klarysmart_runtime");
@@ -57,9 +71,10 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     await admin.$executeRaw`INSERT INTO public."User" ("id","email","displayName") VALUES (${userId}::uuid,${"sync-worker-"+organizationId+"@example.invalid"},'Sync Worker Integration')`;
     await admin.$executeRaw`INSERT INTO public."Membership" ("id","organizationId","userId","status") VALUES (${membershipId}::uuid,${organizationId}::uuid,${userId}::uuid,'ACTIVE')`;
     await admin.$executeRaw`INSERT INTO public."Device" ("id","organizationId","membershipId","deviceKey","platform") VALUES (${deviceId}::uuid,${organizationId}::uuid,${membershipId}::uuid,${"sync-worker-"+deviceId},'WEB')`;
+    await admin.$executeRaw`INSERT INTO public."Device" ("id","organizationId","membershipId","deviceKey","platform") VALUES (${secondDeviceId}::uuid,${organizationId}::uuid,${membershipId}::uuid,${"sync-worker-"+secondDeviceId},'WEB')`;
     await admin.$executeRaw`INSERT INTO public."Role" ("id","organizationId","scopeOrganizationId","key","name") VALUES (${roleId}::uuid,${organizationId}::uuid,${organizationId}::uuid,'sync-worker-test','Sync Worker Test')`;
-    const permissions = await admin.$queryRaw<Array<{ id: string; key: string }>>`SELECT "id","key" FROM public."Permission" WHERE "key" IN ('student.create','student.update','student.archive','attendance.create','attendance.update')`;
-    assert.equal(permissions.length, 5, "student and attendance permissions must be seeded");
+    const permissions = await admin.$queryRaw<Array<{ id: string; key: string }>>`SELECT "id","key" FROM public."Permission" WHERE "key" IN ('student.create','student.update','student.archive','attendance.create','attendance.update','grade.create','grade.update')`;
+    assert.equal(permissions.length, 7, "student, attendance and grade permissions must be seeded");
     for (const permission of permissions) await admin.$executeRaw`INSERT INTO public."RolePermission" ("roleId","permissionId") VALUES (${roleId}::uuid,${permission.id}::uuid)`;
     await admin.$executeRaw`INSERT INTO public."MembershipRole" ("organizationId","membershipId","roleId","roleScopeOrganizationId") VALUES (${organizationId}::uuid,${membershipId}::uuid,${roleId}::uuid,${organizationId}::uuid)`;
 
@@ -99,6 +114,73 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
       INSERT INTO public."StudentEnrollment" ("id","organizationId","studentId","academicYearId","schoolClassId","status")
       VALUES (${enrollmentId}::uuid,${organizationId}::uuid,${studentId}::uuid,${academicYearId}::uuid,${schoolClassId}::uuid,'ACTIVE')
     `;
+    await admin.$executeRaw`
+      INSERT INTO public."Subject" ("id","organizationId","code","name","updatedAt")
+      VALUES (${subjectId}::uuid,${organizationId}::uuid,'MATH','Mathématiques',now())
+    `;
+    await admin.$executeRaw`
+      INSERT INTO public."ClassSubject" ("organizationId","schoolClassId","academicYearId","subjectId","syncVersion","updatedAt")
+      VALUES (${organizationId}::uuid,${schoolClassId}::uuid,${academicYearId}::uuid,${subjectId}::uuid,1,now())
+    `;
+    await admin.$executeRaw`
+      INSERT INTO public."Assessment"
+        ("id","organizationId","schoolClassId","academicYearId","subjectId","title","assessmentType","period","heldOn","maxPoints","coefficient","status","createdByUserId","syncVersion","createdAt","updatedAt")
+      VALUES (${assessmentId}::uuid,${organizationId}::uuid,${schoolClassId}::uuid,${academicYearId}::uuid,
+        ${subjectId}::uuid,'Contrôle','TEST','T1','2026-12-10',20,1,'DRAFT'::"AssessmentStatus",
+        ${userId}::uuid,1,now(),now())
+    `;
+    const gradePayload={grades:[{enrollmentId,points:17.5,comment:"Bien"}]};
+    await enqueueAssessment(1,2,gradePayload);
+    assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:1,failed:0});
+    let assessment=await admin.$queryRaw<Array<{syncVersion:number;status:string}>>`
+      SELECT "syncVersion","status"::text AS "status" FROM public."Assessment"
+      WHERE "organizationId"=${organizationId}::uuid AND "id"=${assessmentId}::uuid
+    `;
+    assert.equal(assessment[0]?.syncVersion,2);
+    const firstGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number;comment:string|null}>>`
+      SELECT "points"::text AS "points","syncVersion","comment" FROM public."Grade"
+      WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
+    `;
+    assert.equal(firstGrade[0]?.points,"17.50");
+    assert.equal(firstGrade[0]?.syncVersion,2);
+    assert.equal(firstGrade[0]?.comment,"Bien");
+
+    await enqueueAssessment(2,3,{grades:[{enrollmentId,points:19,comment:"Très bien"}]});
+    assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:1,failed:0});
+    assessment=await admin.$queryRaw<Array<{syncVersion:number;status:string}>>`
+      SELECT "syncVersion","status"::text AS "status" FROM public."Assessment"
+      WHERE "organizationId"=${organizationId}::uuid AND "id"=${assessmentId}::uuid
+    `;
+    assert.equal(assessment[0]?.syncVersion,3);
+    const updatedGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
+      SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
+      WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
+    `;
+    assert.equal(updatedGrade[0]?.points,"19.00");
+    assert.equal(updatedGrade[0]?.syncVersion,3);
+
+    await enqueueAssessment(3,4,{grades:[{enrollmentId,points:16,comment:"Appareil deux"}]},randomUUID(),secondDeviceId);
+    assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:1,failed:0});
+    const secondDeviceGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
+      SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
+      WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
+    `;
+    assert.equal(secondDeviceGrade[0]?.points,"16.00");
+    assert.equal(secondDeviceGrade[0]?.syncVersion,4);
+    assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:0,applied:0,failed:0});
+    const assessmentChanges=await admin.$queryRaw<Array<{metadata:unknown;changeVersion:number}>>`
+      SELECT "metadata","changeVersion" FROM public."SyncChange"
+      WHERE "organizationId"=${organizationId}::uuid AND "entityType"='assessment'
+      ORDER BY "sequence"
+    `;
+    assert.equal(assessmentChanges.length,3);
+    assert.deepEqual(assessmentChanges.map(row=>row.changeVersion),[2,3,4]);
+    const metadata=assessmentChanges[0]?.metadata as {assessment?:Record<string,unknown>;grades?:Array<Record<string,unknown>>};
+    assert.equal(metadata.assessment?.id,assessmentId);
+    assert.equal(metadata.grades?.[0]?.enrollmentId,enrollmentId);
+    assert.equal("firstName" in (metadata.grades?.[0]??{}),false);
+    assert.equal("studentCode" in (metadata.grades?.[0]??{}),false);
+
     const attendancePayload={classId:schoolClassId,attendanceDate:"2026-12-10",
       records:[{enrollmentId,status:"PRESENT",reason:null}]};
     await enqueueAttendance("CREATE",0,1,attendancePayload);
@@ -131,14 +213,15 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     assert.equal(student[0]?.syncVersion, 3);
     assert.ok(student[0]?.deletedAt);
     const changes = await admin.$queryRaw<Array<{ sequence: bigint; metadata: unknown }>>`SELECT "sequence","metadata" FROM public."SyncChange" WHERE "organizationId"=${organizationId}::uuid ORDER BY "sequence"`;
-    assert.deepEqual(changes.map(change => String(change.sequence)), ["1", "2", "3", "4", "5"]);
-    assert.equal((changes[2]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,1);
-    assert.equal((changes[3]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,2);
-    const tombstone = changes[4]?.metadata as { tombstone?: Record<string, unknown> };
+    assert.deepEqual(changes.map(change => String(change.sequence)), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+    assert.equal((changes[5]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,1);
+    assert.equal((changes[6]?.metadata as { attendanceSheet?: { syncVersion:number } }).attendanceSheet?.syncVersion,2);
+    const tombstone = changes[7]?.metadata as { tombstone?: Record<string, unknown> };
     assert.ok(tombstone?.tombstone?.id === studentId);
     assert.equal("firstName" in (tombstone?.tombstone ?? {}), false);
     assert.equal("admissionNumber" in (tombstone?.tombstone ?? {}), false);
   } finally {
+    await admin.$executeRaw`DELETE FROM public."Grade" WHERE "organizationId"=${organizationId}::uuid`;
     await admin.$executeRaw`DELETE FROM public."MembershipRole" WHERE "organizationId"=${organizationId}::uuid`;
     await admin.$executeRaw`DELETE FROM public."RolePermission" WHERE "roleId"=${roleId}::uuid`;
     await admin.$executeRaw`DELETE FROM public."Role" WHERE "id"=${roleId}::uuid`;

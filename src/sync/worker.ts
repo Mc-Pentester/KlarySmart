@@ -3,6 +3,7 @@ import type { TenantDatabase, TenantTransaction } from "../auth/tenant-context.j
 import { studentIdentificationCode } from "./student-code.js";
 import { recordEnrollmentChange, type EnrollmentSyncRow } from "./enrollment-journal.js";
 import { applyAttendanceSheetOperation } from "./attendance-worker.js";
+import { applyAssessmentGradeOperation } from "./assessment-worker.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_BATCH = 25;
@@ -414,7 +415,7 @@ export async function processSyncInboxBatch(
         return "failed" as const;
       }
 
-      if (operation.aggregateType !== "student" && operation.aggregateType !== "student_enrollment" && operation.aggregateType !== "attendance_sheet") {
+      if (operation.aggregateType !== "student" && operation.aggregateType !== "student_enrollment" && operation.aggregateType !== "attendance_sheet" && operation.aggregateType !== "assessment") {
         await fail(tx, operation, "UNSUPPORTED_AGGREGATE_TYPE");
         return "failed" as const;
       }
@@ -431,15 +432,22 @@ export async function processSyncInboxBatch(
         await fail(tx, operation, "INVALID_VERSION_CONTRACT");
         return "failed" as const;
       }
-      if ((operation.aggregateType === "student_enrollment" || operation.aggregateType === "attendance_sheet") && isDelete) {
+      if ((operation.aggregateType === "student_enrollment" || operation.aggregateType === "attendance_sheet" || operation.aggregateType === "assessment") && (isDelete || (operation.aggregateType === "assessment" && isCreate))) {
         await fail(tx, operation, "INVALID_DOMAIN_DELETE_OPERATION_KIND");
         return "failed" as const;
       }
-      const permission = operation.aggregateType === "student"
-        ? (isCreate ? "student.create" : isDelete ? "student.archive" : "student.update")
-        : operation.aggregateType === "student_enrollment"
-          ? (isCreate ? "enrollment.create" : "enrollment.withdraw")
-          : (isCreate ? "attendance.create" : "attendance.update");
+      let permissions: string[];
+      if (operation.aggregateType === "student") {
+        permissions = [isCreate ? "student.create" : isDelete ? "student.archive" : "student.update"];
+      } else if (operation.aggregateType === "student_enrollment") {
+        permissions = [isCreate ? "enrollment.create" : "enrollment.withdraw"];
+      } else if (operation.aggregateType === "attendance_sheet") {
+        permissions = [isCreate ? "attendance.create" : "attendance.update"];
+      } else {
+        // A complete roster save may insert some grades and update others.
+        // Require both permissions so a mixed upsert cannot bypass least privilege.
+        permissions = ["grade.create", "grade.update"];
+      }
       const grants = await tx.$queryRaw<Array<{ grantedCount: number }>>`
         SELECT COUNT(DISTINCT permission."key")::int AS "grantedCount"
         FROM public."MembershipRole" membership_role
@@ -449,10 +457,10 @@ export async function processSyncInboxBatch(
         JOIN public."Permission" permission ON permission."id" = role_permission."permissionId"
         WHERE membership_role."organizationId" = ${organizationId}::uuid
           AND membership_role."membershipId" = ${operation.membershipId}::uuid
-          AND permission."key" = ${permission}
+          AND permission."key" = ANY(${permissions}::text[])
       `;
-      if ((grants[0]?.grantedCount ?? 0) !== 1) {
-        await fail(tx, operation, "STUDENT_PERMISSION_REVOKED");
+      if ((grants[0]?.grantedCount ?? 0) !== permissions.length) {
+        await fail(tx, operation, "SYNC_PERMISSION_REVOKED");
         return "failed" as const;
       }
 
@@ -492,8 +500,14 @@ export async function processSyncInboxBatch(
           idempotencyKey: operation.idempotencyKey,
           payloadHash: operation.payloadHash,
         });
-      } else {
+      } else if (operation.aggregateType === "attendance_sheet") {
         const reason = await applyAttendanceSheetOperation(tx, operation);
+        if (reason) {
+          await fail(tx, operation, reason);
+          return "failed" as const;
+        }
+      } else {
+        const reason = await applyAssessmentGradeOperation(tx, operation);
         if (reason) {
           await fail(tx, operation, reason);
           return "failed" as const;

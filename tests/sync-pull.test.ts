@@ -14,7 +14,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
 const changeId = "80000000-0000-4000-8000-000000000001";
 
-function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; deviceActive?: boolean; secret?: string } = {}) {
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; assessmentAllowed?:boolean; gradeAllowed?:boolean; deviceActive?: boolean; secret?: string } = {}) {
   const queries: string[] = [];
   const executions: string[] = [];
   const values: unknown[][] = [];
@@ -24,12 +24,19 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes("set_config")) return [] as T;
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) {
-        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read"));
-        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : permission === "enrollment.read" ? options.enrollmentAllowed !== false : permission === "attendance.read" ? options.attendanceAllowed !== false : options.campusAllowed !== false }] as T;
+        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read" || value === "assessment.read" || value === "grade.read"));
+        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : permission === "enrollment.read" ? options.enrollmentAllowed !== false : permission === "attendance.read" ? options.attendanceAllowed !== false : permission === "assessment.read" ? options.assessmentAllowed !== false : permission === "grade.read" ? options.gradeAllowed !== false : options.campusAllowed !== false }] as T;
       }
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 1 : 2 }] as T;
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
       if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
+      if (sql.includes('FROM public."Assessment" a')) return [{ aggregate: {
+        assessment: { id: "61000000-0000-4000-8000-000000000001", schoolClassId: "51000000-0000-4000-8000-000000000001",
+          academicYearId: "50000000-0000-4000-8000-000000000001", subjectId: "52000000-0000-4000-8000-000000000001",
+          title: "Contrôle", assessmentType: "TEST", period: "T1", heldOn: "2026-12-10", maxPoints: "20.00",
+          coefficient: "1.00", status: "DRAFT", publishedAt: null, syncVersion: 2,
+          createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }, grades: [] } }] as T;
+
       if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
       if (sql.includes('FROM public."Campus"')) return [{ id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL", syncVersion: 1, createdAt: new Date("2026-12-08T00:00:00.000Z"), updatedAt: new Date("2026-12-08T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AcademicYear"')) return [{ id: "50000000-0000-4000-8000-000000000001", name: "2026-2027", startsOn: new Date("2026-08-01T00:00:00.000Z"), endsOn: new Date("2027-06-30T00:00:00.000Z"), status: "ACTIVE", syncVersion: 2, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-08-01T00:00:00.000Z") }] as T;
@@ -75,7 +82,7 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.ok(query?.includes('change."sequence" > ?::bigint'));
   assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
-  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet')"));
+  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet', 'assessment')"));
   assert.ok(query?.includes('MIN(unsupported."sequence")'),
     "the pull cursor must stop before the first completed event the client cannot apply");
   assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
@@ -404,4 +411,43 @@ test("academic-year-only snapshot requires academic_year.read", async () => {
   }));
   assert.equal(response.status, 403);
   assert.equal(f.queries.some(sql => sql.includes("lock_sync_journal_state")), false);
+});
+
+test("assessment snapshot is isolated and requires both assessment and grade read permissions", async () => {
+  const f = fixture([], { assessmentAllowed: true, gradeAllowed: true });
+  const response = await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId, assessmentsOnly: true }),
+  }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { assessments: Array<{ assessment: { id: string; syncVersion: number }; grades: unknown[] }>; assessmentsReadable: boolean; assessmentsOnly: boolean };
+  assert.equal(body.assessmentsReadable, true);
+  assert.equal(body.assessmentsOnly, true);
+  assert.equal(body.assessments.length, 1);
+  assert.equal(body.assessments[0].assessment.syncVersion, 2);
+  assert.ok(f.queries.some(sql => sql.includes('FROM public."Assessment" a') && sql.includes('LEFT JOIN public."Grade"')));
+  assert.equal((await fixture([], { assessmentAllowed: false }).snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method: "POST",
+    headers: { Cookie: "__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN", Origin: "https://school.example.test", "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceId, assessmentsOnly: true }),
+  }))).status, 403);
+});
+
+test("pull delivers assessment aggregates only to capable devices with both read permissions", async () => {
+  const assessmentId="61000000-0000-4000-8000-000000000001";
+  const metadata={assessment:{id:assessmentId,syncVersion:2,status:"DRAFT"},grades:[]};
+  const f=fixture([{id:"80000000-0000-4000-8000-000000000011",sequence:2n,entityType:"assessment",
+    entityId:assessmentId,changeVersion:2,metadata,createdAt:new Date("2026-12-11T18:00:00.000Z")}],
+    {assessmentAllowed:true,gradeAllowed:true});
+  const response=await f.handler(request({deviceId,assessmentGrades:true}));
+  assert.equal(response.status,200);
+  const body=await response.json() as {changes:Array<{entityType:string;entityId:string;data:typeof metadata}>;assessmentsReadable:boolean};
+  assert.equal(body.assessmentsReadable,true);
+  assert.equal(body.changes[0]?.entityType,"assessment");
+  assert.equal(body.changes[0]?.entityId,assessmentId);
+  assert.deepEqual(body.changes[0]?.data,metadata);
+  const query=f.queries.find(sql=>sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("change.\"entityType\" = 'assessment'"));
+  assert.ok(query?.includes("NOT ?::boolean AND unsupported.\"entityType\" = 'assessment'"));
 });

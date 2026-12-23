@@ -57,7 +57,18 @@ function fixture(options: FixtureOptions = {}) {
       if (query.includes('FROM public."ClassSubject"') && query.includes('"subjectId"')) return (opts.subjectLinked ? [{ id: subjectId }] : []) as T;
       if (query.includes('FROM public."Subject"')) return [{ id: subjectId }] as T;
       if (query.includes('FROM public."Assessment"') && query.includes("FOR UPDATE")) {
-        return [{ classId, yearId, maxPoints: opts.maxPoints, status: opts.assessmentStatus }] as T;
+        return [{ classId, yearId, maxPoints: opts.maxPoints, status: opts.assessmentStatus, syncVersion: 1 }] as T;
+      }
+      if (query.includes('FROM public."Assessment"') && query.includes('SELECT "id","schoolClassId"')) {
+        return [{ id: assessmentId, schoolClassId: classId, academicYearId: yearId, subjectId,
+          title: "Composition", assessmentType: "EXAM", period: "T1", heldOn: "2026-12-10",
+          maxPoints: "20.00", coefficient: "1.00", status: "DRAFT", publishedAt: null,
+          syncVersion: inserted.includes("assessment") ? 1 : 2, createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }] as T;
+      }
+      if (query.includes('FROM public."Grade"') && query.includes('ORDER BY "enrollmentId"')) {
+        return opts.roster.map((enrollmentId, index) => ({ id: "c0000000-0000-4000-8000-00000000000" + (index + 1),
+          enrollmentId, points: "15.00", comment: "Évaluation de contrôle", syncVersion: 2,
+          updatedAt: "2026-12-10T00:00:00.000Z" })) as T;
       }
       if (query.includes('FROM public."StudentEnrollment"') && query.includes("FOR SHARE")) {
         return opts.roster.map((id) => ({ id })) as T;
@@ -68,7 +79,7 @@ function fixture(options: FixtureOptions = {}) {
       if (query.includes('UPDATE public."Assessment"')) { inserted.push("publish"); return [{ id: assessmentId, status: "PUBLISHED" }] as T; }
       if (query.includes('INSERT INTO public."Subject"')) { inserted.push("subject"); return [{ id: subjectId, code: "MAT", name: "Mathématiques", syncVersion:1, createdAt:"2026-12-20T00:00:00.000Z", updatedAt:"2026-12-20T00:00:00.000Z" }] as T; }
       if (query.includes('INSERT INTO public."ClassSubject"')) return [{organizationId:principal.organizationId,schoolClassId:classId,academicYearId:yearId,subjectId,syncVersion:1,createdAt:"2026-12-20T00:00:00.000Z",updatedAt:"2026-12-20T00:00:00.000Z"}] as T;
-      if (query.includes('INSERT INTO public."Assessment"')) { inserted.push("assessment"); return [{ id: assessmentId }] as T; }
+      if (query.includes('INSERT INTO public."Assessment"')) { inserted.push("assessment"); return [{ id: assessmentId, syncVersion: 1 }] as T; }
       return [] as T;
     },
     $executeRaw: async (strings:TemplateStringsArray,...params:unknown[]) => { queries.push(strings.join("?")); values.push(params); return 1; },
@@ -92,31 +103,34 @@ function gradePayload(ids: string[] = [enrollmentA, enrollmentB], points = 15) {
 const gradePath = "/api/school/assessments/" + assessmentId + "/grades";
 
 test("grade writes are tenant-scoped and audit the saved roster", async () => {
-  const f = fixture();
+  const f = fixture({ permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
   assert.equal(response.status, 200);
   assert.equal(f.inserted.filter((x) => x === "grade").length, 2);
   assert.ok(f.inserted.includes("audit"));
+  assert.ok(f.queries.some((query) => query.includes('INSERT INTO public."SyncChange"')));
+  assert.ok(f.queries.some((query) => query.includes('INSERT INTO public."SyncOperation"')));
+  assert.ok(f.queries.some((query) => query.includes('"syncVersion"')));
   const gradeQuery = f.queries.findIndex((q) => q.includes('INSERT INTO public."Grade"'));
   assert.ok(f.values[gradeQuery].includes(principal.organizationId));
 });
 
 test("grade entry rejects a score above the assessment maximum", async () => {
-  const f = fixture({ maxPoints: 10 });
+  const f = fixture({ permissionCount: 2, maxPoints: 10 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload([enrollmentA, enrollmentB], 11)));
   assert.equal(response.status, 400);
   assert.equal(f.inserted.includes("grade"), false);
 });
 
 test("grade entry rejects an incomplete or foreign class roster", async () => {
-  const f = fixture();
+  const f = fixture({ permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload([enrollmentA])));
   assert.equal(response.status, 400);
   assert.equal(f.inserted.includes("grade"), false);
 });
 
 test("grade entry rejects duplicate enrollment identifiers", async () => {
-  const f = fixture();
+  const f = fixture({ permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, { grades: [
     { enrollmentId: enrollmentA, points: 12 }, { enrollmentId: enrollmentA, points: 14 },
   ] }));
@@ -125,7 +139,7 @@ test("grade entry rejects duplicate enrollment identifiers", async () => {
 });
 
 test("published assessments reject further grade changes", async () => {
-  const f = fixture({ assessmentStatus: "PUBLISHED" });
+  const f = fixture({ permissionCount: 2, assessmentStatus: "PUBLISHED" });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
   assert.equal(response.status, 409);
   assert.equal(f.inserted.includes("grade"), false);
@@ -144,6 +158,7 @@ test("publication writes publication metadata and an audit event", async () => {
   assert.equal(response.status, 200);
   assert.ok(f.inserted.includes("publish"));
   assert.ok(f.inserted.includes("audit"));
+  assert.ok(f.queries.some((query) => query.includes('INSERT INTO public."SyncChange"')));
 });
 
 test("published assessments cannot be published twice", async () => {
@@ -207,8 +222,8 @@ test("subject creation rejects foreign-origin requests", async () => {
   assert.equal(f.inserted.includes("subject"), false);
 });
 
-test("editing saved grades requires grade.update rather than grade.create", async () => {
-  const f = fixture({ existingGrades: 1, permissionCount: 1 });
+test("complete grade saves require both grade.create and grade.update", async () => {
+  const f = fixture({ existingGrades: 1, permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
   assert.equal(response.status, 200);
   assert.ok(f.queries.some((q) => q.includes('permission."key" = ANY')));
@@ -221,8 +236,15 @@ test("grade endpoints fail closed when the membership lacks permission", async (
   assert.equal(f.inserted.includes("grade"), false);
 });
 
+test("complete grade saves are denied when either create or update permission is missing", async () => {
+  const f = fixture({ existingGrades: 1, permissionCount: 1 });
+  const response = await f.handlers.gradesSave(request("PUT", gradePath, gradePayload()));
+  assert.equal(response.status, 403);
+  assert.equal(f.inserted.includes("grade"), false);
+});
+
 test("grade entry rejects malformed and non-numeric values", async () => {
-  const f = fixture();
+  const f = fixture({ permissionCount: 2 });
   const response = await f.handlers.gradesSave(request("PUT", gradePath, { grades: [
     { enrollmentId: enrollmentA, points: "15" }, { enrollmentId: enrollmentB, points: 12 },
   ] }));
