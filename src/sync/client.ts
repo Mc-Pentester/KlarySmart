@@ -823,9 +823,10 @@ export class PwaSyncClient {
     const sheet:LocalAttendanceSheet={id:input.operationKind==="CREATE"?this.makeId():current!.id,schoolClassId:input.schoolClassId,
       attendanceDate:input.attendanceDate,syncVersion:input.operationKind==="CREATE"?1:current!.syncVersion+1,
       records,createdAt:input.operationKind==="CREATE"?now:current!.createdAt,updatedAt:now,syncState:"PENDING"};
+    const payload={classId:sheet.schoolClassId,attendanceDate:sheet.attendanceDate,records};
+    if(new TextEncoder().encode(JSON.stringify(payload)).byteLength>64*1024)throw new Error("ATTENDANCE_SHEET_PAYLOAD_TOO_LARGE");
     await this.outbox.enqueue({idempotencyKey:this.makeId(),aggregateType:"attendance_sheet",aggregateId:sheet.id,
-      operationKind:input.operationKind,sequence:sheet.syncVersion,baseVersion:sheet.syncVersion-1,
-      payload:{classId:sheet.schoolClassId,attendanceDate:sheet.attendanceDate,records}});
+      operationKind:input.operationKind,sequence:sheet.syncVersion,baseVersion:sheet.syncVersion-1,payload});
     await this.store.upsertAttendanceSheet(sheet);
     return sheet;
   }
