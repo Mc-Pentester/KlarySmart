@@ -14,7 +14,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
 const changeId = "80000000-0000-4000-8000-000000000001";
 
-function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; assessmentAllowed?:boolean; gradeAllowed?:boolean; reportCardAllowed?:boolean; studentAllowed?:boolean; deviceActive?: boolean; secret?: string } = {}) {
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; assessmentAllowed?:boolean; gradeAllowed?:boolean; reportCardAllowed?:boolean; studentAllowed?:boolean; deviceActive?: boolean; secret?: string; reportCardRows?: Array<Record<string, unknown>> } = {}) {
   const queries: string[] = [];
   const executions: string[] = [];
   const values: unknown[][] = [];
@@ -30,7 +30,15 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes('FROM public."MembershipRole"')) { const required = params.find(value => Array.isArray(value)) as unknown[] | undefined; return [{ grantedCount: options.allowed === false ? Math.max(0, (required?.length ?? 1) - 1) : required?.length ?? 1 }] as T; }
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
       if (sql.includes("lock_sync_journal_state")) return [{ sequence: 2n }] as T;
-      if (sql.includes('FROM public."ReportCard"')) return [{ id: "63000000-0000-4000-8000-000000000001", enrollmentId: "61000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", period: "T1", status: "ISSUED", snapshot: { student: { firstName: "Marie" } }, issuedAt: "2026-12-10T00:00:00.000Z", voidedAt: null, voidReason: null, syncVersion: 1 }] as T;
+      if (sql.includes('FROM public."ReportCard"')) {
+        if (options.reportCardRows) {
+          const afterDate=params[1] as string|null, afterId=params[3] as string|null, limit=params[4] as number;
+          const ordered=[...options.reportCardRows].sort((a,b)=>String(b.issuedAt).localeCompare(String(a.issuedAt))||String(a.id).localeCompare(String(b.id)));
+          const filtered=afterDate===null?ordered:ordered.filter(row=>String(row.issuedAt)<afterDate||(String(row.issuedAt)===afterDate&&String(row.id)>String(afterId)));
+          return filtered.slice(0,limit) as T;
+        }
+        return [{ id: "63000000-0000-4000-8000-000000000001", enrollmentId: "61000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", period: "T1", status: "ISSUED", snapshot: { student: { firstName: "Marie" } }, issuedAt: "2026-12-10T00:00:00.000Z", voidedAt: null, voidReason: null, syncVersion: 1 }] as T;
+      }
       if (sql.includes('FROM public."Assessment" a')) return [{ aggregate: {
         assessment: { id: "61000000-0000-4000-8000-000000000001", schoolClassId: "51000000-0000-4000-8000-000000000001",
           academicYearId: "50000000-0000-4000-8000-000000000001", subjectId: "52000000-0000-4000-8000-000000000001",
@@ -444,11 +452,14 @@ test("report-card snapshot is isolated and requires report.academic.read", async
     body: JSON.stringify({ deviceId, reportCardsOnly: true }),
   }));
   assert.equal(response.status, 200);
-  const body = await response.json() as { reportCards: Array<{ reportCard: { id: string; syncVersion: number } }>; reportCardsReadable: boolean; reportCardsOnly: boolean };
+  const body = await response.json() as { reportCards: Array<{ reportCard: { id: string; syncVersion: number } }>; reportCardsReadable: boolean; reportCardsOnly: boolean; reportCardsHasMore:boolean; reportCardsNextCursor:string|null; reportCardsSnapshotCursor:string };
   assert.equal(body.reportCardsReadable, true);
   assert.equal(body.reportCardsOnly, true);
   assert.equal(body.reportCards.length, 1);
   assert.equal(body.reportCards[0].reportCard.syncVersion, 1);
+  assert.equal(body.reportCardsHasMore,false);
+  assert.equal(body.reportCardsNextCursor,null);
+  assert.match(body.reportCardsSnapshotCursor,/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/);
   assert.ok(f.queries.some(sql => sql.includes('FROM public."ReportCard"')));
   const denied = fixture([], { reportCardAllowed: false });
   const deniedResponse = await denied.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
@@ -458,6 +469,40 @@ test("report-card snapshot is isolated and requires report.academic.read", async
   }));
   assert.equal(deniedResponse.status, 403);
   assert.equal(denied.queries.some(sql => sql.includes("lock_sync_journal_state")), false);
+});
+
+
+test("report-card snapshots paginate with an authenticated stable keyset cursor", async () => {
+  const rows=Array.from({length:201},(_,index)=>({
+    id:"63000000-0000-4000-8000-"+String(index+1).padStart(12,"0"),
+    enrollmentId:"61000000-0000-4000-8000-000000000001",
+    academicYearId:"50000000-0000-4000-8000-000000000001",
+    period:"T1",status:"ISSUED",snapshot:{student:{firstName:"Élève "+index}},
+    issuedAt:new Date(Date.UTC(2026,11,23,0,0,index)).toISOString(),
+    voidedAt:null,voidReason:null,syncVersion:1,
+  }));
+  const f=fixture([],{reportCardRows:rows});
+  const makeRequest=(pageCursor?:string)=>new Request("https://school.example.test/api/school/sync/snapshot",{
+    method:"POST",headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+    body:JSON.stringify({deviceId,reportCardsOnly:true,...(pageCursor?{reportCardsPageCursor:pageCursor}:{})}),
+  });
+  const first=await f.snapshotHandler(makeRequest());
+  assert.equal(first.status,200);
+  const page1=await first.json() as {reportCards:Array<{reportCard:{id:string}}>;reportCardsHasMore:boolean;reportCardsNextCursor:string|null;reportCardsSnapshotCursor:string};
+  assert.equal(page1.reportCards.length,200);
+  assert.equal(page1.reportCardsHasMore,true);
+  assert.ok(page1.reportCardsNextCursor);
+  const second=await f.snapshotHandler(makeRequest(page1.reportCardsNextCursor!));
+  assert.equal(second.status,200);
+  const page2=await second.json() as {reportCards:Array<{reportCard:{id:string}}>;reportCardsHasMore:boolean;reportCardsNextCursor:string|null};
+  assert.equal(page2.reportCards.length,1);
+  assert.equal(page2.reportCardsHasMore,false);
+  assert.equal(page2.reportCardsNextCursor,null);
+  assert.equal(new Set([...page1.reportCards,...page2.reportCards].map(row=>row.reportCard.id)).size,201);
+  assert.equal(f.queries.filter(sql=>sql.includes("lock_sync_journal_state")).length,1);
+  const cursor=page1.reportCardsNextCursor!;
+  const tampered=cursor.slice(0,-1)+(cursor.endsWith("A")?"B":"A");
+  assert.equal((await f.snapshotHandler(makeRequest(tampered))).status,400);
 });
 
 test("pull delivers report-card snapshots only to capable devices with report.academic.read", async () => {
