@@ -659,7 +659,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
 
       if (change.entityType === "assessment") {
         const existing = assessmentCurrent.get(change.entityId);
-        if (existing && existing.version >= change.changeVersion) continue;
+        if (existing && existing.version > change.changeVersion) continue;
         const value = normalizeAssessment(change.data?.assessment);
         if (!value || value.assessment.id !== change.entityId || value.assessment.syncVersion !== change.changeVersion) {
           throw new Error("Donnée d’évaluation invalide; curseur conservé.");
