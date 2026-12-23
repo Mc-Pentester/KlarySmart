@@ -295,6 +295,11 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
           outbox.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
           outbox.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
         }
+        const outboxStore = db.objectStoreNames.contains("outbox")
+          ? request.transaction!.objectStore("outbox")
+          : db.createObjectStore("outbox", { keyPath: "id" });
+        if (!outboxStore.indexNames.contains("idempotencyKey")) outboxStore.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
+        if (!outboxStore.indexNames.contains("aggregateSequence")) outboxStore.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
         if (!db.objectStoreNames.contains("students")) db.createObjectStore("students", { keyPath: "id" });
         if (!db.objectStoreNames.contains("campuses")) db.createObjectStore("campuses", { keyPath: "id" });
         if (!db.objectStoreNames.contains("academic-years")) db.createObjectStore("academic-years", { keyPath: "id" });
