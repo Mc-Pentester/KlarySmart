@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { createScopedPwaSyncClient, readRememberedSyncScope, startPwaSync, SyncHttpError } from "@/src/sync/client";
+import { createScopedPwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError } from "@/src/sync/client";
 
 type SyncState = "idle" | "synced" | "queued" | "pending" | "blocked" | "auth-required" | "offline" | "error";
 type SessionResponse = {
@@ -81,6 +81,7 @@ export function PwaRegister() {
           throw new Error("SESSION_IDENTITY_INVALID");
         }
         if (disposed) return;
+        rememberSyncScope(window.localStorage, organizationId, membershipId);
 
         const client = createScopedPwaSyncClient(organizationId, membershipId);
         const lockName = "klarysmart-sync:" + organizationId.toLowerCase() + ":" + membershipId.toLowerCase();
