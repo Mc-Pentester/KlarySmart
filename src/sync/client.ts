@@ -1053,6 +1053,45 @@ export class PwaSyncClient {
     }
     return await response.json() as T;
   }
+  private async downloadReportCardSnapshot(deviceId:string):Promise<void> {
+    const staged=!!(this.store.beginReportCardSnapshot&&this.store.appendReportCardSnapshotPage&&this.store.commitReportCardSnapshot);
+    let state=await this.store.state();
+    if(staged&&!state?.reportCardsSnapshotInProgress) {
+      await this.store.beginReportCardSnapshot!();
+      state=await this.store.state();
+    }
+    let pageCursor=staged?(state?.reportCardsSnapshotPageCursor??null):null;
+    const collected:LocalReportCard[]=[];
+    let pages=0;
+    while(true) {
+      if(++pages>100000)throw new Error("Pagination du snapshot des bulletins interrompue: nombre de pages anormal.");
+      const page=await this.json<{reportCards:LocalReportCard[];reportCardsReadable:boolean;reportCardsHasMore:boolean;reportCardsNextCursor:string|null;reportCardsSnapshotCursor:string}>(
+        "/api/school/sync/snapshot",{deviceId,reportCardsOnly:true,...(pageCursor?{reportCardsPageCursor:pageCursor}:{})});
+      if(!Array.isArray(page.reportCards)||page.reportCards.length>200||page.reportCardsReadable!==true||
+        typeof page.reportCardsHasMore!=="boolean"||
+        (page.reportCardsNextCursor!==null&&typeof page.reportCardsNextCursor!=="string")||
+        typeof page.reportCardsSnapshotCursor!=="string"||!page.reportCardsSnapshotCursor||
+        (page.reportCardsHasMore&&(!page.reportCardsNextCursor||page.reportCards.length===0))||
+        (!page.reportCardsHasMore&&page.reportCardsNextCursor!==null))
+        throw new Error("Page de snapshot des bulletins invalide.");
+      if(staged) {
+        await this.store.appendReportCardSnapshotPage!(page.reportCards,page.reportCardsNextCursor,page.reportCardsSnapshotCursor);
+      } else {
+        collected.push(...page.reportCards);
+      }
+      if(!page.reportCardsHasMore) {
+        if(staged)await this.store.commitReportCardSnapshot!();
+        else {
+          await this.store.applyReportCardSnapshot?.(collected,true,true);
+          const latest=await this.store.state();
+          if(latest)await this.store.saveState({...latest,cursor:page.reportCardsSnapshotCursor,reportCardsInitialized:true,reportCardsReadable:true});
+        }
+        return;
+      }
+      pageCursor=page.reportCardsNextCursor;
+    }
+  }
+
   async localStudents(): Promise<LocalStudent[]> {
     return this.store.students();
   }
@@ -1351,10 +1390,8 @@ export class PwaSyncClient {
     }
     if(state.initialized&&state.reportCardsInitialized!==true&&this.store.applyReportCardSnapshot) {
       try {
-        const snapshot=await this.json<{reportCards:LocalReportCard[];reportCardsReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,reportCardsOnly:true});
-        if(!Array.isArray(snapshot.reportCards)||snapshot.reportCardsReadable!==true)throw new Error("Snapshot des bulletins incomplet.");
-        await this.store.applyReportCardSnapshot(snapshot.reportCards,true,true);
-        state={...(await this.store.state()??state),reportCardsInitialized:true,reportCardsReadable:true};
+        await this.downloadReportCardSnapshot(state.deviceId!);
+        state=await this.store.state()??{...state,reportCardsInitialized:true,reportCardsReadable:true};
       } catch(error) {
         if(error instanceof SyncHttpError&&error.status===403) {
           await this.store.applyReportCardSnapshot([],true,false);
@@ -1422,10 +1459,8 @@ export class PwaSyncClient {
       }
       await this.store.applyChanges(page.changes, page.nextCursor);
       if(page.reportCardsReadable===true&&state.reportCardsReadable!==true&&this.store.applyReportCardSnapshot) {
-        const snapshot=await this.json<{reportCards:LocalReportCard[];reportCardsReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,reportCardsOnly:true});
-        if(!Array.isArray(snapshot.reportCards)||snapshot.reportCardsReadable!==true)throw new Error("Snapshot des bulletins incomplet.");
-        await this.store.applyReportCardSnapshot(snapshot.reportCards,true,true);
-        state={...state,reportCardsInitialized:true,reportCardsReadable:true};
+        await this.downloadReportCardSnapshot(state.deviceId);
+        state={...(await this.store.state()??state),reportCardsInitialized:true,reportCardsReadable:true};
       }
       if (page.enrollmentsReadable === false) {
         await this.store.applyEnrollmentSnapshot([], false);
