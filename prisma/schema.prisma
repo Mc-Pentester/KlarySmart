@@ -622,6 +622,7 @@ model ReportCard {
   academicYearId String @db.Uuid
   period         String @db.VarChar(40)
   status         ReportCardStatus @default(ISSUED)
+  syncVersion    Int @default(1)
   snapshot       Json
   issuedByUserId String @db.Uuid
   issuedAt       DateTime @default(now())
