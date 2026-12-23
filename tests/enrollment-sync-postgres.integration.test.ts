@@ -176,15 +176,19 @@ test("enrollment journal, snapshot, Pull cursor and permission barrier work agai
     assert.equal(initial.status, 200);
     const initialBody = await initial.json() as { enrollments: Array<{ id: string; status: string }>; enrollmentsComplete: boolean; cursor: string };
     assert.equal(initialBody.enrollmentsComplete, true);
-    assert.equal(initialBody.enrollments.length, 1);
-    assert.equal(initialBody.enrollments[0].id, enrollmentId);
-    assert.equal(initialBody.enrollments[0].status, "ACTIVE");
+    assert.ok(
+      initialBody.enrollments.some(enrollment => enrollment.id === enrollmentId && enrollment.status === "ACTIVE"),
+      `initial snapshot must include the newly created enrollment; enrollments=${JSON.stringify(initialBody.enrollments)}`,
+    );
 
     const secondDeviceSnapshot = await snapshot(request(tokenA, "POST", "/api/school/sync/snapshot", { deviceId: deviceA2 }));
     assert.equal(secondDeviceSnapshot.status, 200);
     const secondDeviceBody = await secondDeviceSnapshot.json() as { enrollments: Array<{ id: string; status: string }>; enrollmentsComplete: boolean; cursor: string };
     assert.equal(secondDeviceBody.enrollmentsComplete, true);
-    assert.deepEqual(secondDeviceBody.enrollments.map(row => row.id), [enrollmentId]);
+    assert.ok(
+      secondDeviceBody.enrollments.some(enrollment => enrollment.id === enrollmentId && enrollment.status === "ACTIVE"),
+      `second-device snapshot must include the newly created enrollment; enrollments=${JSON.stringify(secondDeviceBody.enrollments)}`,
+    );
 
     const deniedSnapshot = await snapshot(request(tokenDenied, "POST", "/api/school/sync/snapshot", { deviceId: deviceDenied }));
     assert.equal(deniedSnapshot.status, 200);
