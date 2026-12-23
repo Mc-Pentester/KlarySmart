@@ -27,7 +27,7 @@ export function GradesManager(){
      if(!organizationId||!membershipId)throw new Error("Identité de synchronisation indisponible.");
      scope={organizationId,membershipId};rememberSyncScope(window.localStorage,organizationId,membershipId);
     }else if(!scope)throw new Error("Une première connexion au serveur est nécessaire pour initialiser la synchronisation.");
-   }catch(error){if(!scope||error instanceof Error&&error.message==="Connexion requise pour accéder aux notes.")throw error;}
+   }catch(error){if(!scope||!(error instanceof TypeError))throw error;}
   }
   if(!scope)throw new Error("Une première connexion au serveur est nécessaire pour initialiser la synchronisation.");
   syncClient.current=createScopedPwaSyncClient(scope.organizationId,scope.membershipId);
