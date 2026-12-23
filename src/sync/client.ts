@@ -30,10 +30,18 @@ export interface LocalClassSubject { schoolClassId:string; academicYearId:string
 export interface LocalEnrollment { id:string; studentId:string; academicYearId:string; schoolClassId:string; status:"ACTIVE"|"WITHDRAWN"; syncVersion:number; enrolledAt:string; withdrawnAt:string|null; createdAt:string; updatedAt:string; syncState?:"PENDING"|"SYNCED"|"CONFLICT"; }
 export interface LocalAttendanceRecord { enrollmentId:string; status:"PRESENT"|"ABSENT"|"LATE"|"EXCUSED"; reason:string|null; }
 export interface LocalAttendanceSheet { id:string; schoolClassId:string; attendanceDate:string; syncVersion:number; records:LocalAttendanceRecord[]; createdAt:string; updatedAt:string; syncState?:"PENDING"|"SYNCED"|"CONFLICT"; }
+
+export interface LocalGrade { id: string; enrollmentId: string; points: string; comment: string | null; syncVersion: number; updatedAt: string; }
+export interface LocalAssessmentDetails {
+  id: string; schoolClassId: string; academicYearId: string; subjectId: string; title: string;
+  assessmentType: string; period: string; heldOn: string; maxPoints: string; coefficient: string;
+  status: "DRAFT" | "PUBLISHED"; publishedAt: string | null; syncVersion: number; createdAt: string; updatedAt: string;
+}
+export interface LocalAssessment { assessment: LocalAssessmentDetails; grades: LocalGrade[]; syncState?: "PENDING" | "SYNCED" | "CONFLICT"; }
 interface ClientState {
   deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean;
   awaiting?: Array<{ aggregateId: string; version: number }>;
-  attendanceInitialized?: boolean; attendanceReadable?: boolean;
+  attendanceInitialized?: boolean; attendanceReadable?: boolean; assessmentInitialized?: boolean; assessmentReadable?: boolean;
 }
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 interface StoredCampus { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
@@ -41,6 +49,7 @@ interface StoredAcademicYear { id: string; version: number; context: { idempoten
 interface StoredCatalog { id:string; entityType:"school_class"|"subject"|"class_subject"; entityId:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
 interface StoredEnrollment { id:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
 interface StoredAttendanceSheet { id:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
+interface StoredAssessment { id:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
 export interface SyncClientStore {
   state(): Promise<ClientState | null>;
   saveState(state: ClientState): Promise<void>;
@@ -52,6 +61,10 @@ export interface SyncClientStore {
   upsertAttendanceSheet?(sheet:LocalAttendanceSheet):Promise<void>;
   applyAttendanceSnapshot?(sheets:LocalAttendanceSheet[],complete:boolean,readable?:boolean,excludedIds?:readonly string[]):Promise<void>;
   setAttendanceSyncState?(sheetId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
+  assessments?(): Promise<LocalAssessment[]>;
+  upsertAssessment?(assessment:LocalAssessment): Promise<void>;
+  applyAssessmentSnapshot?(assessments:LocalAssessment[],complete:boolean,readable?:boolean,excludedIds?:readonly string[]):Promise<void>;
+  setAssessmentSyncState?(assessmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   upsertEnrollment(enrollment:LocalEnrollment):Promise<void>;
   setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   applyEnrollmentSnapshot(enrollments:LocalEnrollment[],complete:boolean,excludedIds?:readonly string[]):Promise<void>;
@@ -220,6 +233,45 @@ function contextForAttendanceSheet(sheet:LocalAttendanceSheet) {
     aggregateId:sheet.id,sequence:sheet.syncVersion,baseVersion:sheet.syncVersion-1};
 }
 
+
+function normalizeAssessment(value: unknown): LocalAssessment | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const a = row.assessment as Record<string, unknown> | undefined;
+  if (!a || typeof a !== "object" || Array.isArray(a) ||
+      typeof a.id !== "string" || typeof a.schoolClassId !== "string" || typeof a.academicYearId !== "string" ||
+      typeof a.subjectId !== "string" || typeof a.title !== "string" || typeof a.assessmentType !== "string" ||
+      typeof a.period !== "string" || typeof a.heldOn !== "string" || Number.isNaN(Date.parse(a.heldOn)) ||
+      typeof a.maxPoints !== "string" || !Number.isFinite(Number(a.maxPoints)) || Number(a.maxPoints) <= 0 ||
+      typeof a.coefficient !== "string" || !Number.isFinite(Number(a.coefficient)) || Number(a.coefficient) <= 0 ||
+      !["DRAFT", "PUBLISHED"].includes(String(a.status)) ||
+      (typeof a.publishedAt !== "string" && a.publishedAt !== null) ||
+      !Number.isSafeInteger(a.syncVersion) || (a.syncVersion as number) < 1 ||
+      typeof a.createdAt !== "string" || Number.isNaN(Date.parse(a.createdAt)) ||
+      typeof a.updatedAt !== "string" || Number.isNaN(Date.parse(a.updatedAt)) ||
+      !Array.isArray(row.grades) || row.grades.length > 500 ||
+      (row.syncState !== undefined && !["PENDING", "SYNCED", "CONFLICT"].includes(String(row.syncState)))) return null;
+  const seen = new Set<string>();
+  const grades: LocalGrade[] = [];
+  for (const item of row.grades) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const g = item as Record<string, unknown>;
+    if (typeof g.id !== "string" || typeof g.enrollmentId !== "string" ||
+        (typeof g.points !== "string" && typeof g.points !== "number") || !Number.isFinite(Number(g.points)) ||
+        (typeof g.comment !== "string" && g.comment !== null) ||
+        !Number.isSafeInteger(g.syncVersion) || (g.syncVersion as number) < 1 ||
+        typeof g.updatedAt !== "string" || Number.isNaN(Date.parse(g.updatedAt)) || seen.has(g.enrollmentId)) return null;
+    seen.add(g.enrollmentId);
+    grades.push({ ...g, points: String(g.points) } as LocalGrade);
+  }
+  return { assessment: a as unknown as LocalAssessmentDetails, grades,
+    syncState: row.syncState === "PENDING" || row.syncState === "CONFLICT" ? row.syncState : "SYNCED" };
+}
+function contextForAssessment(value: LocalAssessment) {
+  return { idempotencyKey: value.assessment.id, aggregateType: "assessment", aggregateId: value.assessment.id,
+    sequence: value.assessment.syncVersion, baseVersion: value.assessment.syncVersion - 1 };
+}
+
 export class IndexedDbSyncClientStore implements SyncClientStore {
   private db?: Promise<IDBDatabase>;
   private readonly cipher: SyncPayloadCipher;
@@ -235,7 +287,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(this.databaseName, 9);
+      const request = this.factory.open(this.databaseName, 10);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("outbox")) {
@@ -249,6 +301,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         if (!db.objectStoreNames.contains("school-catalog")) db.createObjectStore("school-catalog", { keyPath: "id" });
         if (!db.objectStoreNames.contains("enrollments")) db.createObjectStore("enrollments", { keyPath: "id" });
         if (!db.objectStoreNames.contains("attendance-sheets")) db.createObjectStore("attendance-sheets", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("assessments")) db.createObjectStore("assessments", { keyPath: "id" });
         if (!db.objectStoreNames.contains("sync-meta")) db.createObjectStore("sync-meta", { keyPath: "id" });
       };
       request.onsuccess = () => resolve(request.result);
@@ -478,7 +531,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     for (const row of classSubjects) await addCatalog("class_subject", [row.schoolClassId,row.academicYearId,row.subjectId].join(":"), row.syncVersion, row as unknown as Record<string, unknown>);
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "enrollments", "attendance-sheets", "sync-meta"], "readwrite");
+      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "enrollments", "attendance-sheets", "assessments", "sync-meta"], "readwrite");
       const store = tx.objectStore("students"); store.clear();
       for (const row of encrypted) store.put(row);
       const campusStore = tx.objectStore("campuses"); campusStore.clear();
@@ -530,10 +583,67 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
   }
+
+  async assessments(): Promise<LocalAssessment[]> {
+    const db = await this.open();
+    const rows = await new Promise<StoredAssessment[]>((resolve,reject) => {
+      const req = db.transaction("assessments","readonly").objectStore("assessments").getAll();
+      req.onsuccess = () => resolve(req.result as StoredAssessment[]); req.onerror = () => reject(req.error);
+    });
+    const result: LocalAssessment[] = [];
+    for (const row of rows) {
+      const value = normalizeAssessment(await this.cipher.decrypt(row.payload,row.context));
+      if (value) result.push(value);
+    }
+    return result;
+  }
+  async upsertAssessment(value: LocalAssessment): Promise<void> {
+    const normalized = normalizeAssessment(value);
+    if (!normalized) throw new Error("Évaluation locale invalide.");
+    const context = contextForAssessment(normalized);
+    const row: StoredAssessment = { id: normalized.assessment.id, version: normalized.assessment.syncVersion, context,
+      payload: await this.cipher.encrypt(normalized as unknown as Record<string,unknown>,context) };
+    const db = await this.open();
+    await new Promise<void>((resolve,reject) => {
+      const tx = db.transaction("assessments","readwrite"); tx.objectStore("assessments").put(row);
+      tx.oncomplete=()=>resolve(); tx.onerror=()=>reject(tx.error); tx.onabort=()=>reject(tx.error);
+    });
+  }
+  async setAssessmentSyncState(assessmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void> {
+    const current=(await this.assessments()).find(row=>row.assessment.id===assessmentId);
+    if(current) await this.upsertAssessment({...current,syncState});
+  }
+  async applyAssessmentSnapshot(values:LocalAssessment[],complete:boolean,readable=true,excludedIds:readonly string[]=[]):Promise<void> {
+    if(values.length>5000||values.some(value=>!normalizeAssessment(value)))throw new Error("Snapshot des évaluations invalide ou trop volumineux.");
+    const local=complete?await this.assessments():[];
+    const merged=new Map<string,LocalAssessment>();
+    for(const value of values){const normalized=normalizeAssessment(value)!;merged.set(normalized.assessment.id,{...normalized,syncState:"SYNCED"});}
+    if(complete&&readable)for(const value of local){
+      const id=value.assessment.id;
+      if(excludedIds.includes(id)||(value.syncState!=="PENDING"&&value.syncState!=="CONFLICT"))continue;
+      const server=merged.get(id);
+      if(!server||value.assessment.syncVersion>server.assessment.syncVersion)merged.set(id,value);
+    }
+    const encrypted:StoredAssessment[]=await Promise.all([...merged.values()].map(async value=>{
+      const context=contextForAssessment(value);
+      return {id:value.assessment.id,version:value.assessment.syncVersion,context,
+        payload:await this.cipher.encrypt(value as unknown as Record<string,unknown>,context)};
+    }));
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(["assessments","sync-meta"],"readwrite");
+      const store=tx.objectStore("assessments");store.clear();for(const row of encrypted)store.put(row);
+      const meta=tx.objectStore("sync-meta"),get=meta.get("state");
+      get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),assessmentInitialized:complete,assessmentReadable:readable}});
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+    });
+  }
+
   async applyChanges(changes: SyncChange[], cursor: string): Promise<void> {
     const current = new Map((await this.readStored()).map(row => [row.id, row]));
     const enrollmentCurrent = new Map((await this.readStoredEnrollments()).map(row => [row.id,row]));
     const attendanceCurrent = new Map((await this.readStoredAttendanceSheets()).map(row => [row.id,row]));
+    const assessmentCurrent = new Map((await this.readStoredAssessments()).map(row => [row.id,row]));
     const campusCurrent = new Map((await this.readStoredCampuses()).map(row => [row.id, row]));
     const academicYearCurrent = new Map((await this.readStoredAcademicYears()).map(row => [row.id, row]));
     const writes: StoredStudent[] = []; const deletes: string[] = [];
@@ -543,8 +653,23 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const catalogWrites: StoredCatalog[] = []; const catalogDeletes: string[] = [];
     const enrollmentWrites: StoredEnrollment[] = []; const enrollmentDeletes: string[] = [];
     const attendanceWrites:StoredAttendanceSheet[]=[];
+    const assessmentWrites:StoredAssessment[]=[];
     for (const change of changes) {
       if (!Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1) throw new Error("Événement de synchronisation invalide; curseur conservé.");
+
+      if (change.entityType === "assessment") {
+        const existing = assessmentCurrent.get(change.entityId);
+        if (existing && existing.version >= change.changeVersion) continue;
+        const value = normalizeAssessment(change.data?.assessment);
+        if (!value || value.assessment.id !== change.entityId || value.assessment.syncVersion !== change.changeVersion) {
+          throw new Error("Donnée d’évaluation invalide; curseur conservé.");
+        }
+        const synced = { ...value, syncState: "SYNCED" as const };
+        const context = contextForAssessment(synced);
+        assessmentWrites.push({ id: synced.assessment.id, version: synced.assessment.syncVersion, context,
+          payload: await this.cipher.encrypt(synced as unknown as Record<string,unknown>,context) });
+        continue;
+      }
       if (change.entityType === "attendance_sheet") {
         const existing=attendanceCurrent.get(change.entityId);
         if(existing&&existing.version>change.changeVersion)continue;
@@ -648,11 +773,18 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       for (const row of enrollmentWrites) enrollmentStore.put(row);
       const attendanceStore=tx.objectStore("attendance-sheets");
       for(const row of attendanceWrites)attendanceStore.put(row);
+      const assessmentStore=tx.objectStore("assessments");
+      for(const row of assessmentWrites)assessmentStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
       get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor } });
       tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
+  }
+
+  private async readStoredAssessments():Promise<StoredAssessment[]> {
+    const db=await this.open();
+    return new Promise((resolve,reject)=>{const req=db.transaction("assessments","readonly").objectStore("assessments").getAll();req.onsuccess=()=>resolve(req.result as StoredAssessment[]);req.onerror=()=>reject(req.error);});
   }
   private async readStoredAttendanceSheets():Promise<StoredAttendanceSheet[]> {
     const db=await this.open();
