@@ -1,21 +1,46 @@
 "use client";
-import {useCallback,useEffect,useMemo,useState} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
+import {createScopedPwaSyncClient,readRememberedSyncScope,rememberSyncScope,type PwaSyncClient} from "@/src/sync/client";
 type SchoolClass={id:string;name:string;code:string;gradeLevel:string;academicYearId:string;academicYearName:string};
 type Subject={id:string;code:string;name:string};
-type Assessment={id:string;title:string;assessmentType:string;period:string;heldOn:string;maxPoints:string;coefficient:string;status:"DRAFT"|"PUBLISHED";subjectId:string;subjectName:string;gradesCount:number;studentsCount:number};
+type Assessment={id:string;title:string;assessmentType:string;period:string;heldOn:string;maxPoints:string;coefficient:string;status:"DRAFT"|"PUBLISHED";subjectId:string;subjectName:string;gradesCount:number;studentsCount:number;syncState?:"PENDING"|"SYNCED"|"CONFLICT"};
 type Student={enrollmentId:string;studentCode:string;firstName:string;lastName:string;gradeId:string|null;points:number|string|null;comment:string|null};
 async function api(url:string,init?:RequestInit){const r=await fetch(url,{...init,headers:{...(init?.body?{"Content-Type":"application/json"}:{}),...init?.headers},cache:"no-store"});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Une erreur est survenue.");return d;}
 export function GradesManager(){
  const [classes,setClasses]=useState<SchoolClass[]>([]),[classId,setClassId]=useState(""),[subjects,setSubjects]=useState<Subject[]>([]),[assigned,setAssigned]=useState<Subject[]>([]),[assessments,setAssessments]=useState<Assessment[]>([]),[assessmentId,setAssessmentId]=useState(""),[students,setStudents]=useState<Student[]>([]);
  const [averageRows,setAverageRows]=useState<Array<{enrollmentId:string;studentCode:string;firstName:string;lastName:string;subjectName:string;averageOn20:string;assessmentsCount:number}>>([]),[overallRows,setOverallRows]=useState<Array<{enrollmentId:string;overallAverageOn20:string;assessmentsCount:number}>>([]);
- const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[online,setOnline]=useState(true);
+ const syncClient=useRef<PwaSyncClient|null>(null);
  const [subjectCode,setSubjectCode]=useState(""),[subjectName,setSubjectName]=useState(""),[assignId,setAssignId]=useState("");
  const [title,setTitle]=useState(""),[type,setType]=useState("DEVOIR"),[period,setPeriod]=useState("Trimestre 1"),[heldOn,setHeldOn]=useState(new Date().toISOString().slice(0,10)),[maxPoints,setMaxPoints]=useState("20"),[coefficient,setCoefficient]=useState("1"),[assessmentSubject,setAssessmentSubject]=useState("");
  const selected=classes.find(x=>x.id===classId),current=assessments.find(x=>x.id===assessmentId);
- const loadBase=useCallback(async()=>{const [c,s]=await Promise.all([api("/api/school/classes?limit=1000"),api("/api/school/subjects")]);setClasses(c.classes||[]);setSubjects(s.subjects||[]);setClassId(old=>old||(c.classes?.[0]?.id??""));},[]);
- const loadClass=useCallback(async()=>{if(!selected){setAssigned([]);setAssessments([]);return;}const [a,b]=await Promise.all([api(`/api/school/class-subjects?classId=${classId}&academicYearId=${selected.academicYearId}`),api(`/api/school/assessments?classId=${classId}&academicYearId=${selected.academicYearId}`)]);setAssigned(a.subjects||[]);setAssessments(b.assessments||[]);setAssessmentId(old=>(b.assessments||[]).some((x:Assessment)=>x.id===old)?old:(b.assessments?.[0]?.id??""));},[classId,selected?.academicYearId]);
- const loadAverages=useCallback(async()=>{if(!selected){setAverageRows([]);setOverallRows([]);return;}const d=await api(`/api/school/grade-averages?classId=${classId}&academicYearId=${selected.academicYearId}`);setAverageRows(d.averages||[]);setOverallRows(d.overall||[]);},[classId,selected?.academicYearId]);
- const loadGrades=useCallback(async()=>{if(!assessmentId){setStudents([]);return;}const d=await api(`/api/school/assessments/${assessmentId}/grades`);setStudents((d.students||[]).map((x:Student)=>({...x,points:x.points===null?null:Number(x.points)})));},[assessmentId]);
+ async function getSyncClient():Promise<PwaSyncClient>{
+  if(syncClient.current)return syncClient.current;
+  let scope=readRememberedSyncScope(window.localStorage);
+  if(!scope){
+   const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+   if(!response.ok)throw new Error("Une première connexion au serveur est nécessaire pour initialiser la synchronisation.");
+   const session=await response.json() as {principal?:{organizationId?:string;membershipId?:string}};
+   const organizationId=session.principal?.organizationId,membershipId=session.principal?.membershipId;
+   if(!organizationId||!membershipId)throw new Error("Identité de synchronisation indisponible.");
+   scope={organizationId,membershipId};rememberSyncScope(window.localStorage,organizationId,membershipId);
+  }
+  syncClient.current=createScopedPwaSyncClient(scope.organizationId,scope.membershipId);
+  return syncClient.current;
+ }
+ async function loadLocalBase(){
+  const client=await getSyncClient();
+  const [catalog,years]=await Promise.all([client.localSchoolCatalog(),client.localAcademicYears()]);
+  const yearNames=new Map(years.map(x=>[x.id,x.name]));
+  setClasses(catalog.classes.map(x=>({...x,academicYearName:yearNames.get(x.academicYearId)??"Année inconnue"})));
+  setSubjects(catalog.subjects);
+  setClassId(old=>old||(catalog.classes[0]?.id??""));
+ }
+
+ const loadBase=useCallback(async()=>{if(!navigator.onLine){await loadLocalBase();return;}try{const [c,s]=await Promise.all([api("/api/school/classes?limit=1000"),api("/api/school/subjects")]);setClasses(c.classes||[]);setSubjects(s.subjects||[]);setClassId(old=>old||(c.classes?.[0]?.id??""));}catch(error){if(error instanceof TypeError){await loadLocalBase();return;}throw error;}},[]);
+ const loadClass=useCallback(async()=>{if(!selected){setAssigned([]);setAssessments([]);return;}let rows:Assessment[],assignedRows:Subject[];try{if(!navigator.onLine)throw new TypeError("offline");const [a,b]=await Promise.all([api(`/api/school/class-subjects?classId=${classId}&academicYearId=${selected.academicYearId}`),api(`/api/school/assessments?classId=${classId}&academicYearId=${selected.academicYearId}`)]);assignedRows=a.subjects||[];rows=b.assessments||[];}catch(error){if(!(error instanceof TypeError))throw error;const client=await getSyncClient();const [catalog,local]=await Promise.all([client.localSchoolCatalog(),client.localAssessments()]);assignedRows=catalog.classSubjects.filter(x=>x.schoolClassId===classId&&x.academicYearId===selected.academicYearId).map(x=>catalog.subjects.find(s=>s.id===x.subjectId)).filter((x):x is Subject=>!!x);rows=local.filter(x=>x.assessment.schoolClassId===classId&&x.assessment.academicYearId===selected.academicYearId).map(x=>({id:x.assessment.id,title:x.assessment.title,assessmentType:x.assessment.assessmentType,period:x.assessment.period,heldOn:x.assessment.heldOn,maxPoints:x.assessment.maxPoints,coefficient:x.assessment.coefficient,status:x.assessment.status,subjectId:x.assessment.subjectId,subjectName:catalog.subjects.find(s=>s.id===x.assessment.subjectId)?.name??"Matière",gradesCount:x.grades.length,studentsCount:0,syncState:x.syncState??"SYNCED"}));}setAssigned(assignedRows);setAssessments(rows);setAssessmentId(old=>rows.some(x=>x.id===old)?old:(rows[0]?.id??""));},[classId,selected?.academicYearId]);
+ const loadAverages=useCallback(async()=>{if(!selected){setAverageRows([]);setOverallRows([]);return;}try{if(!navigator.onLine)throw new TypeError("offline");const d=await api(`/api/school/grade-averages?classId=${classId}&academicYearId=${selected.academicYearId}`);setAverageRows(d.averages||[]);setOverallRows(d.overall||[]);}catch(error){if(!(error instanceof TypeError))throw error;setAverageRows([]);setOverallRows([]);}},[classId,selected?.academicYearId]);
+ const loadGrades=useCallback(async()=>{if(!assessmentId){setStudents([]);return;}try{if(!navigator.onLine)throw new TypeError("offline");const d=await api(`/api/school/assessments/${assessmentId}/grades`);setStudents((d.students||[]).map((x:Student)=>({...x,points:x.points===null?null:Number(x.points)})));}catch(error){if(!(error instanceof TypeError))throw error;const client=await getSyncClient();const [aggregates,enrollments,localStudents]=await Promise.all([client.localAssessments(),client.localEnrollments(),client.localStudents()]);const aggregate=aggregates.find(x=>x.assessment.id===assessmentId);if(!aggregate){setStudents([]);throw new Error("Évaluation non disponible hors ligne. Une synchronisation initiale est nécessaire.");}const gradeMap=new Map(aggregate.grades.map(x=>[x.enrollmentId,x]));const studentMap=new Map(localStudents.map(x=>[x.id,x]));const rows=enrollments.filter(x=>x.schoolClassId===aggregate.assessment.schoolClassId&&x.academicYearId===aggregate.assessment.academicYearId&&x.status==="ACTIVE").map(enrollment=>{const student=studentMap.get(enrollment.studentId),grade=gradeMap.get(enrollment.id);return {enrollmentId:enrollment.id,studentCode:student?.studentCode??"",firstName:student?.firstName??"Élève",lastName:student?.lastName??"",gradeId:grade?.id??null,points:grade?Number(grade.points):null,comment:grade?.comment??null};});setStudents(rows);}},[assessmentId]);
  useEffect(()=>{void loadBase().catch(e=>setError(e.message)).finally(()=>setLoading(false));},[loadBase]);
  useEffect(()=>{void loadClass().catch(e=>setError(e.message));},[loadClass]);
  useEffect(()=>{void loadGrades().catch(e=>setError(e.message));},[loadGrades]);
