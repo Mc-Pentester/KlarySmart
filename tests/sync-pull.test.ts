@@ -450,4 +450,22 @@ test("pull delivers assessment aggregates only to capable devices with both read
   const query=f.queries.find(sql=>sql.includes('FROM public."SyncChange"'));
   assert.ok(query?.includes("change.\"entityType\" = 'assessment'"));
   assert.ok(query?.includes("NOT ?::boolean AND unsupported.\"entityType\" = 'assessment'"));
+  const deniedPull=fixture([{id:"80000000-0000-4000-8000-000000000012",sequence:3n,entityType:"assessment",
+    entityId:assessmentId,changeVersion:3,metadata,createdAt:new Date("2026-12-11T18:01:00.000Z")}],
+    {assessmentAllowed:true,gradeAllowed:false});
+  const deniedResponse=await deniedPull.handler(request({deviceId,assessmentGrades:true}));
+  assert.equal(deniedResponse.status,200);
+  const deniedBody=await deniedResponse.json() as {assessmentsReadable:boolean};
+  assert.equal(deniedBody.assessmentsReadable,false);
+  const deniedQuery=deniedPull.queries.find(sql=>sql.includes('FROM public."SyncChange"'));
+  assert.ok(deniedQuery?.includes("NOT ?::boolean AND unsupported.\\"entityType\\" = 'assessment'"));
+  assert.ok(deniedPull.values[deniedPull.queries.indexOf(deniedQuery!)].includes(false));
+
+  const deniedSnapshot=fixture([], {assessmentAllowed:true,gradeAllowed:false});
+  const snapshotResponse=await deniedSnapshot.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot", {
+    method:"POST",
+    headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+    body:JSON.stringify({deviceId,assessmentsOnly:true}),
+  }));
+  assert.equal(snapshotResponse.status,403);
 });
