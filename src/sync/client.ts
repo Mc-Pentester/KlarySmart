@@ -1468,7 +1468,7 @@ export class PwaSyncClient {
       }
       await this.store.applyChanges(page.changes, page.nextCursor);
       if(page.reportCardsReadable===true&&state.reportCardsReadable!==true&&this.store.applyReportCardSnapshot) {
-        await this.downloadReportCardSnapshot(state.deviceId);
+        await this.downloadReportCardSnapshot(state.deviceId!);
         state={...(await this.store.state()??state),reportCardsInitialized:true,reportCardsReadable:true};
       }
       if (page.enrollmentsReadable === false) {
