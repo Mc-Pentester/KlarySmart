@@ -847,6 +847,9 @@ nodeTest("offline assessment grade edits are validated and queued as versioned a
   assert.equal(queue.rows[0].sequence,4);
   assert.equal(queue.rows[0].baseVersion,3);
   assert.deepEqual(queue.rows[0].payload,{grades:[{enrollmentId,points:18,comment:"Très bien"}]});
+  store.enrollmentRecords.set(enrollmentId,{...store.enrollmentRecords.get(enrollmentId)!,syncState:"PENDING"});
+  await assert.rejects(()=>client.enqueueAssessmentGrades(assessmentId,[{enrollmentId,points:19}]),/ASSESSMENT_ROSTER_NOT_SYNCED/);
+  store.enrollmentRecords.set(enrollmentId,{...store.enrollmentRecords.get(enrollmentId)!,syncState:"SYNCED"});
   await assert.rejects(()=>client.enqueueAssessmentGrades(assessmentId,[{enrollmentId,points:21}]),/GRADE|ASSESSMENT/);
 });
 
