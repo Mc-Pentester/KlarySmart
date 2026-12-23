@@ -17,7 +17,7 @@ class MemoryStore implements SyncClientStore {
   enrollmentRecords = new Map<string, LocalEnrollment>();
   assessmentRecords = new Map<string, LocalAssessment>();
   reportCardRecords = new Map<string, LocalReportCard>();
-  async state() { if(this.value?.initialized&&this.value.assessmentInitialized===undefined)this.value={...this.value,assessmentInitialized:true,assessmentReadable:false}; return this.value; }
+  async state() { if(this.value?.initialized&&this.value.assessmentInitialized===undefined)this.value={...this.value,assessmentInitialized:true,assessmentReadable:false}; if(this.value?.initialized&&this.value.reportCardsInitialized===undefined)this.value={...this.value,reportCardsInitialized:true,reportCardsReadable:false}; return this.value; }
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
   async students() { return [...this.records.values()]; }
   async campuses() { return [...this.campusRecords.values()]; }
