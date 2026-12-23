@@ -42,6 +42,9 @@ function fixture(options: { status?: string; version?: number; roster?: string[]
       if (query.includes('FROM public."Grade"')) return [] as T;
       throw new Error("Unexpected SQL: " + query);
     },
+    $executeRaw: async (parts: TemplateStringsArray, ...params: unknown[]): Promise<number> => {
+      queries.push(parts.join("?")); values.push(params); return 1;
+    },
   };
   return { tx, queries, values };
 }
