@@ -38,10 +38,11 @@ export interface LocalAssessmentDetails {
   status: "DRAFT" | "PUBLISHED"; publishedAt: string | null; syncVersion: number; createdAt: string; updatedAt: string;
 }
 export interface LocalAssessment { assessment: LocalAssessmentDetails; grades: LocalGrade[]; syncState?: "PENDING" | "SYNCED" | "CONFLICT"; }
+export interface LocalReportCard { reportCard: { id:string; enrollmentId:string; academicYearId:string; period:string; status:"ISSUED"|"VOIDED"; snapshot:Record<string,unknown>; issuedAt:string; voidedAt:string|null; voidReason:string|null; syncVersion:number; }; }
 interface ClientState {
   deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean;
   awaiting?: Array<{ aggregateId: string; version: number }>;
-  attendanceInitialized?: boolean; attendanceReadable?: boolean; assessmentInitialized?: boolean; assessmentReadable?: boolean;
+  attendanceInitialized?: boolean; attendanceReadable?: boolean; assessmentInitialized?: boolean; assessmentReadable?: boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean;
 }
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 interface StoredCampus { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
@@ -50,6 +51,7 @@ interface StoredCatalog { id:string; entityType:"school_class"|"subject"|"class_
 interface StoredEnrollment { id:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
 interface StoredAttendanceSheet { id:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
 interface StoredAssessment { id:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
+interface StoredReportCard { id:string; version:number; context:{idempotencyKey:string;aggregateType:string;aggregateId:string;sequence:number;baseVersion:number}; payload:EncryptedSyncPayload }
 export interface SyncClientStore {
   state(): Promise<ClientState | null>;
   saveState(state: ClientState): Promise<void>;
@@ -65,6 +67,8 @@ export interface SyncClientStore {
   upsertAssessment?(assessment:LocalAssessment): Promise<void>;
   applyAssessmentSnapshot?(assessments:LocalAssessment[],complete:boolean,readable?:boolean,excludedIds?:readonly string[]):Promise<void>;
   setAssessmentSyncState?(assessmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
+  reportCards?():Promise<LocalReportCard[]>;
+  applyReportCardSnapshot?(cards:LocalReportCard[],complete:boolean,readable?:boolean):Promise<void>;
   upsertEnrollment(enrollment:LocalEnrollment):Promise<void>;
   setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   applyEnrollmentSnapshot(enrollments:LocalEnrollment[],complete:boolean,excludedIds?:readonly string[]):Promise<void>;
@@ -79,7 +83,7 @@ export interface SyncClientStore {
 }
 export interface SyncChange {
   entityType: string; entityId: string; changeVersion: number;
-  data: { student?: LocalStudent; campus?: LocalCampus; academicYear?: LocalAcademicYear; schoolClass?:LocalSchoolClass; subject?:LocalSubject; classSubject?:LocalClassSubject; enrollment?:LocalEnrollment; attendanceSheet?:LocalAttendanceSheet; assessment?:LocalAssessment; tombstone?: { id: string; version: number; deletedAt: string } };
+  data: { student?: LocalStudent; campus?: LocalCampus; academicYear?: LocalAcademicYear; schoolClass?:LocalSchoolClass; subject?:LocalSubject; classSubject?:LocalClassSubject; enrollment?:LocalEnrollment; attendanceSheet?:LocalAttendanceSheet; assessment?:LocalAssessment; reportCard?:LocalReportCard["reportCard"]; tombstone?: { id: string; version: number; deletedAt: string } };
 }
 export interface SyncSummary {
   registered: boolean; snapshotApplied: boolean; pushed: number; blocked: number;
@@ -267,6 +271,27 @@ function normalizeAssessment(value: unknown): LocalAssessment | null {
   return { assessment: a as unknown as LocalAssessmentDetails, grades,
     syncState: row.syncState === "PENDING" || row.syncState === "CONFLICT" ? row.syncState : "SYNCED" };
 }
+function normalizeReportCard(value:unknown):LocalReportCard|null {
+  if(!value||typeof value!=="object"||Array.isArray(value))return null;
+  const row=value as Record<string,unknown>;
+  const card=row.reportCard as Record<string,unknown>|undefined;
+  if(!card||typeof card!=="object"||Array.isArray(card)||
+    typeof card.id!=="string"||typeof card.enrollmentId!=="string"||typeof card.academicYearId!=="string"||
+    typeof card.period!=="string"||!card.period.trim()||
+    !["ISSUED","VOIDED"].includes(String(card.status))||
+    !card.snapshot||typeof card.snapshot!=="object"||Array.isArray(card.snapshot)||
+    typeof card.issuedAt!=="string"||Number.isNaN(Date.parse(card.issuedAt))||
+    (typeof card.voidedAt!=="string"&&card.voidedAt!==null)||
+    (typeof card.voidReason!=="string"&&card.voidReason!==null)||
+    !Number.isSafeInteger(card.syncVersion)||(card.syncVersion as number)<1)return null;
+  if(typeof card.voidedAt==="string"&&Number.isNaN(Date.parse(card.voidedAt)))return null;
+  return {reportCard:card as unknown as LocalReportCard["reportCard"]};
+}
+function contextForReportCard(value:LocalReportCard) {
+  return {idempotencyKey:"report-card:"+value.reportCard.id+":"+value.reportCard.syncVersion,
+    aggregateType:"report_card",aggregateId:value.reportCard.id,sequence:value.reportCard.syncVersion,
+    baseVersion:value.reportCard.syncVersion-1};
+}
 function contextForAssessment(value: LocalAssessment) {
   return { idempotencyKey: value.assessment.id, aggregateType: "assessment", aggregateId: value.assessment.id,
     sequence: value.assessment.syncVersion, baseVersion: value.assessment.syncVersion - 1 };
@@ -287,7 +312,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(this.databaseName, 10);
+      const request = this.factory.open(this.databaseName, 11);
       request.onupgradeneeded = (event) => {
         const oldVersion = event.oldVersion;
         const db = request.result;
@@ -308,6 +333,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         if (!db.objectStoreNames.contains("enrollments")) db.createObjectStore("enrollments", { keyPath: "id" });
         if (!db.objectStoreNames.contains("attendance-sheets")) db.createObjectStore("attendance-sheets", { keyPath: "id" });
         if (!db.objectStoreNames.contains("assessments")) db.createObjectStore("assessments", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("report-cards")) db.createObjectStore("report-cards", { keyPath: "id" });
         if (!db.objectStoreNames.contains("sync-meta")) db.createObjectStore("sync-meta", { keyPath: "id" });
         if (oldVersion < 3) {
           const cursorRequest = outboxStore.openCursor();
@@ -661,11 +687,37 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     });
   }
 
+  async reportCards():Promise<LocalReportCard[]> {
+    const rows=await this.readStoredReportCards();
+    const result:LocalReportCard[]=[];
+    for(const row of rows){const value=normalizeReportCard(await this.cipher.decrypt(row.payload,row.context));if(value)result.push(value);}
+    return result;
+  }
+  async applyReportCardSnapshot(values:LocalReportCard[],complete:boolean,readable=true):Promise<void> {
+    if(values.length>5000||values.some(value=>!normalizeReportCard(value)))throw new Error("Snapshot des bulletins invalide ou trop volumineux.");
+    const encrypted:StoredReportCard[]=await Promise.all((readable?values:[]).map(async value=>{
+      const normalized=normalizeReportCard(value)!;const context=contextForReportCard(normalized);
+      return {id:normalized.reportCard.id,version:normalized.reportCard.syncVersion,context,
+        payload:await this.cipher.encrypt(normalized as unknown as Record<string,unknown>,context)};
+    }));
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(["report-cards","sync-meta"],"readwrite");
+      const store=tx.objectStore("report-cards");
+      if(complete||!readable)store.clear();
+      for(const row of encrypted)store.put(row);
+      const meta=tx.objectStore("sync-meta"),get=meta.get("state");
+      get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),reportCardsInitialized:complete,reportCardsReadable:readable}});
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+    });
+  }
+
   async applyChanges(changes: SyncChange[], cursor: string): Promise<void> {
     const current = new Map((await this.readStored()).map(row => [row.id, row]));
     const enrollmentCurrent = new Map((await this.readStoredEnrollments()).map(row => [row.id,row]));
     const attendanceCurrent = new Map((await this.readStoredAttendanceSheets()).map(row => [row.id,row]));
     const assessmentCurrent = new Map((await this.readStoredAssessments()).map(row => [row.id,row]));
+    const reportCardCurrent = new Map((await this.readStoredReportCards()).map(row => [row.id,row]));
     const campusCurrent = new Map((await this.readStoredCampuses()).map(row => [row.id, row]));
     const academicYearCurrent = new Map((await this.readStoredAcademicYears()).map(row => [row.id, row]));
     const writes: StoredStudent[] = []; const deletes: string[] = [];
@@ -676,9 +728,21 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const enrollmentWrites: StoredEnrollment[] = []; const enrollmentDeletes: string[] = [];
     const attendanceWrites:StoredAttendanceSheet[]=[];
     const assessmentWrites:StoredAssessment[]=[];
+    const reportCardWrites:StoredReportCard[]=[];
     for (const change of changes) {
       if (!Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1) throw new Error("Événement de synchronisation invalide; curseur conservé.");
 
+      if(change.entityType==="report_card") {
+        const existing=reportCardCurrent.get(change.entityId);
+        if(existing&&existing.version>=change.changeVersion)continue;
+        const value=normalizeReportCard(change.data?.reportCard);
+        if(!value||value.reportCard.id!==change.entityId||value.reportCard.syncVersion!==change.changeVersion)
+          throw new Error("Donnée de bulletin invalide; curseur conservé.");
+        const context=contextForReportCard(value);
+        reportCardWrites.push({id:value.reportCard.id,version:value.reportCard.syncVersion,context,
+          payload:await this.cipher.encrypt(value as unknown as Record<string,unknown>,context)});
+        continue;
+      }
       if (change.entityType === "assessment") {
         const existing = assessmentCurrent.get(change.entityId);
         if (existing && existing.version > change.changeVersion) continue;
@@ -777,7 +841,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "enrollments", "attendance-sheets", "sync-meta"], "readwrite");
+      const tx = db.transaction(["students", "campuses", "academic-years", "school-catalog", "enrollments", "attendance-sheets", "assessments", "report-cards", "sync-meta"], "readwrite");
       const store = tx.objectStore("students");
       for (const id of deletes) store.delete(id);
       for (const row of writes) store.put(row);
@@ -797,6 +861,8 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       for(const row of attendanceWrites)attendanceStore.put(row);
       const assessmentStore=tx.objectStore("assessments");
       for(const row of assessmentWrites)assessmentStore.put(row);
+      const reportCardStore=tx.objectStore("report-cards");
+      for(const row of reportCardWrites)reportCardStore.put(row);
       const meta = tx.objectStore("sync-meta");
       const get = meta.get("state");
       get.onsuccess = () => meta.put({ id: "state", value: { ...(get.result?.value ?? {}), cursor } });
@@ -804,6 +870,10 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     });
   }
 
+  private async readStoredReportCards():Promise<StoredReportCard[]> {
+    const db=await this.open();
+    return new Promise((resolve,reject)=>{const req=db.transaction("report-cards","readonly").objectStore("report-cards").getAll();req.onsuccess=()=>resolve(req.result as StoredReportCard[]);req.onerror=()=>reject(req.error);});
+  }
   private async readStoredAssessments():Promise<StoredAssessment[]> {
     const db=await this.open();
     return new Promise((resolve,reject)=>{const req=db.transaction("assessments","readonly").objectStore("assessments").getAll();req.onsuccess=()=>resolve(req.result as StoredAssessment[]);req.onerror=()=>reject(req.error);});
@@ -1213,6 +1283,20 @@ export class PwaSyncClient {
       }
       await this.store.saveState(state);
     }
+    if(state.initialized&&state.reportCardsInitialized!==true&&this.store.applyReportCardSnapshot) {
+      try {
+        const snapshot=await this.json<{reportCards:LocalReportCard[];reportCardsReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,reportCardsOnly:true});
+        if(!Array.isArray(snapshot.reportCards)||snapshot.reportCardsReadable!==true)throw new Error("Snapshot des bulletins incomplet.");
+        await this.store.applyReportCardSnapshot(snapshot.reportCards,true,true);
+        state={...(await this.store.state()??state),reportCardsInitialized:true,reportCardsReadable:true};
+      } catch(error) {
+        if(error instanceof SyncHttpError&&error.status===403) {
+          await this.store.applyReportCardSnapshot([],true,false);
+          state={...(await this.store.state()??state),reportCardsInitialized:true,reportCardsReadable:false};
+        } else throw error;
+      }
+      await this.store.saveState(state);
+    }
     const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
       try {
@@ -1260,8 +1344,8 @@ export class PwaSyncClient {
     let pulled = 0, pages = 0, hasMore = false;
     let cursor = state.cursor;
     do {
-      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean }>("/api/school/sync/pull", {
-        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true,
+      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean }>("/api/school/sync/pull", {
+        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true, reportCards:state.reportCardsReadable===true,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
         throw new Error("Réponse Pull invalide.");
@@ -1276,11 +1360,13 @@ export class PwaSyncClient {
       }
       if(page.attendanceReadable===false)await this.store.applyAttendanceSnapshot?.([],true,false);
       if(page.assessmentsReadable===false&&state.assessmentReadable===true)await this.store.applyAssessmentSnapshot?.([],true,false);
+      if(page.reportCardsReadable===false&&state.reportCardsReadable===true)await this.store.applyReportCardSnapshot?.([],true,false);
       cursor = page.nextCursor;
       state = { ...state, cursor, ...(page.enrollmentsReadable === false ? { enrollmentsInitialized: false } : {}),
         ...(page.attendanceReadable===false?{attendanceInitialized:true,attendanceReadable:false}:{}),
         ...(page.attendanceReadable===true&&state.attendanceReadable===false?{attendanceInitialized:false,attendanceReadable:true}:{}),
         ...(page.assessmentsReadable===false?{assessmentInitialized:true,assessmentReadable:false}:{}),
+        ...(page.reportCardsReadable===false?{reportCardsInitialized:true,reportCardsReadable:false}:{}),
         awaiting: [...awaiting.values()] };
       await this.store.saveState(state);
       pulled += page.changes.length; pages++; hasMore = page.hasMore;
