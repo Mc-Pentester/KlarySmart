@@ -42,7 +42,7 @@ export interface LocalReportCard { reportCard: { id:string; enrollmentId:string;
 interface ClientState {
   deviceKey: string; deviceId: string | null; cursor: string | null; initialized: boolean; academicYearsInitialized?: boolean; catalogInitialized?: boolean; enrollmentsInitialized?: boolean;
   awaiting?: Array<{ aggregateId: string; version: number }>;
-  attendanceInitialized?: boolean; attendanceReadable?: boolean; assessmentInitialized?: boolean; assessmentReadable?: boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean;
+  attendanceInitialized?: boolean; attendanceReadable?: boolean; assessmentInitialized?: boolean; assessmentReadable?: boolean; reportCardsInitialized?:boolean; reportCardsReadable?:boolean; reportCardsSnapshotInProgress?:boolean; reportCardsSnapshotPageCursor?:string|null; reportCardsSnapshotPullCursor?:string|null;
 }
 interface StoredStudent { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
 interface StoredCampus { id: string; version: number; context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number }; payload: EncryptedSyncPayload }
@@ -69,6 +69,9 @@ export interface SyncClientStore {
   setAssessmentSyncState?(assessmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   reportCards?():Promise<LocalReportCard[]>;
   applyReportCardSnapshot?(cards:LocalReportCard[],complete:boolean,readable?:boolean):Promise<void>;
+  beginReportCardSnapshot?():Promise<void>;
+  appendReportCardSnapshotPage?(cards:LocalReportCard[],nextPageCursor:string|null,pullCursor:string):Promise<void>;
+  commitReportCardSnapshot?():Promise<void>;
   upsertEnrollment(enrollment:LocalEnrollment):Promise<void>;
   setEnrollmentSyncState(enrollmentId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   applyEnrollmentSnapshot(enrollments:LocalEnrollment[],complete:boolean,excludedIds?:readonly string[]):Promise<void>;
@@ -312,7 +315,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(this.databaseName, 11);
+      const request = this.factory.open(this.databaseName, 12);
       request.onupgradeneeded = (event) => {
         const oldVersion = event.oldVersion;
         const db = request.result;
@@ -334,6 +337,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
         if (!db.objectStoreNames.contains("attendance-sheets")) db.createObjectStore("attendance-sheets", { keyPath: "id" });
         if (!db.objectStoreNames.contains("assessments")) db.createObjectStore("assessments", { keyPath: "id" });
         if (!db.objectStoreNames.contains("report-cards")) db.createObjectStore("report-cards", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("report-card-staging")) db.createObjectStore("report-card-staging", { keyPath: "id" });
         if (!db.objectStoreNames.contains("sync-meta")) db.createObjectStore("sync-meta", { keyPath: "id" });
         if (oldVersion < 3) {
           const cursorRequest = outboxStore.openCursor();
@@ -702,13 +706,70 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     }));
     const db=await this.open();
     await new Promise<void>((resolve,reject)=>{
-      const tx=db.transaction(["report-cards","sync-meta"],"readwrite");
+      const tx=db.transaction(readable?["report-cards","sync-meta"]:["report-cards","report-card-staging","sync-meta"],"readwrite");
       const store=tx.objectStore("report-cards");
       if(complete||!readable)store.clear();
+      if(!readable)tx.objectStore("report-card-staging").clear();
       for(const row of encrypted)store.put(row);
       const meta=tx.objectStore("sync-meta"),get=meta.get("state");
-      get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),reportCardsInitialized:complete,reportCardsReadable:readable}});
+      get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),reportCardsInitialized:complete,reportCardsReadable:readable,reportCardsSnapshotInProgress:readable?get.result?.value?.reportCardsSnapshotInProgress:false,reportCardsSnapshotPageCursor:readable?get.result?.value?.reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:readable?get.result?.value?.reportCardsSnapshotPullCursor:null}});
       tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+    });
+  }
+
+  async beginReportCardSnapshot():Promise<void> {
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(["report-card-staging","sync-meta"],"readwrite");
+      tx.objectStore("report-card-staging").clear();
+      const meta=tx.objectStore("sync-meta"),get=meta.get("state");
+      get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),reportCardsSnapshotInProgress:true,reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:null}});
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+    });
+  }
+  async appendReportCardSnapshotPage(cards:LocalReportCard[],nextPageCursor:string|null,pullCursor:string):Promise<void> {
+    if(cards.length>200||cards.some(card=>!normalizeReportCard(card))||typeof pullCursor!=="string"||!pullCursor)
+      throw new Error("Page de snapshot des bulletins invalide.");
+    const encrypted:StoredReportCard[]=await Promise.all(cards.map(async value=>{
+      const normalized=normalizeReportCard(value)!;const context=contextForReportCard(normalized);
+      return{id:normalized.reportCard.id,version:normalized.reportCard.syncVersion,context,
+        payload:await this.cipher.encrypt(normalized as unknown as Record<string,unknown>,context)};
+    }));
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(["report-card-staging","sync-meta"],"readwrite");
+      const staging=tx.objectStore("report-card-staging");
+      for(const row of encrypted)staging.put(row);
+      const meta=tx.objectStore("sync-meta"),get=meta.get("state");
+      get.onsuccess=()=>{
+        const state=(get.result?.value??{}) as ClientState;
+        if(state.reportCardsSnapshotPullCursor&&state.reportCardsSnapshotPullCursor!==pullCursor){tx.abort();return;}
+        meta.put({id:"state",value:{...state,reportCardsSnapshotInProgress:true,
+          reportCardsSnapshotPageCursor:nextPageCursor,reportCardsSnapshotPullCursor:pullCursor}});
+      };
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??new Error("Écriture du staging des bulletins interrompue."));
+    });
+  }
+  async commitReportCardSnapshot():Promise<void> {
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(["report-cards","report-card-staging","sync-meta"],"readwrite");
+      const target=tx.objectStore("report-cards"),staging=tx.objectStore("report-card-staging"),meta=tx.objectStore("sync-meta");
+      const rows=staging.getAll();
+      rows.onsuccess=()=>{
+        const stateRequest=meta.get("state");
+        stateRequest.onsuccess=()=>{
+          const state=(stateRequest.result?.value??{}) as ClientState;
+          if(!state.reportCardsSnapshotInProgress||!state.reportCardsSnapshotPullCursor){tx.abort();return;}
+          target.clear();
+          for(const row of rows.result as StoredReportCard[])target.put(row);
+          staging.clear();
+          meta.put({id:"state",value:{...state,cursor:state.reportCardsSnapshotPullCursor,
+            reportCardsInitialized:true,reportCardsReadable:true,reportCardsSnapshotInProgress:false,
+            reportCardsSnapshotPageCursor:null,reportCardsSnapshotPullCursor:null}});
+        };
+      };
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??new Error("Promotion du snapshot des bulletins interrompue."));
     });
   }
 
