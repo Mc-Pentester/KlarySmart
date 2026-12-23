@@ -56,7 +56,9 @@ export function AttendanceManager() {
         const studentMap=new Map(students.map(row=>[row.id,row]));
         const sheet=sheets.find(row=>row.schoolClassId===classId&&row.attendanceDate===date);
         const recordMap=new Map((sheet?.records??[]).map(row=>[row.enrollmentId,row]));
-        const list:AttendanceRow[]=enrollments.filter(row=>row.schoolClassId===classId&&row.status==="ACTIVE").flatMap(enrollment=>{
+        const selectedEnrollments=sheet?sheet.records.map(record=>enrollments.find(row=>row.id===record.enrollmentId)).filter((row):row is typeof enrollments[number]=>!!row):
+          enrollments.filter(row=>row.schoolClassId===classId&&row.status==="ACTIVE");
+        const list:AttendanceRow[]=selectedEnrollments.flatMap(enrollment=>{
           const student=studentMap.get(enrollment.studentId);if(!student)return[];
           const record=recordMap.get(enrollment.id);
           return [{enrollmentId:enrollment.id,studentCode:student.studentCode,firstName:student.firstName,lastName:student.lastName,
@@ -129,7 +131,9 @@ export function AttendanceManager() {
         const sheet=sheets.find(row=>row.schoolClassId===classId&&row.attendanceDate===historyDate);
         const studentMap=new Map(students.map(row=>[row.id,row]));
         const recordMap=new Map((sheet?.records??[]).map(row=>[row.enrollmentId,row]));
-        const rows:AttendanceRow[]=enrollments.filter(row=>row.schoolClassId===classId&&row.status==="ACTIVE").flatMap(enrollment=>{
+        const selectedEnrollments=sheet?sheet.records.map(record=>enrollments.find(row=>row.id===record.enrollmentId)).filter((row):row is typeof enrollments[number]=>!!row):
+          enrollments.filter(row=>row.schoolClassId===classId&&row.status==="ACTIVE");
+        const rows:AttendanceRow[]=selectedEnrollments.flatMap(enrollment=>{
           const student=studentMap.get(enrollment.studentId);if(!student)return[];
           const record=recordMap.get(enrollment.id);
           return [{enrollmentId:enrollment.id,studentCode:student.studentCode,firstName:student.firstName,lastName:student.lastName,
@@ -142,6 +146,7 @@ export function AttendanceManager() {
       } else throw new Error("L’historique demandé n’est pas disponible hors ligne.");
     } catch(e){setError(e instanceof Error?e.message:"Historique indisponible.");}
   }
+  useEffect(()=>{const refresh=()=>{void loadSheet();void loadHistory();};window.addEventListener("klarysmart:sync-settled",refresh);return()=>window.removeEventListener("klarysmart:sync-settled",refresh);},[loadSheet,classId,historyDate,syncClient]);
   function exportCsv() {
     const header=["Code d’identification","Nom","Prénom","Statut","Motif"];
     const lines=[header,...rows.map(row=>[row.studentCode,row.lastName,row.firstName,row.status?labels[row.status]:"Non renseigné",row.reason||""])]
