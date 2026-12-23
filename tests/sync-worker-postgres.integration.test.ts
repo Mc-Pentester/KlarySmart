@@ -159,14 +159,22 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     assert.equal(updatedGrade[0]?.points,"19.00");
     assert.equal(updatedGrade[0]?.syncVersion,3);
 
-    await enqueueAssessment(3,4,{grades:[{enrollmentId,points:16,comment:"Appareil deux"}]},randomUUID(),secondDeviceId);
+    // Both devices have read version 3 and therefore produce sequence 4.
+    // The first operation is accepted; the duplicate aggregate sequence from
+    // the second device is rejected at inbox insertion, before the worker can
+    // apply it. The winning grade must remain unchanged.
+    await enqueueAssessment(3,4,{grades:[{enrollmentId,points:16,comment:"Appareil un"}]},randomUUID(),deviceId);
     assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:1,failed:0});
-    const secondDeviceGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
+    await assert.rejects(
+      () => enqueueAssessment(3,4,{grades:[{enrollmentId,points:14,comment:"Appareil deux"}]},randomUUID(),secondDeviceId),
+      /Code: `23505`|Unique constraint|unique constraint|duplicate key/i,
+    );
+    const winningGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
       SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
       WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
     `;
-    assert.equal(secondDeviceGrade[0]?.points,"16.00");
-    assert.equal(secondDeviceGrade[0]?.syncVersion,4);
+    assert.equal(winningGrade[0]?.points,"16.00");
+    assert.equal(winningGrade[0]?.syncVersion,4);
     assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:0,applied:0,failed:0});
     const assessmentChanges=await admin.$queryRaw<Array<{metadata:unknown;changeVersion:number}>>`
       SELECT "metadata","changeVersion" FROM public."SyncChange"
