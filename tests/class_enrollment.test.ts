@@ -17,8 +17,9 @@ function fixture(mode:"success"|"duplicate"|"full"="success"){
   if(q.includes("set_config"))return [] as T;
   if(q.includes('FROM public."Membership"'))return [{id:principal.membershipId}] as T;
   if(q.includes('FROM public."MembershipRole"'))return [{grantedCount:1}] as T;
-  if(q.includes('FROM public."SchoolClass" cl')&&q.includes("FOR UPDATE OF cl"))return [{id:classId,academicYearId:yearId,capacity:mode==="full"?1:null,enrolledCount:mode==="full"?1:0}] as T;
+  if(q.includes('FROM public."SchoolClass" cl')&&q.includes("FOR UPDATE OF cl"))return [{id:classId,academicYearId:yearId,capacity:mode==="full"?1:null}] as T;
   if(q.includes('FROM public."Student"')&&q.includes("FOR SHARE"))return [{id:studentId}] as T;
+  if(q.includes('FROM public."StudentEnrollment" e')&&q.includes('count(*)::int AS "enrolledCount"'))return [{enrolledCount:mode==="full"?1:0}] as T;
   if(q.includes('INSERT INTO public."StudentEnrollment"'))return (mode==="duplicate"?[]:[{id:enrollmentId,studentId,academicYearId:yearId,schoolClassId:classId,status:"ACTIVE",syncVersion:1,deletedAt:null,enrolledAt:"2026-12-22T00:00:00.000Z",withdrawnAt:null,createdAt:"2026-12-22T00:00:00.000Z",updatedAt:"2026-12-22T00:00:00.000Z"}]) as T;
   if(q.includes('UPDATE public."StudentEnrollment"'))return [{id:enrollmentId,studentId,academicYearId:yearId,schoolClassId:classId,status:"WITHDRAWN",syncVersion:2,deletedAt:null,enrolledAt:"2026-12-22T00:00:00.000Z",withdrawnAt:"2026-12-22T00:00:00.000Z",createdAt:"2026-12-22T00:00:00.000Z",updatedAt:"2026-12-22T00:00:00.000Z"}] as T;
   return [] as T;
