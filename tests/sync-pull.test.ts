@@ -473,7 +473,7 @@ test("report-card snapshot is isolated and requires report.academic.read", async
 
 
 test("report-card snapshots paginate with an authenticated stable keyset cursor", async () => {
-  const rows=Array.from({length:201},(_,index)=>({
+  const rows=Array.from({length:5001},(_,index)=>({
     id:"63000000-0000-4000-8000-"+String(index+1).padStart(12,"0"),
     enrollmentId:"61000000-0000-4000-8000-000000000001",
     academicYearId:"50000000-0000-4000-8000-000000000001",
@@ -495,11 +495,23 @@ test("report-card snapshots paginate with an authenticated stable keyset cursor"
   const second=await f.snapshotHandler(makeRequest(page1.reportCardsNextCursor!));
   assert.equal(second.status,200);
   const page2=await second.json() as {reportCards:Array<{reportCard:{id:string}}>;reportCardsHasMore:boolean;reportCardsNextCursor:string|null;reportCardsSnapshotCursor:string};
-  assert.equal(page2.reportCards.length,1);
-  assert.equal(page2.reportCardsHasMore,false);
-  assert.equal(page2.reportCardsNextCursor,null);
+  assert.equal(page2.reportCards.length,200);
+  assert.equal(page2.reportCardsHasMore,true);
   assert.equal(page2.reportCardsSnapshotCursor,page1.reportCardsSnapshotCursor);
-  assert.equal(new Set([...page1.reportCards,...page2.reportCards].map(row=>row.reportCard.id)).size,201);
+  const all=[...page1.reportCards,...page2.reportCards];
+  let nextCursor=page2.reportCardsNextCursor;
+  while(nextCursor) {
+    const response=await f.snapshotHandler(makeRequest(nextCursor));
+    assert.equal(response.status,200);
+    const page=await response.json() as {reportCards:Array<{reportCard:{id:string}}>;reportCardsHasMore:boolean;reportCardsNextCursor:string|null;reportCardsSnapshotCursor:string};
+    assert.ok(page.reportCards.length<=200);
+    assert.equal(page.reportCardsSnapshotCursor,page1.reportCardsSnapshotCursor);
+    all.push(...page.reportCards);
+    nextCursor=page.reportCardsNextCursor;
+    assert.equal(page.reportCardsHasMore,!!nextCursor);
+  }
+  assert.equal(all.length,5001);
+  assert.equal(new Set(all.map(row=>row.reportCard.id)).size,5001);
   assert.equal(f.queries.filter(sql=>sql.includes("lock_sync_journal_state")).length,1);
   const cursor=page1.reportCardsNextCursor!;
   const tampered=(cursor.startsWith("A")?"B":"A")+cursor.slice(1);
