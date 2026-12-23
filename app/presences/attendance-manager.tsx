@@ -81,7 +81,7 @@ export function AttendanceManager() {
   useEffect(() => { const today=localDate(); setDate(current=>current||today); setHistoryDate(current=>current||today); const update=()=>setIsOnline(navigator.onLine); update(); window.addEventListener("online",update); window.addEventListener("offline",update); return ()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);}; }, []);
   useEffect(()=>{let disposed=false;const initialize=async()=>{
     try{
-      let scope=null;
+      let scope:ReturnType<typeof readRememberedSyncScope>=null;
       try{scope=readRememberedSyncScope(window.localStorage);}catch{/* The online session can still establish the scope. */}
       if(navigator.onLine){
         try{const session=await api("/api/auth/session");const organizationId=session.principal?.organizationId;const membershipId=session.principal?.membershipId;
