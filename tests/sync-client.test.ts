@@ -16,7 +16,7 @@ class MemoryStore implements SyncClientStore {
   classSubjectRecords = new Map<string, LocalClassSubject>();
   enrollmentRecords = new Map<string, LocalEnrollment>();
   assessmentRecords = new Map<string, LocalAssessment>();
-  async state() { return this.value; }
+  async state() { if(this.value?.initialized&&this.value.assessmentInitialized===undefined)this.value={...this.value,assessmentInitialized:true,assessmentReadable:false}; return this.value; }
   async saveState(value: NonNullable<MemoryStore["value"]>) { this.value = { ...value }; }
   async students() { return [...this.records.values()]; }
   async campuses() { return [...this.campusRecords.values()]; }
@@ -40,7 +40,7 @@ class MemoryStore implements SyncClientStore {
     this.academicYearRecords = new Map(academicYears.map(row => [row.id, row]));
     this.classRecords = new Map(classes.map(row => [row.id,row])); this.subjectRecords = new Map(subjects.map(row => [row.id,row])); this.classSubjectRecords = new Map(classSubjects.map(row => [[row.schoolClassId,row.academicYearId,row.subjectId].join(":"),row]));
     this.enrollmentRecords = new Map(enrollments.map(row => [row.id,{...row,syncState:"SYNCED"}]));
-    this.value = { ...this.value!, cursor, initialized: true, academicYearsInitialized: true, catalogInitialized:catalogComplete };
+    this.value = { ...this.value!, cursor, initialized: true, academicYearsInitialized: true, catalogInitialized:catalogComplete,assessmentInitialized:true,assessmentReadable:false };
   }
   async applyAcademicYearSnapshot(years: LocalAcademicYear[]) {
     this.academicYearRecords = new Map(years.map(row => [row.id, row]));
