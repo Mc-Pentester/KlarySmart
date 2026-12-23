@@ -13,6 +13,7 @@ function fixture(rosterIds: string[] = [enrollmentId]) {
     const query = strings.join("?"); queries.push(query); values.push(params);
     if (query.includes("set_config")) return [] as T;
     if (query.includes('INSERT INTO public."AttendanceSheet"') || query.includes('UPDATE public."AttendanceSheet"')) return [{ id: "e0000000-0000-4000-8000-000000000001" }] as T;
+    if (query.includes('FROM public."AttendanceSheet" sheet')) return [{ id:"e0000000-0000-4000-8000-000000000001",schoolClassId:classId,attendanceDate:date,syncVersion:1,createdAt:new Date("2026-12-10T10:00:00Z"),updatedAt:new Date("2026-12-10T10:00:00Z"),records:[{enrollmentId,status:"PRESENT",reason:null}] }] as T;
     if (query.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
     if (query.includes('FROM public."MembershipRole"')) return [{ grantedCount: 1 }] as T;
     if (query.includes('FROM public."SchoolClass" cl')) return [{ id: classId, academicYearId: "60000000-0000-4000-8000-000000000001", startsOn: "2026-09-01", endsOn: "2027-06-30" }] as T;
@@ -34,6 +35,7 @@ test("attendance sheet is tenant-protected and records an initial roll call with
   assert.equal(response.status, 200);
   assert.ok(f.queries.some(query => query.includes('INSERT INTO public."AttendanceRecord"')));
   assert.ok(f.queries.some(query => query.includes('INSERT INTO public."AuditEvent"')));
+  assert.ok(f.queries.some(query => query.includes('INSERT INTO public."SyncChange"')));
   const insert = f.queries.findIndex(query => query.includes('INSERT INTO public."AttendanceRecord"'));
   assert.ok(f.values[insert].includes(principal.organizationId));
 });
