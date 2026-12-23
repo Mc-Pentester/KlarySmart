@@ -159,23 +159,22 @@ test("real PostgreSQL worker applies create/update/delete atomically under runti
     assert.equal(updatedGrade[0]?.points,"19.00");
     assert.equal(updatedGrade[0]?.syncVersion,3);
 
-    // Both devices have read version 3. The first write wins; the stale second
-    // write must be rejected without overwriting the committed grade.
+    // Both devices have read version 3 and therefore produce sequence 4.
+    // The first operation is accepted; the duplicate aggregate sequence from
+    // the second device is rejected at inbox insertion, before the worker can
+    // apply it. The winning grade must remain unchanged.
     await enqueueAssessment(3,4,{grades:[{enrollmentId,points:16,comment:"Appareil un"}]},randomUUID(),deviceId);
     assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:1,failed:0});
-    const staleDeviceKey=await enqueueAssessment(3,5,{grades:[{enrollmentId,points:14,comment:"Appareil deux"}]},randomUUID(),secondDeviceId);
-    assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:1,applied:0,failed:1});
+    await assert.rejects(
+      () => enqueueAssessment(3,4,{grades:[{enrollmentId,points:14,comment:"Appareil deux"}]},randomUUID(),secondDeviceId),
+      /Unique constraint|unique constraint|duplicate key/i,
+    );
     const winningGrade=await admin.$queryRaw<Array<{points:string;syncVersion:number}>>`
       SELECT "points"::text AS "points","syncVersion" FROM public."Grade"
       WHERE "organizationId"=${organizationId}::uuid AND "assessmentId"=${assessmentId}::uuid
     `;
     assert.equal(winningGrade[0]?.points,"16.00");
     assert.equal(winningGrade[0]?.syncVersion,4);
-    const staleOperation=await admin.$queryRaw<Array<{status:string}>>`
-      SELECT "status"::text AS "status" FROM public."SyncInboxOperation"
-      WHERE "organizationId"=${organizationId}::uuid AND "idempotencyKey"=${staleDeviceKey}
-    `;
-    assert.equal(staleOperation[0]?.status,"FAILED");
     assert.deepEqual(await processSyncInboxBatch(database,organizationId,1),{processed:0,applied:0,failed:0});
     const assessmentChanges=await admin.$queryRaw<Array<{metadata:unknown;changeVersion:number}>>`
       SELECT "metadata","changeVersion" FROM public."SyncChange"
