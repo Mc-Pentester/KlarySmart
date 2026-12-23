@@ -26,7 +26,7 @@ function parsePayload(value: unknown): AttendancePayload | null {
   const body = value as Record<string, unknown>;
   if (Object.keys(body).sort().join(",") !== "attendanceDate,classId,records" ||
       typeof body.classId !== "string" || !UUID.test(body.classId) ||
-      typeof body.attendanceDate !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(body.attendanceDate) ||
+      typeof body.attendanceDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body.attendanceDate) ||
       Number.isNaN(Date.parse(body.attendanceDate)) ||
       new Date(body.attendanceDate + "T00:00:00.000Z").toISOString().slice(0, 10) !== body.attendanceDate ||
       !Array.isArray(body.records) || body.records.length < 1 || body.records.length > 500) return null;
