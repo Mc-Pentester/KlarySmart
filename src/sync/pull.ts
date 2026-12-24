@@ -123,11 +123,11 @@ function verifyCursor(value: string, secret: string, organizationId: string, dev
 function parseRequest(value: unknown): { deviceId: string; cursor: string | null; limit: number; attendanceSheets:boolean; assessmentGrades:boolean; reportCards:boolean } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const body = value as Record<string, unknown>;
-  if (Object.keys(body).some((key) => !["deviceId", "cursor", "limit", "attendanceSheets", "assessmentGrades", "reportCards"].includes(key)) ||
+  if (Object.keys(body).some((key) => !["deviceId", "cursor", "limit", "attendanceSheets", "assessmentGrades", "reportCards", "guardians"].includes(key)) ||
       typeof body.deviceId !== "string" || !UUID.test(body.deviceId) ||
       (body.cursor !== undefined && body.cursor !== null && (typeof body.cursor !== "string" || body.cursor.length > 1024)) ||
-      (body.limit !== undefined && (!Number.isInteger(body.limit) || (body.limit as number) < 1 || (body.limit as number) > MAX_LIMIT)) || (body.attendanceSheets !== undefined && body.attendanceSheets !== true) || (body.assessmentGrades !== undefined && body.assessmentGrades !== true) || (body.reportCards !== undefined && body.reportCards !== true)) return null;
-  return { deviceId: body.deviceId, cursor: typeof body.cursor === "string" ? body.cursor : null, limit: (body.limit as number | undefined) ?? DEFAULT_LIMIT, attendanceSheets: body.attendanceSheets === true, assessmentGrades: body.assessmentGrades === true, reportCards: body.reportCards === true };
+      (body.limit !== undefined && (!Number.isInteger(body.limit) || (body.limit as number) < 1 || (body.limit as number) > MAX_LIMIT)) || (body.attendanceSheets !== undefined && body.attendanceSheets !== true) || (body.assessmentGrades !== undefined && body.assessmentGrades !== true) || (body.reportCards !== undefined && body.reportCards !== true) || (body.guardians !== undefined && body.guardians !== true)) return null;
+  return { deviceId: body.deviceId, cursor: typeof body.cursor === "string" ? body.cursor : null, limit: (body.limit as number | undefined) ?? DEFAULT_LIMIT, attendanceSheets: body.attendanceSheets === true, assessmentGrades: body.assessmentGrades === true, reportCards: body.reportCards === true, guardians: body.guardians === true };
 }
 
 async function hasTenantPermission(
@@ -197,7 +197,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
   const canReadAttendance = parsed.attendanceSheets && await hasTenantPermission(tx, context.organizationId, context.membershipId, "attendance.read") && canReadEnrollments;
   const canReadAssessments = parsed.assessmentGrades && await hasTenantPermission(tx, context.organizationId, context.membershipId, "assessment.read") && await hasTenantPermission(tx, context.organizationId, context.membershipId, "grade.read");
   const canReadReportCards = parsed.reportCards && await hasTenantPermission(tx, context.organizationId, context.membershipId, "report.academic.read");
-  const canReadGuardians = await hasTenantPermission(tx, context.organizationId, context.membershipId, "guardian.read") && canReadStudents;
+  const canReadGuardians = parsed.guardians && await hasTenantPermission(tx, context.organizationId, context.membershipId, "guardian.read") && canReadStudents;
   const rows = await tx.$queryRaw<ChangeRow[]>`
     SELECT change."id", change."entityType", change."entityId", change."changeVersion",
       change."sequence", change."metadata", change."createdAt"
@@ -281,7 +281,7 @@ type SnapshotClassSubjectRow = { schoolClassId: string; academicYearId: string; 
 type SnapshotEnrollmentRow = { id: string; studentId: string; academicYearId: string; schoolClassId: string; status: string; syncVersion: number; enrolledAt: Date | string; withdrawnAt: Date | string | null; createdAt: Date | string; updatedAt: Date | string };
 type SnapshotAttendanceSheetRow = { id: string; schoolClassId: string; attendanceDate: Date | string; syncVersion: number; createdAt: Date | string; updatedAt: Date | string; records: unknown };
 type SnapshotGuardianRefRow = { id:string; syncVersion:number; updatedAt:Date|string };
-type SnapshotStudentGuardianRow = { studentId:string; guardianId:string; relationship:string; isPrimary:boolean; isLegalGuardian:boolean; hasCustody:boolean; canPickup:boolean; isEmergencyContact:boolean; emergencyPriority:number|null; syncVersion:number; updatedAt:Date|string };
+type SnapshotStudentGuardianRow = { studentId:string; guardianId:string; syncVersion:number; updatedAt:Date|string };
 
 const snapshotRoute = (secret: string | undefined): TenantRoute => async (request, context, tx) => {
   if (request.method !== "POST" || !sameOrigin(request)) return json(request.method !== "POST" ? 405 : 403, { error: "Requête non autorisée." });
@@ -407,8 +407,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY guardian."id" ASC LIMIT 5001
   ` : [];
   const studentGuardians = canReadGuardians ? await tx.$queryRaw<SnapshotStudentGuardianRow[]>`
-    SELECT link."studentId",link."guardianId",link."relationship",link."isPrimary",link."isLegalGuardian",
-      link."hasCustody",link."canPickup",link."isEmergencyContact",link."emergencyPriority",link."syncVersion",link."updatedAt"
+    SELECT link."studentId",link."guardianId",link."syncVersion",link."updatedAt"
     FROM public."StudentGuardian" link INNER JOIN public."Student" student
       ON student."organizationId"=link."organizationId" AND student."id"=link."studentId"
     WHERE link."organizationId"=${context.organizationId}::uuid AND student."deletedAt" IS NULL
