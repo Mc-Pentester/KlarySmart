@@ -37,6 +37,7 @@ export class LocalDataVault {
   private readonly now: () => number;
   private lastActivityAt: number | null = null;
   private generation = 0;
+  private keyLifecycle: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly persistentKeys: DeviceKeyStore,
@@ -56,17 +57,28 @@ export class LocalDataVault {
     return this.lastActivityAt !== null;
   }
 
+  private enqueueKeyLifecycle<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.keyLifecycle.then(operation);
+    this.keyLifecycle = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
   async unlock(): Promise<void> {
-    const key = await this.persistentKeys.getOrCreate();
-    if (key.type !== "secret" || key.extractable ||
-        key.algorithm.name !== "AES-GCM" ||
-        (key.algorithm as AesKeyAlgorithm).length !== 256 ||
-        !key.usages.includes("encrypt") || !key.usages.includes("decrypt")) {
-      throw new Error("Stored device encryption key is invalid.");
-    }
-    this.generation++;
-    this.sessionKeys.set(key);
-    this.lastActivityAt = this.now();
+    const generation = this.generation;
+    await this.enqueueKeyLifecycle(async () => {
+      if (generation !== this.generation) throw new Error("LOCAL_VAULT_LOCKED");
+      const key = await this.persistentKeys.getOrCreate();
+      if (generation !== this.generation) throw new Error("LOCAL_VAULT_LOCKED");
+      if (key.type !== "secret" || key.extractable ||
+          key.algorithm.name !== "AES-GCM" ||
+          (key.algorithm as AesKeyAlgorithm).length !== 256 ||
+          !key.usages.includes("encrypt") || !key.usages.includes("decrypt")) {
+        throw new Error("Stored device encryption key is invalid.");
+      }
+      this.generation++;
+      this.sessionKeys.set(key);
+      this.lastActivityAt = this.now();
+    });
   }
 
   lock(): void {
@@ -77,7 +89,11 @@ export class LocalDataVault {
 
   async purgeDeviceKey(): Promise<void> {
     this.lock();
-    await this.persistentKeys.destroy();
+    await this.enqueueKeyLifecycle(async () => {
+      await this.persistentKeys.destroy();
+      // Also invalidate an unlock requested while the purge was pending.
+      this.lock();
+    });
   }
 
   async encrypt(
