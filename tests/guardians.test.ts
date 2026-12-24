@@ -14,12 +14,12 @@ function fixture(granted=1,studentExists=true,duplicate=false,availableStudents=
   if(q.includes('FROM public."Membership"')&&q.includes('m."id"'))return [{id:principal.membershipId}] as T;
   if(q.includes('FROM public."MembershipRole"'))return [{grantedCount:granted}] as T;
   if(q.includes('FROM public."Guardian"')&&q.includes('count(*)'))return [{count:1}] as T;
-  if(q.includes('FROM public."Guardian"')&&q.includes('GROUP BY g."id"'))return [{id:guardianId,firstName:"Marie",lastName:"Pierre",phone:null,email:null,addressLine1:null,addressLine2:null,city:null,region:null,postalCode:null,countryCode:null,occupation:null,preferredLanguage:null,studentCount:0,students:[]}] as T;
+  if(q.includes('FROM public."Guardian"')&&q.includes('GROUP BY g."id"'))return [{id:guardianId,firstName:"Marie",lastName:"Pierre",phone:null,email:null,addressLine1:null,addressLine2:null,city:null,region:null,postalCode:null,countryCode:null,occupation:null,preferredLanguage:null,syncVersion:1,studentCount:0,students:[]}] as T;
   if(q.includes('SELECT "id" FROM public."Guardian"'))return [{id:guardianId}] as T;
   if(q.includes('SELECT "id" FROM public."Student"'))return (studentExists?availableStudents.map(id=>({id})):[]) as T;
   if(q.includes('SELECT "guardianId" FROM public."StudentGuardian"'))return (duplicate?[{guardianId}]:[]) as T;
   if(q.includes('INSERT INTO public."StudentGuardian"'))return (duplicate?[]:[{guardianId}]) as T;
-  if(q.includes('UPDATE public."Guardian"'))return [{id:guardianId}] as T;
+  if(q.includes('UPDATE public."Guardian"'))return [{id:guardianId,syncVersion:2}] as T;
   if(q.includes('INSERT INTO public."Guardian"')||q.includes('INSERT INTO public."AuditEvent"')||q.includes('SELECT pg_advisory_xact_lock')||q.includes('UPDATE public."StudentGuardian"'))return [] as T;
   throw new Error("Unexpected SQL: "+q);
  }};
@@ -28,7 +28,7 @@ function fixture(granted=1,studentExists=true,duplicate=false,availableStudents=
 }
 function req(method:string,path:string,payload?:unknown,requestOrigin=origin){return new Request(origin+path,{method,headers:{Cookie:cookie,...(payload===undefined?{}:{"Content-Type":"application/json",Origin:requestOrigin})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});}
 test("registry listing is tenant-scoped and searches profile fields",async()=>{const f=fixture();const r=await f.handlers.list(req("GET","/api/school/guardians?search=Marie"));assert.equal(r.status,200);assert.equal((await r.json() as {guardians:Array<{id:string}>}).guardians[0].id,guardianId);assert.ok(f.queries.some(q=>q.includes('g."organizationId"=?::uuid')&&q.includes('ILIKE')));});
-test("registry creation accepts optional fields and writes an audit event",async()=>{const f=fixture();const r=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre"}));assert.equal(r.status,201);assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));});
+test("registry creation initializes the guardian aggregate version and writes an audit event",async()=>{const f=fixture();const r=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre"}));assert.equal(r.status,201);const body=await r.json() as {guardian:{syncVersion:number}};assert.equal(body.guardian.syncVersion,1);assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));});
 test("invalid profile and cross-origin mutations are rejected before writes",async()=>{const f=fixture();const bad=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"",lastName:"Pierre"}));assert.equal(bad.status,400);const csrf=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre"},"https://evil.example"));assert.equal(csrf.status,403);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')),false);});
 test("registry mutations require guardian permissions",async()=>{const f=fixture(0);const r=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre"}));assert.equal(r.status,403);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')),false);});
 test("attaching a guardian requires a real student in the same tenant and is audited",async()=>{const f=fixture();const r=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Mother",isLegalGuardian:true,canPickup:true}));assert.equal(r.status,201);assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."StudentGuardian"')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));});
@@ -80,3 +80,7 @@ test("registry pagination returns requested page, bounded limit and matching tot
  assert.ok(pageQuery>=0);
  assert.deepEqual(f.values[pageQuery].slice(-2),[10,10]);
 });
+
+test("guardian profile updates increment the aggregate version atomically",async()=>{const f=fixture();const response=await f.handlers.update(req("PATCH","/api/school/guardians/"+guardianId,{phone:"+50937000000"}));assert.equal(response.status,200);const body=await response.json() as {syncVersion:number};assert.equal(body.syncVersion,2);assert.ok(f.queries.some(q=>q.includes('"syncVersion"="syncVersion"+1')&&q.includes('UPDATE public."Guardian"')));});
+
+test("promoting a new primary guardian versions the displaced relationship",async()=>{const f=fixture();const response=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent",isPrimary:true}));assert.equal(response.status,201);assert.ok(f.queries.some(q=>q.includes('UPDATE public."StudentGuardian" SET "isPrimary"=false,"syncVersion"="syncVersion"+1,"updatedAt"=now()')));});
