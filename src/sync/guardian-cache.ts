@@ -90,7 +90,7 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const request = db.transaction("guardians", "readonly").objectStore("guardians").getAll();
-      request.onsuccess = () => resolve(request.result as StoredGuardianSnapshot[]);
+      request.onsuccess = () => resolve((request.result as Array<StoredGuardianSnapshot & { id: string }>).filter(row => row.id !== "__revoked__"));
       request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_READ_FAILED"));
     });
   }
