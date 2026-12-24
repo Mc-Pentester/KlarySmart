@@ -1043,6 +1043,7 @@ export class PwaSyncClient {
     const state = await this.store.state();
     if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
     await this.guardianCache.unlock(state.deviceId);
+    if (await this.guardianCache.needsSnapshotToken(state.deviceId)) await this.syncGuardianSnapshot();
   }
   lockGuardianCache(): void { this.guardianCache?.lock(); }
   async localGuardianSnapshot(): Promise<GuardianSnapshot> {
@@ -1055,10 +1056,14 @@ export class PwaSyncClient {
     if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
     if (!this.guardianCache.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
     if (this.guardianCache.boundDeviceId !== state.deviceId) throw new Error("LOCAL_VAULT_DEVICE_MISMATCH");
+    // Capture the marker generation before the network request. A concurrent Pull writes
+    // a new token; conditional clearing below must not erase that newer requirement.
+    const snapshotToken = await this.guardianCache.needsSnapshotToken(state.deviceId);
     const snapshot = await this.json<GuardianSnapshot & { guardiansReadable: boolean }>(
       "/api/school/sync/snapshot", { deviceId: state.deviceId, guardiansOnly: true });
     if (snapshot.guardiansReadable !== true) throw new Error("GUARDIAN_READ_PERMISSION_REQUIRED");
     await this.guardianCache.replace(snapshot);
+    if (snapshotToken) await this.guardianCache.clearNeedsSnapshot(state.deviceId, snapshotToken);
   }
   async applyGuardianTombstones(changes: GuardianSyncChange[]): Promise<void> {
     if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
@@ -1502,13 +1507,29 @@ export class PwaSyncClient {
     let cursor = state.cursor;
     do {
       const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean }>("/api/school/sync/pull", {
-        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true, reportCards:true,
+        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true, reportCards:true, guardians:true,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
         throw new Error("Réponse Pull invalide.");
       for (const change of page.changes) {
         for (const [key, item] of awaiting) {
           if (item.aggregateId === change.entityId && change.changeVersion >= item.version) awaiting.delete(key);
+        }
+      }
+      // A locked or uninitialized Guardian cache cannot safely consume tombstones.
+      // Persist a non-PII resnapshot marker before advancing the shared Pull cursor.
+      const guardianChanges = page.changes.filter(change =>
+        change.entityType === "guardian" || change.entityType === "student_guardian");
+      if (guardianChanges.length && this.guardianCache) {
+        if (this.guardianCache.isUnlocked && this.guardianCache.boundDeviceId === state.deviceId) {
+          if (await this.guardianCache.hasSnapshot()) {
+            await this.applyGuardianTombstones(guardianChanges);
+          } else {
+            await this.guardianCache.markNeedsSnapshot(state.deviceId!);
+            await this.syncGuardianSnapshot();
+          }
+        } else {
+          await this.guardianCache.markNeedsSnapshot(state.deviceId!);
         }
       }
       await this.store.applyChanges(page.changes, page.nextCursor);
