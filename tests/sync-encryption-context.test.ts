@@ -32,11 +32,11 @@ test("encrypted Pull accepts UUID contexts for catalog, attendance and report-ca
       records: [{ enrollmentId, status: "PRESENT", reason: null }],
       createdAt: now, updatedAt: now, syncState: "SYNCED",
     } } },
-    { entityType: "report_card", entityId: reportCardId, changeVersion: 1, data: { reportCard: {
+    { entityType: "report_card", entityId: reportCardId, changeVersion: 1, data: { reportCard: { reportCard: {
       id: reportCardId, enrollmentId, academicYearId,
       period: "T1", status: "ISSUED", snapshot: { student: { firstName: "Marie" } },
       issuedAt: now, voidedAt: null, voidReason: null, syncVersion: 1,
-    } } },
+    } } } },
   ];
   try {
     await store.applyChanges(changes, "context-regression-cursor");
