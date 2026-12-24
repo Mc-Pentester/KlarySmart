@@ -1,3 +1,4 @@
+import { SYNC_DATABASE_VERSION } from "./database.js";
 import { createGuardianSnapshotCache, GuardianSnapshotCache, type GuardianSnapshot, type GuardianSyncChange } from "./guardian-cache.js";
 import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
 import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry } from "./outbox.js";
@@ -316,7 +317,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(this.databaseName, 12);
+      const request = this.factory.open(this.databaseName, SYNC_DATABASE_VERSION);
       request.onupgradeneeded = (event) => {
         const oldVersion = event.oldVersion;
         const db = request.result;
