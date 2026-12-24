@@ -17,7 +17,7 @@ class MemoryKeyStore implements DeviceKeyStore {
 class MemoryPersistence implements GuardianSnapshotPersistence {
   rows: StoredGuardianSnapshot[] = [];
   revokedDeviceIds = new Set<string>();
-  pendingSnapshots = new Set<string>();
+  pendingSnapshots = new Map<string, string>();
   async replace(rows: StoredGuardianSnapshot[], deviceId: string) {
     if (this.revokedDeviceIds.has(deviceId.toLowerCase())) throw new Error("GUARDIAN_CACHE_REVOKED");
     this.rows = structuredClone(rows);
@@ -28,10 +28,13 @@ class MemoryPersistence implements GuardianSnapshotPersistence {
   async markRevoked(deviceId: string) { this.rows = []; this.pendingSnapshots.delete(deviceId.toLowerCase()); this.revokedDeviceIds.add(deviceId.toLowerCase()); }
   async markNeedsSnapshot(deviceId: string) {
     if (await this.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
-    this.pendingSnapshots.add(deviceId.toLowerCase());
+    this.pendingSnapshots.set(deviceId.toLowerCase(), globalThis.crypto.randomUUID());
   }
-  async needsSnapshot(deviceId: string) { return this.pendingSnapshots.has(deviceId.toLowerCase()); }
-  async clearNeedsSnapshot(deviceId: string) { this.pendingSnapshots.delete(deviceId.toLowerCase()); }
+  async needsSnapshot(deviceId: string) { return (await this.needsSnapshotToken(deviceId)) !== null; }
+  async needsSnapshotToken(deviceId: string) { return this.pendingSnapshots.get(deviceId.toLowerCase()) ?? null; }
+  async clearNeedsSnapshot(deviceId: string, expectedToken: string) {
+    if (this.pendingSnapshots.get(deviceId.toLowerCase()) === expectedToken) this.pendingSnapshots.delete(deviceId.toLowerCase());
+  }
 }
 const deviceId = "70000000-0000-4000-8000-000000000001";
 const replacementDeviceId = "70000000-0000-4000-8000-000000000002";
@@ -71,7 +74,7 @@ test("locked Guardian cache records a non-PII resnapshot requirement until a fre
 
   await cache.markNeedsSnapshot(deviceId);
   assert.equal(await cache.needsSnapshot(deviceId), true);
-  assert.deepEqual([...persistence.pendingSnapshots], [deviceId]);
+  assert.deepEqual([...persistence.pendingSnapshots.keys()], [deviceId]);
   await cache.unlock(deviceId);
   assert.equal(await cache.needsSnapshot(deviceId), true);
   await assert.rejects(() => cache.replace({
@@ -80,8 +83,13 @@ test("locked Guardian cache records a non-PII resnapshot requirement until a fre
   }), /GUARDIAN_SNAPSHOT_INVALID/);
   assert.equal(await cache.needsSnapshot(deviceId), true, "a failed snapshot must not clear the retry marker");
 
+  const tokenBeforeRefresh = await cache.needsSnapshotToken(deviceId);
+  await persistence.markNeedsSnapshot(deviceId); // Simulate a newer Pull during snapshot retrieval.
   await cache.replace({ guardians: [], studentGuardians: [] });
-  await cache.clearNeedsSnapshot(deviceId);
+  await cache.clearNeedsSnapshot(deviceId, tokenBeforeRefresh!);
+  assert.equal(await cache.needsSnapshot(deviceId), true, "a concurrent newer marker must survive an older snapshot");
+  const latestToken = await cache.needsSnapshotToken(deviceId);
+  await cache.clearNeedsSnapshot(deviceId, latestToken!);
   assert.equal(await cache.needsSnapshot(deviceId), false);
   assert.deepEqual(await cache.read(), { guardians: [], studentGuardians: [] });
 });
