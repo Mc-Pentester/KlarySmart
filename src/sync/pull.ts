@@ -313,7 +313,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
       AND "id" = ${deviceId}::uuid AND "revokedAt" IS NULL
     FOR SHARE
   `;
-  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
+  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué.", code: "DEVICE_REVOKED" });
   const canReadStudents = await hasTenantPermission(tx, context.organizationId, context.membershipId, "student.read");
   if (!reportCardsOnly && !canReadStudents) return json(403, { error: "Permission de lecture des élèves requise." });
   const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
