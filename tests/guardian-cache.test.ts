@@ -94,3 +94,33 @@ test("device revocation locks and purges the guardian cache permanently for this
   await assert.rejects(() => cache.read(), /GUARDIAN_CACHE_REVOKED/);
   await assert.rejects(() => cache.replace(snapshot), /GUARDIAN_CACHE_REVOKED/);
 });
+
+
+test("guardian relationship tombstones remove only the matching cached relationship", async () => {
+  const persistence = new MemoryPersistence();
+  const cache = new GuardianSnapshotCache(new LocalDataVault(new MemoryKeyStore(), cryptoProvider), persistence);
+  await cache.unlock();
+  await cache.replace(snapshot);
+  await cache.applyTombstones([{
+    entityType: "student_guardian",
+    entityId: studentId + ":" + guardianId,
+    changeVersion: 3,
+    data: { tombstone: { id: studentId + ":" + guardianId, version: 3, deletedAt: "2026-12-24T02:00:00.000Z" } },
+  }]);
+  assert.deepEqual(await cache.read(), { guardians: snapshot.guardians, studentGuardians: [] });
+});
+
+test("malformed guardian tombstones are rejected without changing the cache", async () => {
+  const persistence = new MemoryPersistence();
+  const cache = new GuardianSnapshotCache(new LocalDataVault(new MemoryKeyStore(), cryptoProvider), persistence);
+  await cache.unlock();
+  await cache.replace(snapshot);
+  const before = await persistence.read();
+  await assert.rejects(() => cache.applyTombstones([{
+    entityType: "student_guardian",
+    entityId: "not-a-link",
+    changeVersion: 3,
+    data: { tombstone: { id: "not-a-link", version: 3, deletedAt: "bad-date" } },
+  }]), /GUARDIAN_TOMBSTONE_INVALID/);
+  assert.deepEqual(await persistence.read(), before);
+});
