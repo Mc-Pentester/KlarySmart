@@ -690,3 +690,32 @@ test("guardian reference snapshot requires both permissions and returns only lin
  }));
  assert.equal(noStudentResponse.status,403);
 });
+
+
+test("guardian pull delivers relationship tombstones only to devices with guardian and student read permissions", async () => {
+  const studentId = "20000000-0000-4000-8000-000000000001";
+  const guardianId = "50000000-0000-4000-8000-000000000001";
+  const entityId = studentId + ":" + guardianId;
+  const tombstone = { id: entityId, version: 2, deletedAt: "2026-12-24T02:00:00.000Z" };
+  const change = {
+    id: "80000000-0000-4000-8000-000000000099", sequence: 9n, entityType: "student_guardian",
+    entityId, changeVersion: 2,
+    metadata: { studentGuardian: { studentId, guardianId, syncVersion: 2, deleted: true }, tombstone },
+    createdAt: new Date("2026-12-24T02:00:00.000Z"),
+  };
+  const allowed = fixture([change], { guardianAllowed: true, studentAllowed: true });
+  const response = await allowed.handler(request({ deviceId, guardians: true }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { changes: Array<{ entityType: string; data: { tombstone?: typeof tombstone } }> };
+  assert.equal(body.changes[0]?.entityType, "student_guardian");
+  assert.deepEqual(body.changes[0]?.data.tombstone, tombstone);
+  const query = allowed.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("change.\"metadata\"->'studentGuardian'->>'deleted' = 'true'"));
+  assert.ok(query?.includes("'guardian', 'student_guardian'"));
+
+  const denied = fixture([change], { guardianAllowed: false, studentAllowed: true });
+  const deniedResponse = await denied.handler(request({ deviceId, guardians: true }));
+  assert.equal(deniedResponse.status, 200);
+  const deniedQuery = denied.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(deniedQuery?.includes("NOT ?::boolean AND unsupported.\"entityType\" IN ('guardian', 'student_guardian')"));
+});
