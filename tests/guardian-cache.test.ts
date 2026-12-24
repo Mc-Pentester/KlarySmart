@@ -17,6 +17,7 @@ class MemoryKeyStore implements DeviceKeyStore {
 class MemoryPersistence implements GuardianSnapshotPersistence {
   rows: StoredGuardianSnapshot[] = [];
   revokedDeviceIds = new Set<string>();
+  pendingSnapshots = new Set<string>();
   async replace(rows: StoredGuardianSnapshot[], deviceId: string) {
     if (this.revokedDeviceIds.has(deviceId.toLowerCase())) throw new Error("GUARDIAN_CACHE_REVOKED");
     this.rows = structuredClone(rows);
@@ -24,7 +25,13 @@ class MemoryPersistence implements GuardianSnapshotPersistence {
   async read() { return structuredClone(this.rows); }
   async clear(deviceId: string) { await this.replace([], deviceId); }
   async isRevoked(deviceId: string) { return this.revokedDeviceIds.has(deviceId.toLowerCase()); }
-  async markRevoked(deviceId: string) { this.rows = []; this.revokedDeviceIds.add(deviceId.toLowerCase()); }
+  async markRevoked(deviceId: string) { this.rows = []; this.pendingSnapshots.delete(deviceId.toLowerCase()); this.revokedDeviceIds.add(deviceId.toLowerCase()); }
+  async markNeedsSnapshot(deviceId: string) {
+    if (await this.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
+    this.pendingSnapshots.add(deviceId.toLowerCase());
+  }
+  async needsSnapshot(deviceId: string) { return this.pendingSnapshots.has(deviceId.toLowerCase()); }
+  async clearNeedsSnapshot(deviceId: string) { this.pendingSnapshots.delete(deviceId.toLowerCase()); }
 }
 const deviceId = "70000000-0000-4000-8000-000000000001";
 const replacementDeviceId = "70000000-0000-4000-8000-000000000002";
@@ -53,6 +60,25 @@ test("guardian cache reports snapshot readiness without decrypting or exposing r
   assert.equal(await cache.hasSnapshot(), false);
   await cache.replace(snapshot);
   assert.equal(await cache.hasSnapshot(), true);
+});
+
+test("locked Guardian cache records a non-PII resnapshot requirement until a fresh snapshot is committed", async () => {
+  const persistence = new MemoryPersistence();
+  const cache = new GuardianSnapshotCache(new LocalDataVault(new MemoryKeyStore(), cryptoProvider), persistence);
+  await cache.unlock(deviceId);
+  await cache.replace(snapshot);
+  cache.lock();
+
+  await cache.markNeedsSnapshot(deviceId);
+  assert.equal(await cache.needsSnapshot(deviceId), true);
+  assert.equal(JSON.stringify(persistence).includes(guardianId), true, "existing encrypted rows may contain ciphertext metadata only");
+  await cache.unlock(deviceId);
+  assert.equal(await cache.needsSnapshot(deviceId), true);
+
+  await cache.replace({ guardians: [], studentGuardians: [] });
+  await cache.clearNeedsSnapshot(deviceId);
+  assert.equal(await cache.needsSnapshot(deviceId), false);
+  assert.deepEqual(await cache.read(), { guardians: [], studentGuardians: [] });
 });
 
 test("guardian references are encrypted at rest and round-trip after unlock", async () => {
