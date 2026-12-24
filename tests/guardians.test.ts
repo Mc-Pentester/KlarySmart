@@ -90,10 +90,11 @@ test("guardian creation and profile changes write PII-free journal entries atomi
  const f=fixture();
  await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre",phone:"+50937000000"}));
  await f.handlers.update(req("PATCH","/api/school/guardians/"+guardianId,{phone:"+50937000001"}));
- const changes=f.queries.filter(q=>q.includes('INSERT INTO public."SyncChange"'));
- assert.equal(changes.length,2);
+ const changeIndexes=f.queries.map((query,index)=>({query,index})).filter(item=>item.query.includes('INSERT INTO public."SyncChange"'));
+ assert.equal(changeIndexes.length,2);
  assert.ok(f.queries.filter(q=>q.includes('INSERT INTO public."SyncOperation"')).length>=2);
- assert.ok(changes.every(q=>q.includes('"entityType"')));
+ assert.ok(changeIndexes.every(item=>item.query.includes('"entityType"')));
+ assert.ok(changeIndexes.every(item=>!JSON.stringify(f.values[item.index]).includes("phone")));
 });
 test("guardian attachment journals both the profile reference and student relationship",async()=>{
  const f=fixture();
