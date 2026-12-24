@@ -1502,7 +1502,7 @@ export class PwaSyncClient {
     let cursor = state.cursor;
     do {
       const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean }>("/api/school/sync/pull", {
-        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true, reportCards:true,
+        deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true, reportCards:true, guardians:true,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
         throw new Error("Réponse Pull invalide.");
@@ -1510,6 +1510,15 @@ export class PwaSyncClient {
         for (const [key, item] of awaiting) {
           if (item.aggregateId === change.entityId && change.changeVersion >= item.version) awaiting.delete(key);
         }
+      }
+      // Apply Guardian relationship tombstones before advancing the durable Pull cursor.
+      // If the encrypted cache is locked or has no snapshot yet, a later full snapshot remains authoritative.
+      if (this.guardianCache?.isUnlocked &&
+          this.guardianCache.boundDeviceId === state.deviceId &&
+          await this.guardianCache.hasSnapshot()) {
+        const guardianChanges = page.changes.filter(change =>
+          change.entityType === "guardian" || change.entityType === "student_guardian");
+        if (guardianChanges.length) await this.applyGuardianTombstones(guardianChanges);
       }
       await this.store.applyChanges(page.changes, page.nextCursor);
       if(page.reportCardsReadable===true&&state.reportCardsReadable!==true&&this.store.applyReportCardSnapshot) {
