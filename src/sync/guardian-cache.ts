@@ -9,7 +9,7 @@ export interface GuardianSnapshot {
   guardians: GuardianReference[];
   studentGuardians: StudentGuardianReference[];
 }
-interface StoredGuardianSnapshot { id: string; context: SyncEncryptionContext; payload: EncryptedSyncPayload; }
+export interface StoredGuardianSnapshot { id: string; context: SyncEncryptionContext; payload: EncryptedSyncPayload; }
 export interface GuardianSnapshotPersistence {
   replace(rows: StoredGuardianSnapshot[]): Promise<void>;
   read(): Promise<StoredGuardianSnapshot[]>;
