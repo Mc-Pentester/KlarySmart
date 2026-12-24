@@ -1,4 +1,4 @@
-import { GuardianSnapshotCache, type GuardianSnapshot } from "./guardian-cache.js";
+import { createGuardianSnapshotCache, GuardianSnapshotCache, type GuardianSnapshot } from "./guardian-cache.js";
 import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
 import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry } from "./outbox.js";
 import { studentIdentificationCode } from "./student-code.js";
@@ -1021,7 +1021,8 @@ export function createScopedPwaSyncClient(
     globalThis.crypto,
   );
   const outbox = new SyncOutbox(new IndexedDbSyncQueueStore(indexedDB, databaseName), Date.now, undefined, cipher);
-  return new PwaSyncClient(store, fetcher, outbox);
+  const guardianCache = createGuardianSnapshotCache(organizationId, membershipId, indexedDB, globalThis.crypto);
+  return new PwaSyncClient(store, fetcher, outbox, undefined, guardianCache);
 }
 
 export class PwaSyncClient {
