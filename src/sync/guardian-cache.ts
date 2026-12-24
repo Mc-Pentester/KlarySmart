@@ -192,6 +192,15 @@ export class GuardianSnapshotCache {
     return validateSnapshot({ guardians, studentGuardians });
   }
 
+  async hasSnapshot(): Promise<boolean> {
+    const deviceId = this.deviceId;
+    if (!deviceId) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    if (await this.persistence.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
+    if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
+    const rows = await this.persistence.read();
+    return rows.some(row => row.id === "__snapshot__");
+  }
+
   async applyTombstones(changes: GuardianSyncChange[]): Promise<void> {
     if (!Array.isArray(changes)) throw new Error("GUARDIAN_TOMBSTONE_INVALID");
     const snapshot = await this.read();
