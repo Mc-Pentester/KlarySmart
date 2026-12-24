@@ -48,7 +48,7 @@ const createRoute:TenantRoute=async(request,context,tx)=>{
  await tx.$queryRaw`INSERT INTO public."Guardian" ("id","organizationId","firstName","lastName","phone","email","addressLine1","addressLine2","city","region","postalCode","countryCode","occupation","preferredLanguage")
  VALUES (${id}::uuid,${context.organizationId}::uuid,${values.firstName},${values.lastName},${values.phone??null},${values.email??null},${values.addressLine1??null},${values.addressLine2??null},${values.city??null},${values.region??null},${values.postalCode??null},${values.countryCode??null},${values.occupation??null},${values.preferredLanguage??null})`;
  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'guardian.created','Guardian',${id},jsonb_build_object('fields',${columns}::text[]))`;
- return json(201,{guardian:{id,...values}});
+ return json(201,{guardian:{id,...values,syncVersion:1}});
 };
 const updateRoute:TenantRoute=async(request,context,tx)=>{
  if(request.method!=="PATCH")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
