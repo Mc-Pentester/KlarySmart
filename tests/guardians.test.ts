@@ -15,12 +15,13 @@ function fixture(granted=1,studentExists=true,duplicate=false,availableStudents=
   if(q.includes('FROM public."MembershipRole"'))return [{grantedCount:granted}] as T;
   if(q.includes('FROM public."Guardian"')&&q.includes('count(*)'))return [{count:1}] as T;
   if(q.includes('FROM public."Guardian"')&&q.includes('GROUP BY g."id"'))return [{id:guardianId,firstName:"Marie",lastName:"Pierre",phone:null,email:null,addressLine1:null,addressLine2:null,city:null,region:null,postalCode:null,countryCode:null,occupation:null,preferredLanguage:null,syncVersion:1,studentCount:0,students:[]}] as T;
+  if(q.includes('SELECT "id","syncVersion" FROM public."Guardian"'))return [{id:guardianId,syncVersion:1}] as T;
   if(q.includes('SELECT "id" FROM public."Guardian"'))return [{id:guardianId}] as T;
   if(q.includes('SELECT "id" FROM public."Student"'))return (studentExists?availableStudents.map(id=>({id})):[]) as T;
   if(q.includes('SELECT "guardianId" FROM public."StudentGuardian"'))return (duplicate?[{guardianId}]:[]) as T;
-  if(q.includes('INSERT INTO public."StudentGuardian"'))return (duplicate?[]:[{guardianId}]) as T;
+  if(q.includes('INSERT INTO public."StudentGuardian"'))return (duplicate?[]:[{guardianId,syncVersion:1}]) as T;
   if(q.includes('UPDATE public."Guardian"'))return [{id:guardianId,syncVersion:2}] as T;
-  if(q.includes('INSERT INTO public."Guardian"')||q.includes('INSERT INTO public."AuditEvent"')||q.includes('SELECT pg_advisory_xact_lock')||q.includes('UPDATE public."StudentGuardian"'))return [] as T;
+  if(q.includes('INSERT INTO public."Guardian"')||q.includes('INSERT INTO public."AuditEvent"')||q.includes('INSERT INTO public."SyncOperation"')||q.includes('INSERT INTO public."SyncChange"')||q.includes('SELECT pg_advisory_xact_lock')||q.includes('UPDATE public."StudentGuardian"'))return [] as T;
   throw new Error("Unexpected SQL: "+q);
  }};
  const db:TenantDatabase={$transaction:async<T>(cb:(tx:TenantTransaction)=>Promise<T>)=>cb(tx)};
@@ -84,3 +85,22 @@ test("registry pagination returns requested page, bounded limit and matching tot
 test("guardian profile updates increment the aggregate version atomically",async()=>{const f=fixture();const response=await f.handlers.update(req("PATCH","/api/school/guardians/"+guardianId,{phone:"+50937000000"}));assert.equal(response.status,200);const body=await response.json() as {syncVersion:number};assert.equal(body.syncVersion,2);assert.ok(f.queries.some(q=>q.includes('"syncVersion"="syncVersion"+1')&&q.includes('UPDATE public."Guardian"')));});
 
 test("promoting a new primary guardian versions the displaced relationship",async()=>{const f=fixture();const response=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent",isPrimary:true}));assert.equal(response.status,201);assert.ok(f.queries.some(q=>q.includes('UPDATE public."StudentGuardian" SET "isPrimary"=false,"syncVersion"="syncVersion"+1,"updatedAt"=now()')));});
+
+test("guardian creation and profile changes write PII-free journal entries atomically",async()=>{
+ const f=fixture();
+ await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre",phone:"+50937000000"}));
+ await f.handlers.update(req("PATCH","/api/school/guardians/"+guardianId,{phone:"+50937000001"}));
+ const changes=f.queries.filter(q=>q.includes('INSERT INTO public."SyncChange"'));
+ assert.equal(changes.length,2);
+ assert.ok(f.queries.filter(q=>q.includes('INSERT INTO public."SyncOperation"')).length>=2);
+ assert.ok(changes.every(q=>q.includes('"entityType"')));
+});
+test("guardian attachment journals both the profile reference and student relationship",async()=>{
+ const f=fixture();
+ const response=await f.handlers.attach(req("POST","/api/school/guardians/"+guardianId+"/students",{studentId,relationship:"Parent",isPrimary:true}));
+ assert.equal(response.status,201);
+ const changes=f.queries.filter(q=>q.includes('INSERT INTO public."SyncChange"'));
+ assert.equal(changes.length,2);
+ assert.ok(f.values.some(v=>v.includes("guardian")));
+ assert.ok(f.values.some(v=>v.includes("student_guardian")));
+});
