@@ -168,7 +168,7 @@ const pushRoute: TenantRoute = async (request, context, tx) => {
       AND "revokedAt" IS NULL
     FOR UPDATE
   `;
-  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
+  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué.", code: "DEVICE_REVOKED" });
 
   // Acquire all idempotency and aggregate-sequence locks in stable order. This
   // makes preflight + insert atomic across concurrent requests and tabs.

@@ -9,11 +9,19 @@ export interface GuardianSnapshot {
   guardians: GuardianReference[];
   studentGuardians: StudentGuardianReference[];
 }
+export interface GuardianSyncChange {
+  entityType: string;
+  entityId: string;
+  changeVersion: number;
+  data?: { tombstone?: { id: string; version: number; deletedAt: string } };
+}
 export interface StoredGuardianSnapshot { id: string; context: SyncEncryptionContext; payload: EncryptedSyncPayload; }
 export interface GuardianSnapshotPersistence {
-  replace(rows: StoredGuardianSnapshot[]): Promise<void>;
+  replace(rows: StoredGuardianSnapshot[], deviceId: string): Promise<void>;
   read(): Promise<StoredGuardianSnapshot[]>;
-  clear(): Promise<void>;
+  clear(deviceId: string): Promise<void>;
+  isRevoked(deviceId: string): Promise<boolean>;
+  markRevoked(deviceId: string): Promise<void>;
 }
 
 function validTimestamp(value: unknown): value is string {
@@ -62,38 +70,87 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
     });
     return this.db;
   }
-  async replace(rows: StoredGuardianSnapshot[]): Promise<void> {
+  private revocationKey(deviceId: string): string { return "__revoked__:" + deviceId.toLowerCase(); }
+  private deleteSnapshotRows(store: IDBObjectStore, done: () => void): void {
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) { done(); return; }
+      const key = String(cursor.primaryKey);
+      if (!key.startsWith("__revoked__:")) cursor.delete();
+      cursor.continue();
+    };
+  }
+  async replace(rows: StoredGuardianSnapshot[], deviceId: string): Promise<void> {
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("guardians", "readwrite");
       const store = tx.objectStore("guardians");
-      store.clear();
-      for (const row of rows) store.put(row);
+      const revoked = store.get(this.revocationKey(deviceId));
+      revoked.onsuccess = () => {
+        if (revoked.result) { tx.abort(); return; }
+        this.deleteSnapshotRows(store, () => { for (const row of rows) store.put(row); });
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_WRITE_FAILED"));
-      tx.onabort = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_WRITE_ABORTED"));
+      tx.onabort = () => reject(tx.error ?? new Error(revoked.result ? "GUARDIAN_CACHE_REVOKED" : "GUARDIAN_CACHE_WRITE_ABORTED"));
     });
   }
   async read(): Promise<StoredGuardianSnapshot[]> {
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const request = db.transaction("guardians", "readonly").objectStore("guardians").getAll();
-      request.onsuccess = () => resolve(request.result as StoredGuardianSnapshot[]);
+      request.onsuccess = () => resolve((request.result as Array<StoredGuardianSnapshot & { id: string }>).filter(row => !row.id.startsWith("__revoked__:")));
       request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_READ_FAILED"));
     });
   }
-  async clear(): Promise<void> { await this.replace([]); }
+  async clear(deviceId: string): Promise<void> { await this.replace([], deviceId); }
+  async isRevoked(deviceId: string): Promise<boolean> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction("guardians", "readonly").objectStore("guardians").get(this.revocationKey(deviceId));
+      request.onsuccess = () => resolve(!!request.result);
+      request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_READ_FAILED"));
+    });
+  }
+  async markRevoked(deviceId: string): Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("guardians", "readwrite");
+      const store = tx.objectStore("guardians");
+      this.deleteSnapshotRows(store, () => store.put({ id: this.revocationKey(deviceId), deviceId, revoked: true }));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_FAILED"));
+      tx.onabort = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_ABORTED"));
+    });
+  }
 }
 
 /** Encrypted, read-only offline cache of guardian and active-student relationship references. */
 export class GuardianSnapshotCache {
+  private deviceId: string | null = null;
   constructor(private readonly vault: LocalDataVault, private readonly persistence: GuardianSnapshotPersistence) {}
 
-  unlock(): Promise<void> { return this.vault.unlock(); }
+  async unlock(deviceId: string): Promise<void> {
+    if (!UUID.test(deviceId)) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    if (await this.persistence.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
+    this.deviceId = deviceId;
+    await this.vault.unlock();
+  }
   lock(): void { this.vault.lock(); }
+  async revoke(deviceId = this.deviceId ?? ""): Promise<void> {
+    if (!UUID.test(deviceId)) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    this.deviceId = deviceId;
+    this.vault.lock();
+    await this.persistence.markRevoked(deviceId);
+  }
+  get boundDeviceId(): string | null { return this.deviceId; }
   get isUnlocked(): boolean { return this.vault.isUnlocked; }
 
   async replace(value: unknown): Promise<void> {
+    const deviceId = this.deviceId;
+    if (!deviceId) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    if (await this.persistence.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
     const snapshot = validateSnapshot(value);
     const rows: StoredGuardianSnapshot[] = [];
@@ -111,10 +168,14 @@ export class GuardianSnapshotCache {
     rows.push({ id: "__snapshot__", context: markerContext,
       payload: await this.vault.encrypt({ kind: "snapshot_marker", version: 1 }, markerContext) });
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
-    await this.persistence.replace(rows);
+    if (await this.persistence.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
+    await this.persistence.replace(rows, deviceId);
   }
 
   async read(): Promise<GuardianSnapshot> {
+    const deviceId = this.deviceId;
+    if (!deviceId) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    if (await this.persistence.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
     const rows = await this.persistence.read();
     const guardians: GuardianReference[] = [];
@@ -131,7 +192,40 @@ export class GuardianSnapshotCache {
     return validateSnapshot({ guardians, studentGuardians });
   }
 
-  clear(): Promise<void> { return this.persistence.clear(); }
+  async applyTombstones(changes: GuardianSyncChange[]): Promise<void> {
+    if (!Array.isArray(changes)) throw new Error("GUARDIAN_TOMBSTONE_INVALID");
+    const snapshot = await this.read();
+    let guardians = snapshot.guardians;
+    let studentGuardians = snapshot.studentGuardians;
+    for (const change of changes) {
+      if (change.entityType !== "guardian" && change.entityType !== "student_guardian") continue;
+      const tombstone = change.data?.tombstone;
+      if (!tombstone) continue;
+      if (!Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1 ||
+          tombstone.id !== change.entityId || tombstone.version !== change.changeVersion ||
+          !validTimestamp(tombstone.deletedAt)) throw new Error("GUARDIAN_TOMBSTONE_INVALID");
+      if (change.entityType === "guardian") {
+        const current = guardians.find(row => row.id === change.entityId);
+        if (current && current.syncVersion <= tombstone.version) {
+          guardians = guardians.filter(row => row.id !== change.entityId);
+          studentGuardians = studentGuardians.filter(row => row.guardianId !== change.entityId);
+        }
+      } else {
+        const match = change.entityId.match(/^([0-9a-f-]{36}):([0-9a-f-]{36})$/i);
+        if (!match || !UUID.test(match[1]) || !UUID.test(match[2])) throw new Error("GUARDIAN_TOMBSTONE_INVALID");
+        studentGuardians = studentGuardians.filter(row =>
+          !(row.studentId === match[1] && row.guardianId === match[2] && row.syncVersion <= tombstone.version));
+      }
+    }
+    const linkedGuardianIds = new Set(studentGuardians.map(row => row.guardianId));
+    guardians = guardians.filter(row => linkedGuardianIds.has(row.id));
+    await this.replace({ guardians, studentGuardians });
+  }
+
+  clear(): Promise<void> {
+    if (!this.deviceId) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    return this.persistence.clear(this.deviceId);
+  }
 
   private context(version: number): SyncEncryptionContext {
     return { idempotencyKey: globalThis.crypto.randomUUID(), aggregateType: "guardian.snapshot",

@@ -170,7 +170,9 @@ test("invalid batches, oversized payloads, cross-origin writes and inactive devi
   assert.equal((await fixture().handler(request(pushBody([{ ...operation, baseVersion: 2_147_483_648 }])))).status, 400);
   assert.equal((await fixture().handler(request(pushBody([{ ...operation, payload: { note: "x".repeat(70_000) } }])))).status, 400);
   assert.equal((await fixture().handler(request(pushBody(), "https://attacker.example"))).status, 403);
-  assert.equal((await fixture({ deviceActive: false }).handler(request(pushBody()))).status, 403);
+  const revoked = await fixture({ deviceActive: false }).handler(request(pushBody()));
+  assert.equal(revoked.status, 403);
+  assert.equal((await revoked.json() as { code: string }).code, "DEVICE_REVOKED");
 });
 
 test("permission is checked before any push is stored", async () => {

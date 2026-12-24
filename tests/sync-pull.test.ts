@@ -46,6 +46,10 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
           coefficient: "1.00", status: "DRAFT", publishedAt: null, syncVersion: 2,
           createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }, grades: [] } }] as T;
 
+      if (sql.includes('FROM public."SyncChange"')) {
+        const guardianCapability = params[11] === true;
+        return rows.filter(row => !["guardian","student_guardian"].includes(String((row as {entityType?:unknown}).entityType)) || guardianCapability) as T;
+      }
       if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
       if (sql.includes('FROM public."Campus"')) return [{ id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL", syncVersion: 1, createdAt: new Date("2026-12-08T00:00:00.000Z"), updatedAt: new Date("2026-12-08T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AcademicYear"')) return [{ id: "50000000-0000-4000-8000-000000000001", name: "2026-2027", startsOn: new Date("2026-08-01T00:00:00.000Z"), endsOn: new Date("2027-06-30T00:00:00.000Z"), status: "ACTIVE", syncVersion: 2, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-08-01T00:00:00.000Z") }] as T;
@@ -56,10 +60,6 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes('FROM public."Guardian" guardian')) return [{ id:"50000000-0000-4000-8000-000000000001",syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."StudentGuardian" link')) return [{ studentId:"60000000-0000-4000-8000-000000000001",guardianId:"50000000-0000-4000-8000-000000000001",syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AttendanceSheet" sheet')) return [] as T;
-      if (sql.includes('FROM public."SyncChange"')) {
-        const guardianCapability = params[11] === true;
-        return rows.filter(row => !["guardian","student_guardian"].includes(String((row as {entityType?:unknown}).entityType)) || guardianCapability) as T;
-      }
       throw new Error("Unexpected SQL: " + sql);
     },
     $executeRaw: async (parts: TemplateStringsArray, ...params: unknown[]): Promise<number> => {
@@ -96,7 +96,7 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.ok(query?.includes('change."sequence" > ?::bigint'));
   assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
-  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet', 'assessment', 'report_card')"));
+  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet', 'assessment', 'report_card', 'guardian', 'student_guardian')"));
   assert.ok(query?.includes('MIN(unsupported."sequence")'),
     "the pull cursor must stop before the first completed event the client cannot apply");
   assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
@@ -110,7 +110,9 @@ test("pull rejects invalid cursors and unregistered devices", async () => {
   const [iv, encoded, tag] = cursor.split(".");
   const tampered = iv + "." + (encoded.startsWith("A") ? "B" : "A") + encoded.slice(1) + "." + tag;
   assert.equal((await f.handler(request({ deviceId, cursor: tampered }))).status, 400);
-  assert.equal((await fixture([], { deviceActive: false }).handler(request({ deviceId }))).status, 403);
+  const revoked = await fixture([], { deviceActive: false }).handler(request({ deviceId }));
+  assert.equal(revoked.status, 403);
+  assert.equal((await revoked.json() as { code: string }).code, "DEVICE_REVOKED");
   assert.equal((await f.handler(request({ deviceId }, "https://attacker.example"))).status, 403);
   assert.equal((await f.handler(request({ deviceId, limit: 101 }))).status, 400);
 });
@@ -687,4 +689,33 @@ test("guardian reference snapshot requires both permissions and returns only lin
   body:JSON.stringify({deviceId,guardiansOnly:true}),
  }));
  assert.equal(noStudentResponse.status,403);
+});
+
+
+test("guardian pull delivers relationship tombstones only to devices with guardian and student read permissions", async () => {
+  const studentId = "20000000-0000-4000-8000-000000000001";
+  const guardianId = "50000000-0000-4000-8000-000000000001";
+  const entityId = studentId + ":" + guardianId;
+  const tombstone = { id: entityId, version: 2, deletedAt: "2026-12-24T02:00:00.000Z" };
+  const change = {
+    id: "80000000-0000-4000-8000-000000000099", sequence: 9n, entityType: "student_guardian",
+    entityId, changeVersion: 2,
+    metadata: { studentGuardian: { studentId, guardianId, syncVersion: 2, deleted: true }, tombstone },
+    createdAt: new Date("2026-12-24T02:00:00.000Z"),
+  };
+  const allowed = fixture([change], { guardianAllowed: true, studentAllowed: true });
+  const response = await allowed.handler(request({ deviceId, guardians: true }));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { changes: Array<{ entityType: string; data: { tombstone?: typeof tombstone } }> };
+  assert.equal(body.changes[0]?.entityType, "student_guardian");
+  assert.deepEqual(body.changes[0]?.data.tombstone, tombstone);
+  const query = allowed.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(query?.includes("change.\"metadata\"->'studentGuardian'->>'deleted' = 'true'"));
+  assert.ok(query?.includes("'guardian', 'student_guardian'"));
+
+  const denied = fixture([change], { guardianAllowed: false, studentAllowed: true });
+  const deniedResponse = await denied.handler(request({ deviceId, guardians: true }));
+  assert.equal(deniedResponse.status, 200);
+  const deniedQuery = denied.queries.find(sql => sql.includes('FROM public."SyncChange"'));
+  assert.ok(deniedQuery?.includes("NOT ?::boolean AND unsupported.\"entityType\" IN ('guardian', 'student_guardian')"));
 });

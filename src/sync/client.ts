@@ -1,4 +1,4 @@
-import { createGuardianSnapshotCache, GuardianSnapshotCache, type GuardianSnapshot } from "./guardian-cache.js";
+import { createGuardianSnapshotCache, GuardianSnapshotCache, type GuardianSnapshot, type GuardianSyncChange } from "./guardian-cache.js";
 import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
 import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry } from "./outbox.js";
 import { studentIdentificationCode } from "./student-code.js";
@@ -1040,7 +1040,9 @@ export class PwaSyncClient {
   }
   async unlockGuardianCache(): Promise<void> {
     if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
-    await this.guardianCache.unlock();
+    const state = await this.store.state();
+    if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    await this.guardianCache.unlock(state.deviceId);
   }
   lockGuardianCache(): void { this.guardianCache?.lock(); }
   async localGuardianSnapshot(): Promise<GuardianSnapshot> {
@@ -1052,10 +1054,15 @@ export class PwaSyncClient {
     const state = await this.store.state();
     if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
     if (!this.guardianCache.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
+    if (this.guardianCache.boundDeviceId !== state.deviceId) throw new Error("LOCAL_VAULT_DEVICE_MISMATCH");
     const snapshot = await this.json<GuardianSnapshot & { guardiansReadable: boolean }>(
       "/api/school/sync/snapshot", { deviceId: state.deviceId, guardiansOnly: true });
     if (snapshot.guardiansReadable !== true) throw new Error("GUARDIAN_READ_PERMISSION_REQUIRED");
     await this.guardianCache.replace(snapshot);
+  }
+  async applyGuardianTombstones(changes: GuardianSyncChange[]): Promise<void> {
+    if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
+    await this.guardianCache.applyTombstones(changes);
   }
 
   private async json<T>(path: string, body?: unknown): Promise<T> {
@@ -1076,6 +1083,11 @@ export class PwaSyncClient {
         const dateDelay = Date.parse(retryAfter) - Date.now();
         const parsed = Number.isFinite(seconds) ? seconds * 1_000 : dateDelay;
         if (Number.isFinite(parsed) && parsed > 0) retryAfterMs = Math.min(parsed, 5 * 60_000);
+      }
+      if (response.status === 403 && code === "DEVICE_REVOKED") {
+        const deviceId = body && typeof body === "object" && "deviceId" in body
+          ? (body as { deviceId?: unknown }).deviceId : undefined;
+        await this.guardianCache?.revoke(typeof deviceId === "string" ? deviceId : undefined);
       }
       throw new SyncHttpError(response.status, code, undefined, path, retryAfterMs);
     }

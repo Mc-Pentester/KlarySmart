@@ -18,6 +18,8 @@ function fixture(granted=1,studentExists=true,duplicate=false,availableStudents=
   if(q.includes('SELECT "id","syncVersion" FROM public."Guardian"'))return [{id:guardianId,syncVersion:1}] as T;
   if(q.includes('SELECT "id" FROM public."Guardian"'))return [{id:guardianId}] as T;
   if(q.includes('SELECT "id" FROM public."Student"'))return (studentExists?availableStudents.map(id=>({id})):[]) as T;
+  if(q.includes('FROM public."StudentGuardian" link')&&q.includes('INNER JOIN public."Student"'))return [{syncVersion:2}] as T;
+  if(q.includes('DELETE FROM public."StudentGuardian"'))return [{studentId,guardianId}] as T;
   if(q.includes('SELECT "guardianId" FROM public."StudentGuardian"'))return (duplicate?[{guardianId}]:[]) as T;
   if(q.includes('INSERT INTO public."StudentGuardian"'))return (duplicate?[]:[{guardianId,syncVersion:1}]) as T;
   if(q.includes('UPDATE public."Guardian"'))return [{id:guardianId,syncVersion:2}] as T;
@@ -27,7 +29,7 @@ function fixture(granted=1,studentExists=true,duplicate=false,availableStudents=
  const db:TenantDatabase={$transaction:async<T>(cb:(tx:TenantTransaction)=>Promise<T>)=>cb(tx)};
  return {handlers:createGuardianRegistryHandlers({authenticate:async()=>principal},db),queries,values};
 }
-function req(method:string,path:string,payload?:unknown,requestOrigin=origin){return new Request(origin+path,{method,headers:{Cookie:cookie,...(payload===undefined?{}:{"Content-Type":"application/json",Origin:requestOrigin})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});}
+function req(method:string,path:string,payload?:unknown,requestOrigin=origin){return new Request(origin+path,{method,headers:{Cookie:cookie,Origin:requestOrigin,...(payload===undefined?{}:{"Content-Type":"application/json"})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});}
 test("registry listing is tenant-scoped and searches profile fields",async()=>{const f=fixture();const r=await f.handlers.list(req("GET","/api/school/guardians?search=Marie"));assert.equal(r.status,200);assert.equal((await r.json() as {guardians:Array<{id:string}>}).guardians[0].id,guardianId);assert.ok(f.queries.some(q=>q.includes('g."organizationId"=?::uuid')&&q.includes('ILIKE')));});
 test("registry creation initializes the guardian aggregate version and writes an audit event",async()=>{const f=fixture();const r=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre"}));assert.equal(r.status,201);const body=await r.json() as {guardian:{syncVersion:number}};assert.equal(body.guardian.syncVersion,1);assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')));assert.ok(f.queries.some(q=>q.includes('INSERT INTO public."AuditEvent"')));});
 test("invalid profile and cross-origin mutations are rejected before writes",async()=>{const f=fixture();const bad=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"",lastName:"Pierre"}));assert.equal(bad.status,400);const csrf=await f.handlers.create(req("POST","/api/school/guardians",{firstName:"Marie",lastName:"Pierre"},"https://evil.example"));assert.equal(csrf.status,403);assert.equal(f.queries.some(q=>q.includes('INSERT INTO public."Guardian"')),false);});
@@ -104,4 +106,29 @@ test("guardian attachment journals both the profile reference and student relati
  assert.equal(changes.length,2);
  assert.ok(f.values.some(v=>v.includes("guardian")));
  assert.ok(f.values.some(v=>v.includes("student_guardian")));
+});
+
+
+test("detaching a guardian creates a versioned PII-free relationship tombstone",async()=>{
+ const f=fixture();
+ const response=await f.handlers.detach(req("DELETE","/api/school/guardians/"+guardianId+"/students/"+studentId));
+ assert.equal(response.status,200);
+ const body=await response.json() as {unlinked:boolean;tombstoneVersion:number};
+ assert.equal(body.unlinked,true);
+ assert.equal(body.tombstoneVersion,3);
+ const journal=f.queries.findIndex(q=>q.includes('INSERT INTO public."SyncChange"'));
+ assert.ok(journal>=0);
+ const metadata=JSON.stringify(f.values[journal]);
+ assert.match(metadata,/deleted/);
+ assert.match(metadata,/student_guardian/);
+ assert.equal(metadata.includes("phone"),false);
+ assert.ok(f.queries.some(q=>q.includes('DELETE FROM public."StudentGuardian"')));
+ assert.ok(f.queries.some(q=>q.includes("'guardian.student_unlinked'")));
+});
+
+test("detaching a guardian rejects cross-origin requests before deleting the relationship",async()=>{
+ const f=fixture();
+ const response=await f.handlers.detach(req("DELETE","/api/school/guardians/"+guardianId+"/students/"+studentId,undefined,"https://attacker.example"));
+ assert.equal(response.status,403);
+ assert.equal(f.queries.some(q=>q.includes('DELETE FROM public."StudentGuardian"')),false);
 });
