@@ -1,3 +1,4 @@
+import { SYNC_DATABASE_VERSION } from "./database.js";
 import { isEncryptedSyncPayload, type EncryptedSyncPayload, type SyncEncryptionContext, SyncPayloadCipher } from "./crypto.js";
 
 export type SyncQueueState = "PENDING" | "IN_FLIGHT" | "BLOCKED";
@@ -208,7 +209,7 @@ export class SyncOutbox {
 }
 
 const DB_NAME = "klarysmart-sync";
-const DB_VERSION = 10;
+const DB_VERSION = SYNC_DATABASE_VERSION;
 const STORE_NAME = "outbox";
 
 export class IndexedDbSyncQueueStore implements SyncQueueStore {
