@@ -6,6 +6,7 @@ import {
   type DeviceKeyStore,
   type SyncEncryptionContext,
 } from "../src/sync/crypto.js";
+import { LocalDataVault } from "../src/sync/local-vault.js";
 
 const cryptoProvider = webcrypto as unknown as Crypto;
 
@@ -74,4 +75,39 @@ test("destroying the device key makes previous ciphertext unrecoverable", async 
   const encrypted = await cipher.encrypt({ present: true }, context);
   await store.destroy();
   await assert.rejects(() => cipher.decrypt(encrypted, context), /authenticate or decrypt/);
+});
+
+test("local vault requires an explicit unlock and locks immediately on request", async () => {
+  const vault = new LocalDataVault(new MemoryDeviceKeyStore(), cryptoProvider);
+  await assert.rejects(() => vault.encrypt({ note: "private" }, context), /LOCAL_VAULT_LOCKED/);
+  await vault.unlock();
+  assert.equal(vault.isUnlocked, true);
+  const encrypted = await vault.encrypt({ note: "private" }, context);
+  vault.lock();
+  assert.equal(vault.isUnlocked, false);
+  await assert.rejects(() => vault.decrypt(encrypted, context), /LOCAL_VAULT_LOCKED/);
+});
+
+test("local vault expires an idle session before allowing another operation", async () => {
+  let now = 10_000;
+  const vault = new LocalDataVault(new MemoryDeviceKeyStore(), cryptoProvider, {
+    idleTimeoutMs: 2_000,
+    now: () => now,
+  });
+  await vault.unlock();
+  assert.equal(vault.isUnlocked, true);
+  now += 2_000;
+  assert.equal(vault.isUnlocked, false);
+  await assert.rejects(() => vault.encrypt({ note: "private" }, context), /LOCAL_VAULT_LOCKED/);
+});
+
+test("purging the local vault destroys the persisted device key", async () => {
+  const store = new MemoryDeviceKeyStore();
+  const vault = new LocalDataVault(store, cryptoProvider);
+  await vault.unlock();
+  const encrypted = await vault.encrypt({ note: "private" }, context);
+  await vault.purgeDeviceKey();
+  assert.equal(vault.isUnlocked, false);
+  await vault.unlock();
+  await assert.rejects(() => vault.decrypt(encrypted, context), /authenticate or decrypt/);
 });
