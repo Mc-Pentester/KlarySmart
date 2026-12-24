@@ -74,7 +74,7 @@ const updateRoute:TenantRoute=async(request,context,tx)=>{
  const current=await tx.$queryRaw<Array<{id:string}>>`SELECT "id" FROM public."Guardian" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
  if(!current.length)return json(404,{error:"Responsable introuvable."});
  const keys=Object.keys(values);
- const updated=await tx.$queryRaw<Array<{id:string}>>`UPDATE public."Guardian" SET
+ const updated=await tx.$queryRaw<Array<{id:string;syncVersion:number}>>`UPDATE public."Guardian" SET
  "firstName"=COALESCE(${values.firstName??null},"firstName"),"lastName"=COALESCE(${values.lastName??null},"lastName"),
  "phone"=CASE WHEN ${Object.hasOwn(values,"phone")} THEN ${values.phone??null} ELSE "phone" END,
  "email"=CASE WHEN ${Object.hasOwn(values,"email")} THEN ${values.email??null} ELSE "email" END,
