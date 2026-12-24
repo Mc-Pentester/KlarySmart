@@ -156,6 +156,17 @@ export class IndexedDbDeviceKeyStore implements DeviceKeyStore {
     }
   }
 
+  /**
+   * Close the IndexedDB connection owned by this key store.
+   */
+  async close(): Promise<void> {
+    const database = this.database;
+    this.database = undefined;
+    if (!database) return;
+    const db = await database.catch(() => undefined);
+    db?.close();
+  }
+
   async destroy(): Promise<void> {
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {

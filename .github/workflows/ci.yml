@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        image: postgres:16-alpine
         env:
           POSTGRES_USER: klarysmart
           POSTGRES_PASSWORD: klarysmart
@@ -116,8 +116,21 @@ jobs:
         run: npm run test:auth
       - name: Run catalog soft-delete route tests
         run: npx tsx --test tests/catalog-soft-delete.test.ts
-      - name: Run enrollment and bidirectional sync unit tests
-        run: npx tsx --test tests/class_enrollment.test.ts tests/enrollment-sync-worker.test.ts tests/sync-pull.test.ts tests/sync-client.test.ts
+      - name: Test class enrollment unit
+        timeout-minutes: 10
+        run: npx tsx --test tests/class_enrollment.test.ts
+      - name: Test enrollment sync worker unit
+        timeout-minutes: 10
+        run: npx tsx --test tests/enrollment-sync-worker.test.ts
+      - name: Test sync Pull unit
+        timeout-minutes: 10
+        run: npx tsx --test tests/sync-pull.test.ts
+      - name: Test sync client unit
+        timeout-minutes: 10
+        run: npx tsx --test tests/sync-client.test.ts
+      - name: Test encrypted sync context regression
+        timeout-minutes: 10
+        run: npx tsx --test tests/sync-encryption-context.test.ts
       - name: Run catalog soft-delete PostgreSQL integration test
         run: npx tsx --test tests/catalog-soft-delete-postgres.integration.test.ts
         env:
