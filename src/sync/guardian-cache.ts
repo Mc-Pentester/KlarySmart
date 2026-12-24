@@ -70,7 +70,7 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
     });
     return this.db;
   }
-  private revocationKey(deviceId: string): string { return "__revoked__:" + deviceId; }
+  private revocationKey(deviceId: string): string { return "__revoked__:" + deviceId.toLowerCase(); }
   private deleteSnapshotRows(store: IDBObjectStore, done: () => void): void {
     const request = store.openCursor();
     request.onsuccess = () => {
