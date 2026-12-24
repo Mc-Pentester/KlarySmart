@@ -98,16 +98,16 @@ export class GuardianSnapshotCache {
     const snapshot = validateSnapshot(value);
     const rows: StoredGuardianSnapshot[] = [];
     for (const guardian of snapshot.guardians) {
-      const context = this.context(guardian.id, guardian.syncVersion);
-      rows.push({ id: "guardian:" + guardian.id, context,
+      const context = this.context(guardian.syncVersion);
+      rows.push({ id: globalThis.crypto.randomUUID(), context,
         payload: await this.vault.encrypt({ kind: "guardian", value: guardian }, context) });
     }
     for (const link of snapshot.studentGuardians) {
-      const context = this.context(link.guardianId, link.syncVersion);
-      rows.push({ id: "link:" + link.studentId + ":" + link.guardianId, context,
+      const context = this.context(link.syncVersion);
+      rows.push({ id: globalThis.crypto.randomUUID(), context,
         payload: await this.vault.encrypt({ kind: "student_guardian", value: link }, context) });
     }
-    const markerContext = this.context("00000000-0000-4000-8000-000000000001", 1);
+    const markerContext = this.context(1);
     rows.push({ id: "__snapshot__", context: markerContext,
       payload: await this.vault.encrypt({ kind: "snapshot_marker", version: 1 }, markerContext) });
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
@@ -133,9 +133,9 @@ export class GuardianSnapshotCache {
 
   clear(): Promise<void> { return this.persistence.clear(); }
 
-  private context(guardianId: string, version: number): SyncEncryptionContext {
+  private context(version: number): SyncEncryptionContext {
     return { idempotencyKey: globalThis.crypto.randomUUID(), aggregateType: "guardian.snapshot",
-      aggregateId: guardianId, sequence: version, baseVersion: version - 1 };
+      aggregateId: globalThis.crypto.randomUUID(), sequence: version, baseVersion: version - 1 };
   }
 }
 
