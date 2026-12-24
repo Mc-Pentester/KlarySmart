@@ -165,7 +165,7 @@ const pullRoute = (secret: string | undefined): TenantRoute => async (request, c
       AND "id" = ${parsed.deviceId}::uuid AND "revokedAt" IS NULL
     FOR SHARE
   `;
-  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué." });
+  if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué.", code: "DEVICE_REVOKED" });
 
   const verified = parsed.cursor
     ? verifyCursor(parsed.cursor, secret, context.organizationId, parsed.deviceId)
