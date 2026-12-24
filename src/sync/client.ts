@@ -1043,6 +1043,7 @@ export class PwaSyncClient {
     const state = await this.store.state();
     if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
     await this.guardianCache.unlock(state.deviceId);
+    if (await this.guardianCache.needsSnapshot(state.deviceId)) await this.syncGuardianSnapshot();
   }
   lockGuardianCache(): void { this.guardianCache?.lock(); }
   async localGuardianSnapshot(): Promise<GuardianSnapshot> {
@@ -1059,6 +1060,7 @@ export class PwaSyncClient {
       "/api/school/sync/snapshot", { deviceId: state.deviceId, guardiansOnly: true });
     if (snapshot.guardiansReadable !== true) throw new Error("GUARDIAN_READ_PERMISSION_REQUIRED");
     await this.guardianCache.replace(snapshot);
+    await this.guardianCache.clearNeedsSnapshot(state.deviceId);
   }
   async applyGuardianTombstones(changes: GuardianSyncChange[]): Promise<void> {
     if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
@@ -1511,14 +1513,21 @@ export class PwaSyncClient {
           if (item.aggregateId === change.entityId && change.changeVersion >= item.version) awaiting.delete(key);
         }
       }
-      // Apply Guardian relationship tombstones before advancing the durable Pull cursor.
-      // If the encrypted cache is locked or has no snapshot yet, a later full snapshot remains authoritative.
-      if (this.guardianCache?.isUnlocked &&
-          this.guardianCache.boundDeviceId === state.deviceId &&
-          await this.guardianCache.hasSnapshot()) {
-        const guardianChanges = page.changes.filter(change =>
-          change.entityType === "guardian" || change.entityType === "student_guardian");
-        if (guardianChanges.length) await this.applyGuardianTombstones(guardianChanges);
+      // A locked or uninitialized Guardian cache cannot safely consume tombstones.
+      // Persist a non-PII resnapshot marker before advancing the shared Pull cursor.
+      const guardianChanges = page.changes.filter(change =>
+        change.entityType === "guardian" || change.entityType === "student_guardian");
+      if (guardianChanges.length && this.guardianCache) {
+        if (this.guardianCache.isUnlocked && this.guardianCache.boundDeviceId === state.deviceId) {
+          if (await this.guardianCache.hasSnapshot()) {
+            await this.applyGuardianTombstones(guardianChanges);
+          } else {
+            await this.guardianCache.markNeedsSnapshot(state.deviceId!);
+            await this.syncGuardianSnapshot();
+          }
+        } else {
+          await this.guardianCache.markNeedsSnapshot(state.deviceId!);
+        }
       }
       await this.store.applyChanges(page.changes, page.nextCursor);
       if(page.reportCardsReadable===true&&state.reportCardsReadable!==true&&this.store.applyReportCardSnapshot) {
