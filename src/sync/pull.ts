@@ -120,7 +120,7 @@ function verifyCursor(value: string, secret: string, organizationId: string, dev
   } catch { return null; }
 }
 
-function parseRequest(value: unknown): { deviceId: string; cursor: string | null; limit: number; attendanceSheets:boolean; assessmentGrades:boolean; reportCards:boolean } | null {
+function parseRequest(value: unknown): { deviceId: string; cursor: string | null; limit: number; attendanceSheets:boolean; assessmentGrades:boolean; reportCards:boolean; guardians:boolean } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const body = value as Record<string, unknown>;
   if (Object.keys(body).some((key) => !["deviceId", "cursor", "limit", "attendanceSheets", "assessmentGrades", "reportCards", "guardians"].includes(key)) ||
