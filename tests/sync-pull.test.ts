@@ -56,7 +56,10 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes('FROM public."Guardian" guardian')) return [{ id:"50000000-0000-4000-8000-000000000001",syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."StudentGuardian" link')) return [{ studentId:"60000000-0000-4000-8000-000000000001",guardianId:"50000000-0000-4000-8000-000000000001",relationship:"Parent",isPrimary:true,isLegalGuardian:true,hasCustody:true,canPickup:true,isEmergencyContact:true,emergencyPriority:1,syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AttendanceSheet" sheet')) return [] as T;
-      if (sql.includes('FROM public."SyncChange"')) return rows as T;
+      if (sql.includes('FROM public."SyncChange"')) {
+        const guardianCapability = params[11] === true;
+        return rows.filter(row => !["guardian","student_guardian"].includes(String((row as {entityType?:unknown}).entityType)) || guardianCapability) as T;
+      }
       throw new Error("Unexpected SQL: " + sql);
     },
     $executeRaw: async (parts: TemplateStringsArray, ...params: unknown[]): Promise<number> => {
