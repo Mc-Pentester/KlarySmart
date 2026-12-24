@@ -53,6 +53,8 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes('FROM public."Subject"')) return [{ id: "52000000-0000-4000-8000-000000000001", code: "MATH", name: "Mathématiques", syncVersion: 1, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-07-01T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."ClassSubject"')) return [{ schoolClassId: "51000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", subjectId: "52000000-0000-4000-8000-000000000001", syncVersion: 1, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-07-01T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."StudentEnrollment"')) return [{ id: "53000000-0000-4000-8000-000000000001", studentId: "60000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", schoolClassId: "51000000-0000-4000-8000-000000000001", status: "ACTIVE", syncVersion: 1, enrolledAt: new Date("2026-08-01T00:00:00.000Z"), withdrawnAt: null, createdAt: new Date("2026-08-01T00:00:00.000Z"), updatedAt: new Date("2026-08-01T00:00:00.000Z") }] as T;
+      if (sql.includes('FROM public."Guardian" guardian')) return [{ id:"50000000-0000-4000-8000-000000000001",syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
+      if (sql.includes('FROM public."StudentGuardian" link')) return [{ studentId:"60000000-0000-4000-8000-000000000001",guardianId:"50000000-0000-4000-8000-000000000001",relationship:"Parent",isPrimary:true,isLegalGuardian:true,hasCustody:true,canPickup:true,isEmergencyContact:true,emergencyPriority:1,syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AttendanceSheet" sheet')) return [] as T;
       if (sql.includes('FROM public."SyncChange"')) return rows as T;
       throw new Error("Unexpected SQL: " + sql);
@@ -644,4 +646,33 @@ test("guardian journal changes require guardian.read and student.read",async()=>
  const noStudentResponse=await noStudent.handler(request({deviceId}));
  const noStudentBody=await noStudentResponse.json() as {guardiansReadable:boolean};
  assert.equal(noStudentBody.guardiansReadable,false);
+});
+
+test("guardian reference snapshot requires both permissions and returns only linked active-student references",async()=>{
+ const f=fixture([], {guardianAllowed:true,studentAllowed:true});
+ const response=await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot",{
+  method:"POST",headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+  body:JSON.stringify({deviceId,guardiansOnly:true}),
+ }));
+ assert.equal(response.status,200);
+ const body=await response.json() as {guardians:Array<{id:string;syncVersion:number}>;studentGuardians:Array<{studentId:string;guardianId:string}>;guardiansReadable:boolean;students:Array<unknown>};
+ assert.equal(body.guardiansReadable,true);
+ assert.equal(body.guardians.length,1);
+ assert.equal(body.studentGuardians.length,1);
+ assert.equal(body.students.length,0);
+ assert.equal(JSON.stringify(body).includes("phone"),false);
+ assert.ok(f.queries.some(sql=>sql.includes('FROM public."Guardian" guardian')&&sql.includes('student."deletedAt" IS NULL')));
+ assert.ok(f.queries.some(sql=>sql.includes('FROM public."StudentGuardian" link')&&sql.includes('student."deletedAt" IS NULL')));
+ const denied=fixture([], {guardianAllowed:false,studentAllowed:true});
+ const deniedResponse=await denied.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot",{
+  method:"POST",headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+  body:JSON.stringify({deviceId,guardiansOnly:true}),
+ }));
+ assert.equal(deniedResponse.status,403);
+ const noStudents=fixture([], {guardianAllowed:true,studentAllowed:false});
+ const noStudentResponse=await noStudents.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot",{
+  method:"POST",headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+  body:JSON.stringify({deviceId,guardiansOnly:true}),
+ }));
+ assert.equal(noStudentResponse.status,403);
 });
