@@ -16,16 +16,15 @@ class MemoryKeyStore implements DeviceKeyStore {
 }
 class MemoryPersistence implements GuardianSnapshotPersistence {
   rows: StoredGuardianSnapshot[] = [];
-  revokedDeviceId: string | null = null;
+  revokedDeviceIds = new Set<string>();
   async replace(rows: StoredGuardianSnapshot[], deviceId: string) {
-    if (this.revokedDeviceId === deviceId) throw new Error("GUARDIAN_CACHE_REVOKED");
+    if (this.revokedDeviceIds.has(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
     this.rows = structuredClone(rows);
-    this.revokedDeviceId = null;
   }
   async read() { return structuredClone(this.rows); }
   async clear(deviceId: string) { await this.replace([], deviceId); }
-  async isRevoked(deviceId: string) { return this.revokedDeviceId === deviceId; }
-  async markRevoked(deviceId: string) { this.rows = []; this.revokedDeviceId = deviceId; }
+  async isRevoked(deviceId: string) { return this.revokedDeviceIds.has(deviceId); }
+  async markRevoked(deviceId: string) { this.rows = []; this.revokedDeviceIds.add(deviceId); }
 }
 const deviceId = "70000000-0000-4000-8000-000000000001";
 const replacementDeviceId = "70000000-0000-4000-8000-000000000002";
@@ -144,4 +143,7 @@ test("revocation marker is device-scoped and does not block a newly registered d
   await assert.rejects(() => cache.read(), /GUARDIAN_SNAPSHOT_NOT_INITIALIZED/);
   await cache.replace({ guardians: [], studentGuardians: [] });
   assert.deepEqual(await cache.read(), { guardians: [], studentGuardians: [] });
+  await cache.unlock(deviceId);
+  await assert.rejects(() => cache.read(), /GUARDIAN_CACHE_REVOKED/);
+  await assert.rejects(() => cache.replace(snapshot), /GUARDIAN_CACHE_REVOKED/);
 });
