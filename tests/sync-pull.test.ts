@@ -628,14 +628,14 @@ test("pull delivers assessment aggregates only to capable devices with both read
 test("guardian journal changes require guardian.read and student.read",async()=>{
  const guardianChange={id:"80000000-0000-4000-8000-000000000021",sequence:3n,entityType:"guardian",entityId:"50000000-0000-4000-8000-000000000001",changeVersion:1,metadata:{guardian:{id:"50000000-0000-4000-8000-000000000001",syncVersion:1}},createdAt:new Date("2026-12-11T16:00:00.000Z")};
  const allowed=fixture([guardianChange],{guardianAllowed:true,studentAllowed:true});
- const response=await allowed.handler(request({deviceId}));
+ const response=await allowed.handler(request({deviceId,guardians:true}));
  assert.equal(response.status,200);
  const body=await response.json() as {changes:Array<{entityType:string;data:unknown}>;guardiansReadable:boolean};
  assert.equal(body.guardiansReadable,true);
  assert.equal(body.changes[0]?.entityType,"guardian");
  assert.equal(JSON.stringify(body.changes[0]?.data).includes("phone"),false);
  const denied=fixture([guardianChange],{guardianAllowed:false,studentAllowed:true});
- const deniedResponse=await denied.handler(request({deviceId}));
+ const deniedResponse=await denied.handler(request({deviceId,guardians:true}));
  assert.equal(deniedResponse.status,200);
  const deniedBody=await deniedResponse.json() as {guardiansReadable:boolean};
  assert.equal(deniedBody.guardiansReadable,false);
@@ -643,7 +643,7 @@ test("guardian journal changes require guardian.read and student.read",async()=>
  assert.ok(query?.includes("guardian_link"));
  assert.ok(query?.includes('guardian_link."guardianId"::text=change."entityId"'));
  const noStudent=fixture([guardianChange],{guardianAllowed:true,studentAllowed:false});
- const noStudentResponse=await noStudent.handler(request({deviceId}));
+ const noStudentResponse=await noStudent.handler(request({deviceId,guardians:true}));
  const noStudentBody=await noStudentResponse.json() as {guardiansReadable:boolean};
  assert.equal(noStudentBody.guardiansReadable,false);
 });
@@ -661,6 +661,7 @@ test("guardian reference snapshot requires both permissions and returns only lin
  assert.equal(body.studentGuardians.length,1);
  assert.equal(body.students.length,0);
  assert.equal(JSON.stringify(body).includes("phone"),false);
+ assert.equal(JSON.stringify(body).includes("hasCustody"),false);
  assert.ok(f.queries.some(sql=>sql.includes('FROM public."Guardian" guardian')&&sql.includes('student."deletedAt" IS NULL')));
  assert.ok(f.queries.some(sql=>sql.includes('FROM public."StudentGuardian" link')&&sql.includes('student."deletedAt" IS NULL')));
  const denied=fixture([], {guardianAllowed:false,studentAllowed:true});
