@@ -5,7 +5,7 @@ import { requirePermissions } from "../auth/permissions.js";
 
 type Body = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-type Guardian = { id:string; firstName:string; lastName:string; phone:string|null; email:string|null; addressLine1:string|null; addressLine2:string|null; city:string|null; region:string|null; postalCode:string|null; countryCode:string|null; occupation:string|null; preferredLanguage:string|null; createdAt:Date|string; updatedAt:Date|string };
+type Guardian = { id:string; firstName:string; lastName:string; phone:string|null; email:string|null; addressLine1:string|null; addressLine2:string|null; city:string|null; region:string|null; postalCode:string|null; countryCode:string|null; occupation:string|null; preferredLanguage:string|null; syncVersion:number; createdAt:Date|string; updatedAt:Date|string };
 function json(status:number,body:unknown):Response{return new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});}
 function sameOrigin(request:Request):boolean{const origin=request.headers.get("Origin");try{return !!origin&&origin===new URL(origin).origin&&origin===new URL(request.url).origin;}catch{return false;}}
 async function readBody(request:Request):Promise<Body|null>{if(!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("content-type")??"")||!request.body)return null;try{const raw=await request.text();if(raw.length>8192)return null;const value:unknown=JSON.parse(raw);return value!==null&&typeof value==="object"&&!Array.isArray(value)?value as Body:null;}catch{return null;}}
@@ -29,7 +29,7 @@ const listRoute:TenantRoute=async(request,context,tx)=>{
  const pageRaw=Number(url.searchParams.get("page")??"1"),limitRaw=Number(url.searchParams.get("limit")??"20");
  const page=Number.isInteger(pageRaw)?Math.max(1,Math.min(100000,pageRaw)):1,limit=Number.isInteger(limitRaw)?Math.max(1,Math.min(50,limitRaw)):20;
  const rows=await tx.$queryRaw<Array<Guardian&{studentCount:number;students:Array<{id:string;firstName:string;lastName:string;studentCode:string}>}>>`
- SELECT g."id",g."firstName",g."lastName",g."phone",g."email",g."addressLine1",g."addressLine2",g."city",g."region",g."postalCode",g."countryCode",g."occupation",g."preferredLanguage",g."createdAt",g."updatedAt",
+ SELECT g."id",g."firstName",g."lastName",g."phone",g."email",g."addressLine1",g."addressLine2",g."city",g."region",g."postalCode",g."countryCode",g."occupation",g."preferredLanguage",g."syncVersion",g."createdAt",g."updatedAt",
  COUNT(DISTINCT sg."studentId")::int AS "studentCount",
  COALESCE(jsonb_agg(DISTINCT jsonb_build_object('id',s."id",'firstName',s."firstName",'lastName',s."lastName",'studentCode',s."studentCode")) FILTER (WHERE s."id" IS NOT NULL),'[]'::jsonb) AS "students"
  FROM public."Guardian" g
@@ -67,11 +67,11 @@ const updateRoute:TenantRoute=async(request,context,tx)=>{
  "postalCode"=CASE WHEN ${Object.hasOwn(values,"postalCode")} THEN ${values.postalCode??null} ELSE "postalCode" END,
  "countryCode"=CASE WHEN ${Object.hasOwn(values,"countryCode")} THEN ${values.countryCode??null} ELSE "countryCode" END,
  "occupation"=CASE WHEN ${Object.hasOwn(values,"occupation")} THEN ${values.occupation??null} ELSE "occupation" END,
- "preferredLanguage"=CASE WHEN ${Object.hasOwn(values,"preferredLanguage")} THEN ${values.preferredLanguage??null} ELSE "preferredLanguage" END,"updatedAt"=now()
- WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid RETURNING "id"`;
+ "preferredLanguage"=CASE WHEN ${Object.hasOwn(values,"preferredLanguage")} THEN ${values.preferredLanguage??null} ELSE "preferredLanguage" END,"syncVersion"="syncVersion"+1,"updatedAt"=now()
+ WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid RETURNING "id","syncVersion"`;
  if(!updated.length)return json(404,{error:"Responsable introuvable."});
  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'guardian.updated','Guardian',${id},jsonb_build_object('fields',${keys}::text[]))`;
- return json(200,{updated:true,id});
+ return json(200,{updated:true,id,syncVersion:updated[0].syncVersion});
 };
 const attachRoute:TenantRoute=async(request,context,tx)=>{
  if(request.method!=="POST")return json(405,{error:"Méthode non autorisée."});if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
@@ -89,7 +89,7 @@ const attachRoute:TenantRoute=async(request,context,tx)=>{
  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${studentId}::text,0))`;
  const existing=await tx.$queryRaw<Array<{guardianId:string}>>`SELECT "guardianId" FROM public."StudentGuardian" WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${studentId}::uuid AND "guardianId"=${id}::uuid`;
  if(existing.length)return json(409,{error:"Ce responsable est déjà rattaché à cet élève."});
- if(body.isPrimary===true)await tx.$queryRaw`UPDATE public."StudentGuardian" SET "isPrimary"=false WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${studentId}::uuid AND "isPrimary"=true`;
+ if(body.isPrimary===true)await tx.$queryRaw`UPDATE public."StudentGuardian" SET "isPrimary"=false,"syncVersion"="syncVersion"+1,"updatedAt"=now() WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${studentId}::uuid AND "isPrimary"=true`;
  const inserted=await tx.$queryRaw<Array<{guardianId:string}>>`INSERT INTO public."StudentGuardian" ("organizationId","studentId","guardianId","relationship","isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority")
  VALUES (${context.organizationId}::uuid,${studentId}::uuid,${id}::uuid,${body.relationship.trim()},${body.isPrimary===true},${body.isLegalGuardian===true},${body.hasCustody===true},${body.canPickup===true},${body.isEmergencyContact===true},${body.emergencyPriority??null})
  ON CONFLICT ("organizationId","studentId","guardianId") DO NOTHING RETURNING "guardianId"`;
