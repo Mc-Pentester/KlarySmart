@@ -70,27 +70,37 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
     });
     return this.db;
   }
+  private revocationKey(deviceId: string): string { return "__revoked__:" + deviceId; }
+  private deleteSnapshotRows(store: IDBObjectStore, done: () => void): void {
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) { done(); return; }
+      const key = String(cursor.primaryKey);
+      if (!key.startsWith("__revoked__:")) cursor.delete();
+      cursor.continue();
+    };
+  }
   async replace(rows: StoredGuardianSnapshot[], deviceId: string): Promise<void> {
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("guardians", "readwrite");
       const store = tx.objectStore("guardians");
-      const revoked = store.get("__revoked__");
+      const revoked = store.get(this.revocationKey(deviceId));
       revoked.onsuccess = () => {
-        if (revoked.result?.deviceId === deviceId) { tx.abort(); return; }
-        store.clear();
-        for (const row of rows) store.put(row);
+        if (revoked.result) { tx.abort(); return; }
+        this.deleteSnapshotRows(store, () => { for (const row of rows) store.put(row); });
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_WRITE_FAILED"));
-      tx.onabort = () => reject(tx.error ?? new Error(revoked.result?.deviceId === deviceId ? "GUARDIAN_CACHE_REVOKED" : "GUARDIAN_CACHE_WRITE_ABORTED"));
+      tx.onabort = () => reject(tx.error ?? new Error(revoked.result ? "GUARDIAN_CACHE_REVOKED" : "GUARDIAN_CACHE_WRITE_ABORTED"));
     });
   }
   async read(): Promise<StoredGuardianSnapshot[]> {
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const request = db.transaction("guardians", "readonly").objectStore("guardians").getAll();
-      request.onsuccess = () => resolve((request.result as Array<StoredGuardianSnapshot & { id: string }>).filter(row => row.id !== "__revoked__"));
+      request.onsuccess = () => resolve((request.result as Array<StoredGuardianSnapshot & { id: string }>).filter(row => !row.id.startsWith("__revoked__:")));
       request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_READ_FAILED"));
     });
   }
@@ -98,8 +108,8 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
   async isRevoked(deviceId: string): Promise<boolean> {
     const db = await this.open();
     return new Promise((resolve, reject) => {
-      const request = db.transaction("guardians", "readonly").objectStore("guardians").get("__revoked__");
-      request.onsuccess = () => resolve(request.result?.deviceId === deviceId);
+      const request = db.transaction("guardians", "readonly").objectStore("guardians").get(this.revocationKey(deviceId));
+      request.onsuccess = () => resolve(!!request.result);
       request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_READ_FAILED"));
     });
   }
@@ -108,8 +118,7 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("guardians", "readwrite");
       const store = tx.objectStore("guardians");
-      store.clear();
-      store.put({ id: "__revoked__", deviceId, revoked: true });
+      this.deleteSnapshotRows(store, () => store.put({ id: this.revocationKey(deviceId), deviceId, revoked: true }));
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_FAILED"));
       tx.onabort = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_ABORTED"));
