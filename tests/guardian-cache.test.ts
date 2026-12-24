@@ -71,7 +71,7 @@ test("locked Guardian cache records a non-PII resnapshot requirement until a fre
 
   await cache.markNeedsSnapshot(deviceId);
   assert.equal(await cache.needsSnapshot(deviceId), true);
-  assert.equal(JSON.stringify(persistence).includes(guardianId), true, "existing encrypted rows may contain ciphertext metadata only");
+  assert.deepEqual([...persistence.pendingSnapshots], [deviceId]);
   await cache.unlock(deviceId);
   assert.equal(await cache.needsSnapshot(deviceId), true);
 
