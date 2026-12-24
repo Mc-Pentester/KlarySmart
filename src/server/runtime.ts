@@ -135,6 +135,7 @@ export function handleGuardianRegistryList(request: Request): Promise<Response> 
 export function handleGuardianRegistryCreate(request: Request): Promise<Response> { return getRuntime().guardians.create(request); }
 export function handleGuardianRegistryUpdate(request: Request): Promise<Response> { return getRuntime().guardians.update(request); }
 export function handleGuardianRegistryAttach(request: Request): Promise<Response> { return getRuntime().guardians.attach(request); }
+export function handleGuardianRegistryDetach(request: Request): Promise<Response> { return getRuntime().guardians.detach(request); }
 
 export async function requireServerSession(): Promise<void> {
   const requestHeaders = await headers();
