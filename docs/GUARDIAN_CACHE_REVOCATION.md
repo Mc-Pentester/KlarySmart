@@ -17,6 +17,6 @@ La révocation distante ne peut pas effacer instantanément les données d'un ap
 
 ## Périmètre de cette tranche
 
-Cette tranche couvre la détection de révocation, la purge persistante du cache Guardian et la propagation Pull des tombstones de détachement d'une relation élève-responsable. Le client expose l'application des tombstones via `applyGuardianTombstones`, mais cette méthode n'est pas encore raccordée automatiquement au pipeline Pull. Le snapshot complet reste donc la voie de resynchronisation autoritative. La suppression du profil Guardian lui-même et les mutations métier hors ligne ne sont pas activées ici.
+Cette tranche couvre la détection de révocation, la purge persistante du cache Guardian et la propagation Pull des tombstones de détachement d'une relation élève-responsable. Le client demande les changements Guardian au Pull. Lorsque le cache est déverrouillé sur le même appareil et qu'un snapshot chiffré est initialisé, il applique les tombstones avant de persister le nouveau curseur Pull. Si l'application échoue, le curseur n'avance pas et le lot pourra être rejoué. Un cache verrouillé ou non initialisé n'est pas modifié ; un snapshot complet reste la voie de resynchronisation autoritative. La suppression du profil Guardian lui-même et les mutations métier hors ligne ne sont pas activées ici.
 
 Aucune migration PostgreSQL, modification du Service Worker ou modification de l'outbox n'est introduite.
