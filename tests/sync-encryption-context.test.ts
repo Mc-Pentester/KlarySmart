@@ -39,13 +39,18 @@ test("encrypted Pull accepts UUID contexts for catalog, attendance and report-ca
     } } } },
   ];
   try {
+    console.error("[sync-encryption-context] stage=applyChanges:start changes=" + changes.map(change => change.entityType).join(","));
     await store.applyChanges(changes, "context-regression-cursor");
+    console.error("[sync-encryption-context] stage=applyChanges:done");
     const catalog = await store.catalog();
+    console.error("[sync-encryption-context] stage=catalog:done");
     assert.equal(catalog.classes.length, 1);
     assert.equal(catalog.subjects.length, 1);
     assert.equal(catalog.classSubjects.length, 1);
     assert.equal((await store.attendanceSheets()).length, 1);
+    console.error("[sync-encryption-context] stage=attendance:done");
     assert.equal((await store.reportCards()).length, 1);
+    console.error("[sync-encryption-context] stage=report-cards:done");
   } finally {
     indexedDB.deleteDatabase(databaseName);
     indexedDB.deleteDatabase(databaseName + "-keys");
