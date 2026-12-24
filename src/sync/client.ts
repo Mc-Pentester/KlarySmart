@@ -1021,7 +1021,7 @@ export function createScopedPwaSyncClient(
     globalThis.crypto,
   );
   const outbox = new SyncOutbox(new IndexedDbSyncQueueStore(indexedDB, databaseName), Date.now, undefined, cipher);
-  const guardianCache = createGuardianSnapshotCache(organizationId, membershipId, indexedDB, globalThis.crypto);
+  const guardianCache = createGuardianSnapshotCache(databaseName, indexedDB, globalThis.crypto);
   return new PwaSyncClient(store, fetcher, outbox, undefined, guardianCache);
 }
 
