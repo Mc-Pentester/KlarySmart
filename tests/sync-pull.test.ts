@@ -46,6 +46,10 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
           coefficient: "1.00", status: "DRAFT", publishedAt: null, syncVersion: 2,
           createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }, grades: [] } }] as T;
 
+      if (sql.includes('FROM public."SyncChange"')) {
+        const guardianCapability = params[11] === true;
+        return rows.filter(row => !["guardian","student_guardian"].includes(String((row as {entityType?:unknown}).entityType)) || guardianCapability) as T;
+      }
       if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
       if (sql.includes('FROM public."Campus"')) return [{ id: "20000000-0000-4000-8000-000000000001", name: "Campus Central", code: "CENTRAL", syncVersion: 1, createdAt: new Date("2026-12-08T00:00:00.000Z"), updatedAt: new Date("2026-12-08T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AcademicYear"')) return [{ id: "50000000-0000-4000-8000-000000000001", name: "2026-2027", startsOn: new Date("2026-08-01T00:00:00.000Z"), endsOn: new Date("2027-06-30T00:00:00.000Z"), status: "ACTIVE", syncVersion: 2, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-08-01T00:00:00.000Z") }] as T;
@@ -56,10 +60,6 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes('FROM public."Guardian" guardian')) return [{ id:"50000000-0000-4000-8000-000000000001",syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."StudentGuardian" link')) return [{ studentId:"60000000-0000-4000-8000-000000000001",guardianId:"50000000-0000-4000-8000-000000000001",syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AttendanceSheet" sheet')) return [] as T;
-      if (sql.includes('FROM public."SyncChange"')) {
-        const guardianCapability = params[11] === true;
-        return rows.filter(row => !["guardian","student_guardian"].includes(String((row as {entityType?:unknown}).entityType)) || guardianCapability) as T;
-      }
       throw new Error("Unexpected SQL: " + sql);
     },
     $executeRaw: async (parts: TemplateStringsArray, ...params: unknown[]): Promise<number> => {
