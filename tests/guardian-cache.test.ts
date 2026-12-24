@@ -143,7 +143,7 @@ test("revocation marker is device-scoped and does not block a newly registered d
   await assert.rejects(() => cache.read(), /GUARDIAN_SNAPSHOT_NOT_INITIALIZED/);
   await cache.replace({ guardians: [], studentGuardians: [] });
   assert.deepEqual(await cache.read(), { guardians: [], studentGuardians: [] });
-  await cache.unlock(deviceId);
+  await assert.rejects(() => cache.unlock(deviceId), /GUARDIAN_CACHE_REVOKED/);
   await assert.rejects(() => cache.read(), /GUARDIAN_CACHE_REVOKED/);
   await assert.rejects(() => cache.replace(snapshot), /GUARDIAN_CACHE_REVOKED/);
 });
