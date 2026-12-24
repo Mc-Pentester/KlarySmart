@@ -117,7 +117,7 @@ const attachRoute:TenantRoute=async(request,context,tx)=>{
  ON CONFLICT ("organizationId","studentId","guardianId") DO NOTHING RETURNING "guardianId","syncVersion"`;
  if(!inserted.length)return json(409,{error:"Ce responsable est déjà rattaché à cet élève."});
  await recordOnlineGuardianChange(tx,context,"guardian",id,guardian[0].syncVersion,{guardian:{id,syncVersion:guardian[0].syncVersion}});
- await recordOnlineGuardianChange(tx,context,"student_guardian",studentId+":"+id,inserted[0].syncVersion,{studentGuardian:{studentId,guardianId:id,relationship:body.relationship.trim(),isPrimary:body.isPrimary===true,isLegalGuardian:body.isLegalGuardian===true,hasCustody:body.hasCustody===true,canPickup:body.canPickup===true,isEmergencyContact:body.isEmergencyContact===true,emergencyPriority:body.emergencyPriority??null,syncVersion:inserted[0].syncVersion}});
+ await recordOnlineGuardianChange(tx,context,"student_guardian",studentId+":"+id,inserted[0].syncVersion,{studentGuardian:{studentId,guardianId:id,syncVersion:inserted[0].syncVersion}});
  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'guardian.student_linked','Guardian',${id},jsonb_build_object('studentId',${studentId},'isLegalGuardian',${body.isLegalGuardian===true},'hasCustody',${body.hasCustody===true},'canPickup',${body.canPickup===true},'isEmergencyContact',${body.isEmergencyContact===true}))`;
  return json(201,{linked:true,guardianId:id,studentId});
 };
