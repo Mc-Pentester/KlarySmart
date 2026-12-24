@@ -28,9 +28,7 @@ export interface LocalVaultOptions {
 
 /**
  * App-level lock boundary for local encrypted data.
- *
- * The persistent device key remains managed by the existing device key store.
- * This class deliberately does not cache domain records or alter sync stores.
+ * Does not cache domain records or alter the existing synchronization stores.
  */
 export class LocalDataVault {
   private readonly sessionKeys = new SessionKeyStore();
@@ -38,6 +36,7 @@ export class LocalDataVault {
   private readonly idleTimeoutMs: number;
   private readonly now: () => number;
   private lastActivityAt: number | null = null;
+  private generation = 0;
 
   constructor(
     private readonly persistentKeys: DeviceKeyStore,
@@ -65,11 +64,13 @@ export class LocalDataVault {
         !key.usages.includes("encrypt") || !key.usages.includes("decrypt")) {
       throw new Error("Stored device encryption key is invalid.");
     }
+    this.generation++;
     this.sessionKeys.set(key);
     this.lastActivityAt = this.now();
   }
 
   lock(): void {
+    this.generation++;
     this.sessionKeys.clear();
     this.lastActivityAt = null;
   }
@@ -84,7 +85,9 @@ export class LocalDataVault {
     context: SyncEncryptionContext,
   ): Promise<EncryptedSyncPayload> {
     this.assertUnlocked();
+    const generation = this.generation;
     const result = await this.cipher.encrypt(payload, context);
+    this.assertSameSession(generation);
     this.touch();
     return result;
   }
@@ -94,7 +97,9 @@ export class LocalDataVault {
     context: SyncEncryptionContext,
   ): Promise<Record<string, unknown>> {
     this.assertUnlocked();
+    const generation = this.generation;
     const result = await this.cipher.decrypt(payload, context);
+    this.assertSameSession(generation);
     this.touch();
     return result;
   }
@@ -102,6 +107,11 @@ export class LocalDataVault {
   private assertUnlocked(): void {
     this.expireIfIdle();
     if (this.lastActivityAt === null) throw new Error("LOCAL_VAULT_LOCKED");
+  }
+
+  private assertSameSession(generation: number): void {
+    this.assertUnlocked();
+    if (generation !== this.generation) throw new Error("LOCAL_VAULT_LOCKED");
   }
 
   private touch(): void { this.lastActivityAt = this.now(); }
