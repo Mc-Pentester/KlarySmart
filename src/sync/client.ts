@@ -1,3 +1,4 @@
+import { createGuardianSnapshotCache, GuardianSnapshotCache, type GuardianSnapshot } from "./guardian-cache.js";
 import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
 import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry } from "./outbox.js";
 import { studentIdentificationCode } from "./student-code.js";
@@ -1020,14 +1021,16 @@ export function createScopedPwaSyncClient(
     globalThis.crypto,
   );
   const outbox = new SyncOutbox(new IndexedDbSyncQueueStore(indexedDB, databaseName), Date.now, undefined, cipher);
-  return new PwaSyncClient(store, fetcher, outbox);
+  const guardianCache = createGuardianSnapshotCache(databaseName, indexedDB, globalThis.crypto);
+  return new PwaSyncClient(store, fetcher, outbox, undefined, guardianCache);
 }
 
 export class PwaSyncClient {
   private readonly outbox: SyncOutbox;
   constructor(private readonly store: SyncClientStore,
     private readonly fetcher: FetchLike = (input, init) => globalThis.fetch(input, init),
-    outbox?: SyncOutbox, private readonly makeId: () => string = () => crypto.randomUUID()) {
+    outbox?: SyncOutbox, private readonly makeId: () => string = () => crypto.randomUUID(),
+    private readonly guardianCache?: GuardianSnapshotCache) {
     if (outbox) {
       this.outbox = outbox;
     } else {
@@ -1035,6 +1038,26 @@ export class PwaSyncClient {
       this.outbox = new SyncOutbox(new IndexedDbSyncQueueStore(), Date.now, undefined, cipher);
     }
   }
+  async unlockGuardianCache(): Promise<void> {
+    if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
+    await this.guardianCache.unlock();
+  }
+  lockGuardianCache(): void { this.guardianCache?.lock(); }
+  async localGuardianSnapshot(): Promise<GuardianSnapshot> {
+    if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
+    return this.guardianCache.read();
+  }
+  async syncGuardianSnapshot(): Promise<void> {
+    if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
+    const state = await this.store.state();
+    if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    if (!this.guardianCache.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
+    const snapshot = await this.json<GuardianSnapshot & { guardiansReadable: boolean }>(
+      "/api/school/sync/snapshot", { deviceId: state.deviceId, guardiansOnly: true });
+    if (snapshot.guardiansReadable !== true) throw new Error("GUARDIAN_READ_PERMISSION_REQUIRED");
+    await this.guardianCache.replace(snapshot);
+  }
+
   private async json<T>(path: string, body?: unknown): Promise<T> {
     let response: Response;
     try {

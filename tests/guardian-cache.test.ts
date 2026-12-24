@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { webcrypto, randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { LocalDataVault } from "../src/sync/local-vault.js";
+import { GuardianSnapshotCache, type GuardianSnapshotPersistence, type StoredGuardianSnapshot } from "../src/sync/guardian-cache.js";
+import type { DeviceKeyStore } from "../src/sync/crypto.js";
+
+const cryptoProvider = webcrypto as unknown as Crypto;
+class MemoryKeyStore implements DeviceKeyStore {
+  private key?: CryptoKey;
+  async getOrCreate() {
+    this.key ??= await cryptoProvider.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    return this.key;
+  }
+  async destroy() { this.key = undefined; }
+}
+class MemoryPersistence implements GuardianSnapshotPersistence {
+  rows: StoredGuardianSnapshot[] = [];
+  async replace(rows: StoredGuardianSnapshot[]) { this.rows = structuredClone(rows); }
+  async read() { return structuredClone(this.rows); }
+  async clear() { this.rows = []; }
+}
+const guardianId = "50000000-0000-4000-8000-000000000001";
+const studentId = "20000000-0000-4000-8000-000000000001";
+const snapshot = {
+  guardians: [{ id: guardianId, syncVersion: 3, updatedAt: "2026-12-23T12:00:00.000Z" }],
+  studentGuardians: [{ studentId, guardianId, syncVersion: 2, updatedAt: "2026-12-23T12:01:00.000Z" }],
+};
+
+test("guardian snapshot cache requires explicit vault unlock", async () => {
+  const cache = new GuardianSnapshotCache(new LocalDataVault(new MemoryKeyStore(), cryptoProvider), new MemoryPersistence());
+  await assert.rejects(() => cache.replace(snapshot), /LOCAL_VAULT_LOCKED/);
+  await assert.rejects(() => cache.read(), /LOCAL_VAULT_LOCKED/);
+  await cache.unlock();
+  await assert.rejects(() => cache.read(), /GUARDIAN_SNAPSHOT_NOT_INITIALIZED/);
+});
+
+test("guardian references are encrypted at rest and round-trip after unlock", async () => {
+  const persistence = new MemoryPersistence();
+  const vault = new LocalDataVault(new MemoryKeyStore(), cryptoProvider);
+  const cache = new GuardianSnapshotCache(vault, persistence);
+  await cache.unlock();
+  await cache.replace(snapshot);
+  assert.equal(JSON.stringify(persistence.rows).includes(guardianId), false);
+  assert.equal(JSON.stringify(persistence.rows).includes(studentId), false);
+  assert.deepEqual(await cache.read(), snapshot);
+  cache.lock();
+  await assert.rejects(() => cache.read(), /LOCAL_VAULT_LOCKED/);
+});
+
+test("invalid or cross-snapshot relationship references do not replace the last complete cache", async () => {
+  const persistence = new MemoryPersistence();
+  const cache = new GuardianSnapshotCache(new LocalDataVault(new MemoryKeyStore(), cryptoProvider), persistence);
+  await cache.unlock();
+  await cache.replace(snapshot);
+  const before = await persistence.read();
+  await assert.rejects(() => cache.replace({
+    guardians: snapshot.guardians,
+    studentGuardians: [{ ...snapshot.studentGuardians[0], guardianId: randomUUID() }],
+  }), /GUARDIAN_SNAPSHOT_INVALID/);
+  assert.deepEqual(await persistence.read(), before);
+  assert.deepEqual(await cache.read(), snapshot);
+});
+
+test("empty authorized snapshot clears previously cached references", async () => {
+  const persistence = new MemoryPersistence();
+  const cache = new GuardianSnapshotCache(new LocalDataVault(new MemoryKeyStore(), cryptoProvider), persistence);
+  await cache.unlock();
+  await cache.replace(snapshot);
+  await cache.replace({ guardians: [], studentGuardians: [] });
+  assert.deepEqual(await cache.read(), { guardians: [], studentGuardians: [] });
+});
