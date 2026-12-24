@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AuthHttpService } from "../auth/http.js";
-import { createTenantContextMiddleware, type TenantDatabase, type TenantRoute } from "../auth/tenant-context.js";
+import { createTenantContextMiddleware, type TenantDatabase, type TenantRequestContext, type TenantRoute, type TenantTransaction } from "../auth/tenant-context.js";
 import { requirePermissions } from "../auth/permissions.js";
 
 type Body = Record<string, unknown>;
@@ -23,6 +23,23 @@ function profile(body:Body,partial:boolean):Record<string,string|null>|null{
  return result;
 }
 function guardianId(request:Request):string|null{const m=new URL(request.url).pathname.match(/\/guardians\/([0-9a-f-]{36})(?:\/students)?$/i);return m&&UUID.test(m[1])?m[1]:null;}
+async function recordOnlineGuardianChange(
+ tx:TenantTransaction,context:TenantRequestContext,entityType:"guardian"|"student_guardian",
+ entityId:string,version:number,metadata:Record<string,unknown>,
+):Promise<void>{
+ const operationId=randomUUID(),idempotencyKey="online:"+randomUUID();
+ const payload=JSON.stringify({entityType,entityId,version,metadata});
+ const payloadHash=createHash("sha256").update(payload).digest("hex");
+ await tx.$queryRaw`INSERT INTO public."SyncOperation"
+ ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","receivedAt","completedAt")
+ VALUES (${operationId}::uuid,${context.organizationId}::uuid,NULL,${idempotencyKey},${payloadHash},
+ 'PUSH'::"SyncOperationType",'COMPLETED'::"SyncOperationStatus",now(),now())`;
+ await tx.$queryRaw`INSERT INTO public."SyncChange"
+ ("id","organizationId","operationId","entityType","entityId","changeVersion","metadata","createdAt")
+ VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${operationId}::uuid,${entityType},${entityId},${version},
+ ${JSON.stringify(metadata)}::jsonb,now())`;
+}
+
 const listRoute:TenantRoute=async(request,context,tx)=>{
  if(request.method!=="GET")return json(405,{error:"Méthode non autorisée."});
  const url=new URL(request.url),search=(url.searchParams.get("search")??"").trim().slice(0,100);
@@ -47,6 +64,7 @@ const createRoute:TenantRoute=async(request,context,tx)=>{
  const id=randomUUID(),columns=Object.keys(values);
  await tx.$queryRaw`INSERT INTO public."Guardian" ("id","organizationId","firstName","lastName","phone","email","addressLine1","addressLine2","city","region","postalCode","countryCode","occupation","preferredLanguage")
  VALUES (${id}::uuid,${context.organizationId}::uuid,${values.firstName},${values.lastName},${values.phone??null},${values.email??null},${values.addressLine1??null},${values.addressLine2??null},${values.city??null},${values.region??null},${values.postalCode??null},${values.countryCode??null},${values.occupation??null},${values.preferredLanguage??null})`;
+ await recordOnlineGuardianChange(tx,context,"guardian",id,1,{guardian:{id,syncVersion:1}});
  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'guardian.created','Guardian',${id},jsonb_build_object('fields',${columns}::text[]))`;
  return json(201,{guardian:{id,...values,syncVersion:1}});
 };
@@ -70,6 +88,7 @@ const updateRoute:TenantRoute=async(request,context,tx)=>{
  "preferredLanguage"=CASE WHEN ${Object.hasOwn(values,"preferredLanguage")} THEN ${values.preferredLanguage??null} ELSE "preferredLanguage" END,"syncVersion"="syncVersion"+1,"updatedAt"=now()
  WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid RETURNING "id","syncVersion"`;
  if(!updated.length)return json(404,{error:"Responsable introuvable."});
+ await recordOnlineGuardianChange(tx,context,"guardian",id,updated[0].syncVersion,{guardian:{id,syncVersion:updated[0].syncVersion}});
  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'guardian.updated','Guardian',${id},jsonb_build_object('fields',${keys}::text[]))`;
  return json(200,{updated:true,id,syncVersion:updated[0].syncVersion});
 };
@@ -84,16 +103,21 @@ const attachRoute:TenantRoute=async(request,context,tx)=>{
  const studentId=String(body.studentId);
  const exists=await tx.$queryRaw<Array<{id:string}>>`SELECT "id" FROM public."Student" WHERE "id"=${studentId}::uuid AND "organizationId"=${context.organizationId}::uuid AND "deletedAt" IS NULL`;
  if(!exists.length)return json(404,{error:"Élève introuvable dans cet établissement."});
- const guardian=await tx.$queryRaw<Array<{id:string}>>`SELECT "id" FROM public."Guardian" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
+ const guardian=await tx.$queryRaw<Array<{id:string;syncVersion:number}>>`SELECT "id","syncVersion" FROM public."Guardian" WHERE "id"=${id}::uuid AND "organizationId"=${context.organizationId}::uuid`;
  if(!guardian.length)return json(404,{error:"Responsable introuvable."});
  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${studentId}::text,0))`;
  const existing=await tx.$queryRaw<Array<{guardianId:string}>>`SELECT "guardianId" FROM public."StudentGuardian" WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${studentId}::uuid AND "guardianId"=${id}::uuid`;
  if(existing.length)return json(409,{error:"Ce responsable est déjà rattaché à cet élève."});
- if(body.isPrimary===true)await tx.$queryRaw`UPDATE public."StudentGuardian" SET "isPrimary"=false,"syncVersion"="syncVersion"+1,"updatedAt"=now() WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${studentId}::uuid AND "isPrimary"=true`;
- const inserted=await tx.$queryRaw<Array<{guardianId:string}>>`INSERT INTO public."StudentGuardian" ("organizationId","studentId","guardianId","relationship","isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority")
+ if(body.isPrimary===true){
+  const displaced=await tx.$queryRaw<Array<{studentId:string;guardianId:string;syncVersion:number}>>`UPDATE public."StudentGuardian" SET "isPrimary"=false,"syncVersion"="syncVersion"+1,"updatedAt"=now() WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${studentId}::uuid AND "isPrimary"=true RETURNING "studentId","guardianId","syncVersion"`;
+  for(const link of displaced)await recordOnlineGuardianChange(tx,context,"student_guardian",link.studentId+":"+link.guardianId,link.syncVersion,{studentGuardian:{studentId:link.studentId,guardianId:link.guardianId,syncVersion:link.syncVersion}});
+ }
+ const inserted=await tx.$queryRaw<Array<{guardianId:string;syncVersion:number}>>`INSERT INTO public."StudentGuardian" ("organizationId","studentId","guardianId","relationship","isPrimary","isLegalGuardian","hasCustody","canPickup","isEmergencyContact","emergencyPriority")
  VALUES (${context.organizationId}::uuid,${studentId}::uuid,${id}::uuid,${body.relationship.trim()},${body.isPrimary===true},${body.isLegalGuardian===true},${body.hasCustody===true},${body.canPickup===true},${body.isEmergencyContact===true},${body.emergencyPriority??null})
- ON CONFLICT ("organizationId","studentId","guardianId") DO NOTHING RETURNING "guardianId"`;
+ ON CONFLICT ("organizationId","studentId","guardianId") DO NOTHING RETURNING "guardianId","syncVersion"`;
  if(!inserted.length)return json(409,{error:"Ce responsable est déjà rattaché à cet élève."});
+ await recordOnlineGuardianChange(tx,context,"guardian",id,guardian[0].syncVersion,{guardian:{id,syncVersion:guardian[0].syncVersion}});
+ await recordOnlineGuardianChange(tx,context,"student_guardian",studentId+":"+id,inserted[0].syncVersion,{studentGuardian:{studentId,guardianId:id,relationship:body.relationship.trim(),isPrimary:body.isPrimary===true,isLegalGuardian:body.isLegalGuardian===true,hasCustody:body.hasCustody===true,canPickup:body.canPickup===true,isEmergencyContact:body.isEmergencyContact===true,emergencyPriority:body.emergencyPriority??null,syncVersion:inserted[0].syncVersion}});
  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'guardian.student_linked','Guardian',${id},jsonb_build_object('studentId',${studentId},'isLegalGuardian',${body.isLegalGuardian===true},'hasCustody',${body.hasCustody===true},'canPickup',${body.canPickup===true},'isEmergencyContact',${body.isEmergencyContact===true}))`;
  return json(201,{linked:true,guardianId:id,studentId});
 };
