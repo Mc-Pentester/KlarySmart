@@ -1,8 +1,11 @@
+import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
+import { SYNC_DATABASE_VERSION, SYNC_OBJECT_STORE_NAMES } from "../src/sync/database.js";
 import { test } from "node:test";
 import { webcrypto } from "node:crypto";
 import { SyncPayloadCipher, isEncryptedSyncPayload } from "../src/sync/crypto.js";
-import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
+import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
+import { IndexedDbSyncClientStore } from "../src/sync/client.js";
 
 class MemoryStore implements SyncQueueStore {
   entries = new Map<string, SyncQueueEntry>();
@@ -142,4 +145,63 @@ test("encrypted outbox persists ciphertext and sends plaintext only to the trans
   });
   assert.equal(result.accepted, 1);
   assert.deepEqual(sentPayload, sensitivePayload);
+});
+
+test("sync client and outbox share the current IndexedDB schema version", () => {
+  assert.equal(SYNC_DATABASE_VERSION, 12);
+  assert.deepEqual(SYNC_OBJECT_STORE_NAMES, [
+    "outbox", "students", "campuses", "academic-years", "school-catalog", "enrollments",
+    "attendance-sheets", "assessments", "report-cards", "report-card-staging", "sync-meta",
+  ]);
+});
+
+
+test("client and outbox open the shared IndexedDB schema in either order", async () => {
+  const factory = globalThis.indexedDB;
+  assert.ok(factory, "Node runtime must expose the IndexedDB implementation");
+
+  const expectedStores = [...SYNC_OBJECT_STORE_NAMES];
+  const scenarios = [
+    { name: "outbox-first", open: async (databaseName: string) => {
+      const outbox = new IndexedDbSyncQueueStore(factory, databaseName);
+      await outbox.all();
+      const client = new IndexedDbSyncClientStore(factory, webcrypto as unknown as Crypto, databaseName);
+      await client.state();
+      return { client, outbox };
+    } },
+    { name: "client-first", open: async (databaseName: string) => {
+      const client = new IndexedDbSyncClientStore(factory, webcrypto as unknown as Crypto, databaseName);
+      await client.state();
+      const outbox = new IndexedDbSyncQueueStore(factory, databaseName);
+      await outbox.all();
+      return { client, outbox };
+    } },
+  ];
+
+  for (const scenario of scenarios) {
+    const databaseName = `klarysmart-sync-schema-${scenario.name}-${webcrypto.randomUUID()}`;
+    const stores = await scenario.open(databaseName);
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = factory.open(databaseName, SYNC_DATABASE_VERSION);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("Unable to inspect IndexedDB schema."));
+      request.onblocked = () => reject(new Error("IndexedDB schema inspection was blocked."));
+    });
+
+    try {
+      assert.deepEqual([...database.objectStoreNames].sort(), [...expectedStores].sort(), scenario.name);
+      const transaction = database.transaction("outbox", "readonly");
+      const outboxStore = transaction.objectStore("outbox");
+      assert.equal(outboxStore.indexNames.contains("idempotencyKey"), true, scenario.name);
+      assert.equal(outboxStore.indexNames.contains("aggregateSequence"), true, scenario.name);
+    } finally {
+      database.close();
+      const clientConnection = (stores.client as unknown as { db?: Promise<IDBDatabase> }).db;
+      const outboxConnection = (stores.outbox as unknown as { database?: Promise<IDBDatabase> }).database;
+      await Promise.all([
+        clientConnection?.then((connection) => connection.close()),
+        outboxConnection?.then((connection) => connection.close()),
+      ]);
+    }
+  }
 });

@@ -1,3 +1,4 @@
+import { SYNC_DATABASE_VERSION, SYNC_OBJECT_STORE_NAMES } from "./database.js";
 import { isEncryptedSyncPayload, type EncryptedSyncPayload, type SyncEncryptionContext, SyncPayloadCipher } from "./crypto.js";
 
 export type SyncQueueState = "PENDING" | "IN_FLIGHT" | "BLOCKED";
@@ -208,7 +209,7 @@ export class SyncOutbox {
 }
 
 const DB_NAME = "klarysmart-sync";
-const DB_VERSION = 10;
+const DB_VERSION = SYNC_DATABASE_VERSION;
 const STORE_NAME = "outbox";
 
 export class IndexedDbSyncQueueStore implements SyncQueueStore {
@@ -227,8 +228,10 @@ export class IndexedDbSyncQueueStore implements SyncQueueStore {
           : db.createObjectStore(STORE_NAME, { keyPath: "id" });
         if (!store.indexNames.contains("idempotencyKey")) store.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
         if (!store.indexNames.contains("aggregateSequence")) store.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
-        for (const name of ["students","campuses","academic-years","school-catalog","enrollments","attendance-sheets","assessments","sync-meta"]) {
-          if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: "id" });
+        for (const name of SYNC_OBJECT_STORE_NAMES) {
+          if (name !== STORE_NAME && !db.objectStoreNames.contains(name)) {
+            db.createObjectStore(name, { keyPath: "id" });
+          }
         }
         if (oldVersion < 3) {
           const cursorRequest = store.openCursor();

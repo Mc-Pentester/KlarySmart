@@ -1,3 +1,4 @@
+import { SYNC_DATABASE_VERSION, SYNC_OBJECT_STORE_NAMES } from "./database.js";
 import { createGuardianSnapshotCache, GuardianSnapshotCache, type GuardianSnapshot, type GuardianSyncChange } from "./guardian-cache.js";
 import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
 import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry } from "./outbox.js";
@@ -316,7 +317,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const request = this.factory.open(this.databaseName, 12);
+      const request = this.factory.open(this.databaseName, SYNC_DATABASE_VERSION);
       request.onupgradeneeded = (event) => {
         const oldVersion = event.oldVersion;
         const db = request.result;
@@ -330,16 +331,11 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
           : db.createObjectStore("outbox", { keyPath: "id" });
         if (!outboxStore.indexNames.contains("idempotencyKey")) outboxStore.createIndex("idempotencyKey", "idempotencyKey", { unique: true });
         if (!outboxStore.indexNames.contains("aggregateSequence")) outboxStore.createIndex("aggregateSequence", ["aggregateType", "aggregateId", "sequence"], { unique: true });
-        if (!db.objectStoreNames.contains("students")) db.createObjectStore("students", { keyPath: "id" });
-        if (!db.objectStoreNames.contains("campuses")) db.createObjectStore("campuses", { keyPath: "id" });
-        if (!db.objectStoreNames.contains("academic-years")) db.createObjectStore("academic-years", { keyPath: "id" });
-        if (!db.objectStoreNames.contains("school-catalog")) db.createObjectStore("school-catalog", { keyPath: "id" });
-        if (!db.objectStoreNames.contains("enrollments")) db.createObjectStore("enrollments", { keyPath: "id" });
-        if (!db.objectStoreNames.contains("attendance-sheets")) db.createObjectStore("attendance-sheets", { keyPath: "id" });
-        if (!db.objectStoreNames.contains("assessments")) db.createObjectStore("assessments", { keyPath: "id" });
-        if (!db.objectStoreNames.contains("report-cards")) db.createObjectStore("report-cards", { keyPath: "id" });
-        if (!db.objectStoreNames.contains("report-card-staging")) db.createObjectStore("report-card-staging", { keyPath: "id" });
-        if (!db.objectStoreNames.contains("sync-meta")) db.createObjectStore("sync-meta", { keyPath: "id" });
+        for (const name of SYNC_OBJECT_STORE_NAMES) {
+          if (name !== "outbox" && !db.objectStoreNames.contains(name)) {
+            db.createObjectStore(name, { keyPath: "id" });
+          }
+        }
         if (oldVersion < 3) {
           const cursorRequest = outboxStore.openCursor();
           cursorRequest.onsuccess = () => {
