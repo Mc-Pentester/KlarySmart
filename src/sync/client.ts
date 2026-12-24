@@ -1077,6 +1077,9 @@ export class PwaSyncClient {
         const parsed = Number.isFinite(seconds) ? seconds * 1_000 : dateDelay;
         if (Number.isFinite(parsed) && parsed > 0) retryAfterMs = Math.min(parsed, 5 * 60_000);
       }
+      if (response.status === 403 && code === "DEVICE_REVOKED") {
+        await this.guardianCache?.revoke();
+      }
       throw new SyncHttpError(response.status, code, undefined, path, retryAfterMs);
     }
     return await response.json() as T;
