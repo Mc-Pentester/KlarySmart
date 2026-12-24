@@ -198,6 +198,8 @@ export class GuardianSnapshotCache {
           !(row.studentId === match[1] && row.guardianId === match[2] && row.syncVersion <= tombstone.version));
       }
     }
+    const linkedGuardianIds = new Set(studentGuardians.map(row => row.guardianId));
+    guardians = guardians.filter(row => linkedGuardianIds.has(row.id));
     await this.replace({ guardians, studentGuardians });
   }
 
