@@ -121,7 +121,38 @@ const attachRoute:TenantRoute=async(request,context,tx)=>{
  await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata") VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'guardian.student_linked','Guardian',${id},jsonb_build_object('studentId',${studentId},'isLegalGuardian',${body.isLegalGuardian===true},'hasCustody',${body.hasCustody===true},'canPickup',${body.canPickup===true},'isEmergencyContact',${body.isEmergencyContact===true}))`;
  return json(201,{linked:true,guardianId:id,studentId});
 };
+
+const detachRoute:TenantRoute=async(request,context,tx)=>{
+ if(request.method!=="DELETE")return json(405,{error:"Méthode non autorisée."});
+ if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
+ const match=new URL(request.url).pathname.match(/\\/guardians\\/([0-9a-f-]{36})\\/students\\/([0-9a-f-]{36})\\/?$/i);
+ const guardianIdValue=match&&UUID.test(match[1])?match[1]:null;
+ const studentId=match&&UUID.test(match[2])?match[2]:null;
+ if(!guardianIdValue||!studentId)return json(400,{error:"Identifiants de rattachement invalides."});
+ await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${studentId}::text,0))`;
+ const link=await tx.$queryRaw<Array<{syncVersion:number}>>`SELECT link."syncVersion"
+  FROM public."StudentGuardian" link
+  INNER JOIN public."Student" student ON student."organizationId"=link."organizationId" AND student."id"=link."studentId" AND student."deletedAt" IS NULL
+  WHERE link."organizationId"=${context.organizationId}::uuid AND link."studentId"=${studentId}::uuid AND link."guardianId"=${guardianIdValue}::uuid
+  FOR UPDATE`;
+ if(!link.length)return json(404,{error:"Rattachement responsable-élève introuvable."});
+ const entityId=studentId+":"+guardianIdValue;
+ const version=link[0].syncVersion+1;
+ const deleted=await tx.$queryRaw<Array<{studentId:string;guardianId:string}>>`DELETE FROM public."StudentGuardian"
+  WHERE "organizationId"=${context.organizationId}::uuid AND "studentId"=${studentId}::uuid AND "guardianId"=${guardianIdValue}::uuid
+  RETURNING "studentId","guardianId"`;
+ if(!deleted.length)return json(409,{error:"Le rattachement a changé. Rechargez les données."});
+ const deletedAt=new Date().toISOString();
+ await recordOnlineGuardianChange(tx,context,"student_guardian",entityId,version,{
+  studentGuardian:{studentId,guardianId:guardianIdValue,syncVersion:version,deleted:true},
+  tombstone:{id:entityId,version,deletedAt},
+ });
+ await tx.$queryRaw`INSERT INTO public."AuditEvent" ("id","organizationId","actorUserId","action","entityType","entityId","metadata")
+  VALUES (${randomUUID()}::uuid,${context.organizationId}::uuid,${context.userId}::uuid,'guardian.student_unlinked','Guardian',${guardianIdValue},jsonb_build_object('studentId',${studentId}))`;
+ return json(200,{unlinked:true,guardianId:guardianIdValue,studentId,tombstoneVersion:version});
+};
+
 export function createGuardianRegistryHandlers(auth:Pick<AuthHttpService,"authenticate">,database:TenantDatabase){
  const protect=(permissions:string[],route:TenantRoute)=>createTenantContextMiddleware(auth,database,requirePermissions(permissions,route));
- return {list:protect(["guardian.read"],listRoute),create:protect(["guardian.create"],createRoute),update:protect(["guardian.update"],updateRoute),attach:protect(["guardian.update"],attachRoute)};
+ return {list:protect(["guardian.read"],listRoute),create:protect(["guardian.create"],createRoute),update:protect(["guardian.update"],updateRoute),attach:protect(["guardian.update"],attachRoute),detach:protect(["guardian.update"],detachRoute)};
 }
