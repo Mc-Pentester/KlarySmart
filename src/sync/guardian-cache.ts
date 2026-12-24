@@ -122,7 +122,10 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("guardians", "readwrite");
       const store = tx.objectStore("guardians");
-      this.deleteSnapshotRows(store, () => store.put({ id: this.revocationKey(deviceId), deviceId, revoked: true }));
+      this.deleteSnapshotRows(store, () => {
+        store.delete(this.snapshotRequiredKey(deviceId));
+        store.put({ id: this.revocationKey(deviceId), deviceId, revoked: true });
+      });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_FAILED"));
       tx.onabort = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_ABORTED"));
