@@ -105,3 +105,28 @@ test("guardian attachment journals both the profile reference and student relati
  assert.ok(f.values.some(v=>v.includes("guardian")));
  assert.ok(f.values.some(v=>v.includes("student_guardian")));
 });
+
+
+test("detaching a guardian creates a versioned PII-free relationship tombstone",async()=>{
+ const f=fixture();
+ const response=await f.handlers.detach(req("DELETE","/api/school/guardians/"+guardianId+"/students/"+studentId));
+ assert.equal(response.status,200);
+ const body=await response.json() as {unlinked:boolean;tombstoneVersion:number};
+ assert.equal(body.unlinked,true);
+ assert.equal(body.tombstoneVersion,3);
+ const journal=f.queries.findIndex(q=>q.includes('INSERT INTO public."SyncChange"'));
+ assert.ok(journal>=0);
+ const metadata=JSON.stringify(f.values[journal]);
+ assert.match(metadata,/deleted/);
+ assert.match(metadata,/student_guardian/);
+ assert.equal(metadata.includes("phone"),false);
+ assert.ok(f.queries.some(q=>q.includes('DELETE FROM public."StudentGuardian"')));
+ assert.ok(f.queries.some(q=>q.includes("'guardian.student_unlinked'")));
+});
+
+test("detaching a guardian rejects cross-origin requests before deleting the relationship",async()=>{
+ const f=fixture();
+ const response=await f.handlers.detach(req("DELETE","/api/school/guardians/"+guardianId+"/students/"+studentId,undefined,"https://attacker.example"));
+ assert.equal(response.status,403);
+ assert.equal(f.queries.some(q=>q.includes('DELETE FROM public."StudentGuardian"')),false);
+});
