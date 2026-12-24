@@ -1043,7 +1043,7 @@ export class PwaSyncClient {
     const state = await this.store.state();
     if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
     await this.guardianCache.unlock(state.deviceId);
-    if (await this.guardianCache.needsSnapshot(state.deviceId)) await this.syncGuardianSnapshot();
+    if (await this.guardianCache.needsSnapshotToken(state.deviceId)) await this.syncGuardianSnapshot();
   }
   lockGuardianCache(): void { this.guardianCache?.lock(); }
   async localGuardianSnapshot(): Promise<GuardianSnapshot> {
@@ -1056,11 +1056,14 @@ export class PwaSyncClient {
     if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
     if (!this.guardianCache.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
     if (this.guardianCache.boundDeviceId !== state.deviceId) throw new Error("LOCAL_VAULT_DEVICE_MISMATCH");
+    // Capture the marker generation before the network request. A concurrent Pull writes
+    // a new token; conditional clearing below must not erase that newer requirement.
+    const snapshotToken = await this.guardianCache.needsSnapshotToken(state.deviceId);
     const snapshot = await this.json<GuardianSnapshot & { guardiansReadable: boolean }>(
       "/api/school/sync/snapshot", { deviceId: state.deviceId, guardiansOnly: true });
     if (snapshot.guardiansReadable !== true) throw new Error("GUARDIAN_READ_PERMISSION_REQUIRED");
     await this.guardianCache.replace(snapshot);
-    await this.guardianCache.clearNeedsSnapshot(state.deviceId);
+    if (snapshotToken) await this.guardianCache.clearNeedsSnapshot(state.deviceId, snapshotToken);
   }
   async applyGuardianTombstones(changes: GuardianSyncChange[]): Promise<void> {
     if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
