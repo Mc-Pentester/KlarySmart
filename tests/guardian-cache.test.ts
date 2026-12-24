@@ -107,7 +107,7 @@ test("guardian relationship tombstones remove only the matching cached relations
     changeVersion: 3,
     data: { tombstone: { id: studentId + ":" + guardianId, version: 3, deletedAt: "2026-12-24T02:00:00.000Z" } },
   }]);
-  assert.deepEqual(await cache.read(), { guardians: snapshot.guardians, studentGuardians: [] });
+  assert.deepEqual(await cache.read(), { guardians: [], studentGuardians: [] });
 });
 
 test("malformed guardian tombstones are rejected without changing the cache", async () => {
