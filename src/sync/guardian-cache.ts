@@ -14,6 +14,8 @@ export interface GuardianSnapshotPersistence {
   replace(rows: StoredGuardianSnapshot[]): Promise<void>;
   read(): Promise<StoredGuardianSnapshot[]>;
   clear(): Promise<void>;
+  isRevoked(): Promise<boolean>;
+  markRevoked(): Promise<void>;
 }
 
 function validTimestamp(value: unknown): value is string {
@@ -67,11 +69,15 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("guardians", "readwrite");
       const store = tx.objectStore("guardians");
-      store.clear();
-      for (const row of rows) store.put(row);
+      const revoked = store.get("__revoked__");
+      revoked.onsuccess = () => {
+        if (revoked.result) { tx.abort(); return; }
+        store.clear();
+        for (const row of rows) store.put(row);
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_WRITE_FAILED"));
-      tx.onabort = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_WRITE_ABORTED"));
+      tx.onabort = () => reject(tx.error ?? new Error(revoked.result ? "GUARDIAN_CACHE_REVOKED" : "GUARDIAN_CACHE_WRITE_ABORTED"));
     });
   }
   async read(): Promise<StoredGuardianSnapshot[]> {
@@ -83,17 +89,45 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
     });
   }
   async clear(): Promise<void> { await this.replace([]); }
+  async isRevoked(): Promise<boolean> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction("guardians", "readonly").objectStore("guardians").get("__revoked__");
+      request.onsuccess = () => resolve(!!request.result);
+      request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_READ_FAILED"));
+    });
+  }
+  async markRevoked(): Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("guardians", "readwrite");
+      const store = tx.objectStore("guardians");
+      store.clear();
+      store.put({ id: "__revoked__", revoked: true });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_FAILED"));
+      tx.onabort = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_ABORTED"));
+    });
+  }
 }
 
 /** Encrypted, read-only offline cache of guardian and active-student relationship references. */
 export class GuardianSnapshotCache {
   constructor(private readonly vault: LocalDataVault, private readonly persistence: GuardianSnapshotPersistence) {}
 
-  unlock(): Promise<void> { return this.vault.unlock(); }
+  async unlock(): Promise<void> {
+    if (await this.persistence.isRevoked()) throw new Error("GUARDIAN_CACHE_REVOKED");
+    await this.vault.unlock();
+  }
   lock(): void { this.vault.lock(); }
+  async revoke(): Promise<void> {
+    this.vault.lock();
+    await this.persistence.markRevoked();
+  }
   get isUnlocked(): boolean { return this.vault.isUnlocked; }
 
   async replace(value: unknown): Promise<void> {
+    if (await this.persistence.isRevoked()) throw new Error("GUARDIAN_CACHE_REVOKED");
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
     const snapshot = validateSnapshot(value);
     const rows: StoredGuardianSnapshot[] = [];
@@ -111,10 +145,12 @@ export class GuardianSnapshotCache {
     rows.push({ id: "__snapshot__", context: markerContext,
       payload: await this.vault.encrypt({ kind: "snapshot_marker", version: 1 }, markerContext) });
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
+    if (await this.persistence.isRevoked()) throw new Error("GUARDIAN_CACHE_REVOKED");
     await this.persistence.replace(rows);
   }
 
   async read(): Promise<GuardianSnapshot> {
+    if (await this.persistence.isRevoked()) throw new Error("GUARDIAN_CACHE_REVOKED");
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
     const rows = await this.persistence.read();
     const guardians: GuardianReference[] = [];
