@@ -1,4 +1,4 @@
-import { createGuardianSnapshotCache, GuardianSnapshotCache, type GuardianSnapshot } from "./guardian-cache.js";
+import { createGuardianSnapshotCache, GuardianSnapshotCache, type GuardianSnapshot, type GuardianSyncChange } from "./guardian-cache.js";
 import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
 import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry } from "./outbox.js";
 import { studentIdentificationCode } from "./student-code.js";
@@ -1056,6 +1056,10 @@ export class PwaSyncClient {
       "/api/school/sync/snapshot", { deviceId: state.deviceId, guardiansOnly: true });
     if (snapshot.guardiansReadable !== true) throw new Error("GUARDIAN_READ_PERMISSION_REQUIRED");
     await this.guardianCache.replace(snapshot);
+  }
+  async applyGuardianTombstones(changes: GuardianSyncChange[]): Promise<void> {
+    if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
+    await this.guardianCache.applyTombstones(changes);
   }
 
   private async json<T>(path: string, body?: unknown): Promise<T> {
