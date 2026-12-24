@@ -29,6 +29,12 @@ const context: SyncEncryptionContext = {
   baseVersion: 2,
 };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 test("encrypts payloads and decrypts them with the same operation context", async () => {
   const cipher = new SyncPayloadCipher(new MemoryDeviceKeyStore(), cryptoProvider);
   const payload = { present: true, comment: "private student information" };
@@ -110,4 +116,43 @@ test("purging the local vault destroys the persisted device key", async () => {
   assert.equal(vault.isUnlocked, false);
   await vault.unlock();
   await assert.rejects(() => vault.decrypt(encrypted, context), /authenticate or decrypt/);
+});
+
+test("locking while device-key loading is pending prevents a late unlock", async () => {
+  const pending = deferred<CryptoKey>();
+  const store: DeviceKeyStore = {
+    getOrCreate: () => pending.promise,
+    destroy: async () => undefined,
+  };
+  const vault = new LocalDataVault(store, cryptoProvider);
+  const unlocking = vault.unlock();
+  vault.lock();
+  pending.resolve(await cryptoProvider.subtle.generateKey(
+    { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+  ));
+  await assert.rejects(unlocking, /LOCAL_VAULT_LOCKED/);
+  assert.equal(vault.isUnlocked, false);
+});
+
+test("unlock requested during a key purge cannot outlive the purge", async () => {
+  const destroyStarted = deferred<void>();
+  const finishDestroy = deferred<void>();
+  const store = new MemoryDeviceKeyStore();
+  const delayedStore: DeviceKeyStore = {
+    getOrCreate: () => store.getOrCreate(),
+    destroy: async () => {
+      destroyStarted.resolve();
+      await finishDestroy.promise;
+      await store.destroy();
+    },
+  };
+  const vault = new LocalDataVault(delayedStore, cryptoProvider);
+  await vault.unlock();
+  const purging = vault.purgeDeviceKey();
+  await destroyStarted.promise;
+  const unlocking = vault.unlock();
+  finishDestroy.resolve();
+  await purging;
+  await assert.rejects(unlocking, /LOCAL_VAULT_LOCKED/);
+  assert.equal(vault.isUnlocked, false);
 });
