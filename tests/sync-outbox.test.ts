@@ -1,3 +1,4 @@
+import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
 import { SYNC_DATABASE_VERSION, SYNC_OBJECT_STORE_NAMES } from "../src/sync/database.js";
 import { test } from "node:test";
@@ -178,7 +179,7 @@ test("client and outbox open the shared IndexedDB schema in either order", async
   ];
 
   for (const scenario of scenarios) {
-    const databaseName = `klarysmart-sync-schema-${scenario.name}-${crypto.randomUUID()}`;
+    const databaseName = `klarysmart-sync-schema-${scenario.name}-${webcrypto.randomUUID()}`;
     const stores = await scenario.open(databaseName);
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = factory.open(databaseName, SYNC_DATABASE_VERSION);
