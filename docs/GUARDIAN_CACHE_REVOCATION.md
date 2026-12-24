@@ -8,7 +8,7 @@ Empêcher un appareil révoqué de continuer à utiliser le cache local chiffré
 
 - Les routes Push, Pull et Snapshot identifient explicitement un appareil révoqué avec le code `DEVICE_REVOKED`.
 - Le client reconnaît uniquement ce code (et non tout refus HTTP 403), verrouille le coffre du cache des responsables et purge ses références.
-- Un marqueur local sans donnée personnelle est conservé dans le même magasin IndexedDB, associé à l'identifiant de l'appareil révoqué. Il interdit le déverrouillage, la lecture et le remplacement ultérieurs de ce cache pour cet appareil, sans bloquer un nouvel appareil enregistré dans le même navigateur.
+- Un marqueur local sans donnée personnelle est conservé dans le même magasin IndexedDB pour chaque identifiant d'appareil révoqué. Les marqueurs sont conservés indépendamment : l'enregistrement ou la synchronisation d'un nouvel appareil ne supprime pas les révocations précédentes. Chaque marqueur interdit le déverrouillage, la lecture et le remplacement ultérieurs du cache pour l'appareil concerné.
 - Une erreur réseau ne déclenche jamais la purge : un appareil hors ligne ne peut pas connaître une révocation distante tant qu'il ne contacte pas le serveur.
 
 ## Limite de sécurité
@@ -17,6 +17,6 @@ La révocation distante ne peut pas effacer instantanément les données d'un ap
 
 ## Périmètre de cette tranche
 
-Cette tranche porte sur la détection de révocation et la purge persistante du cache Guardian. Les tombstones métier pour le détachement/suppression d'un responsable ou d'un lien élève-responsable doivent être livrés dans une tranche distincte avant d'autoriser la synchronisation incrémentale de ces suppressions. Aucune mutation métier hors ligne n'est activée ici.
+Cette tranche couvre la détection de révocation, la purge persistante du cache Guardian et la propagation Pull des tombstones de détachement d'une relation élève-responsable. Le client expose l'application des tombstones via `applyGuardianTombstones`, mais cette méthode n'est pas encore raccordée automatiquement au pipeline Pull. Le snapshot complet reste donc la voie de resynchronisation autoritative. La suppression du profil Guardian lui-même et les mutations métier hors ligne ne sont pas activées ici.
 
 Aucune migration PostgreSQL, modification du Service Worker ou modification de l'outbox n'est introduite.
