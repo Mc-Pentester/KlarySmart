@@ -17,11 +17,11 @@ export interface GuardianSyncChange {
 }
 export interface StoredGuardianSnapshot { id: string; context: SyncEncryptionContext; payload: EncryptedSyncPayload; }
 export interface GuardianSnapshotPersistence {
-  replace(rows: StoredGuardianSnapshot[]): Promise<void>;
+  replace(rows: StoredGuardianSnapshot[], deviceId: string): Promise<void>;
   read(): Promise<StoredGuardianSnapshot[]>;
-  clear(): Promise<void>;
-  isRevoked(): Promise<boolean>;
-  markRevoked(): Promise<void>;
+  clear(deviceId: string): Promise<void>;
+  isRevoked(deviceId: string): Promise<boolean>;
+  markRevoked(deviceId: string): Promise<void>;
 }
 
 function validTimestamp(value: unknown): value is string {
@@ -70,20 +70,20 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
     });
     return this.db;
   }
-  async replace(rows: StoredGuardianSnapshot[]): Promise<void> {
+  async replace(rows: StoredGuardianSnapshot[], deviceId: string): Promise<void> {
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("guardians", "readwrite");
       const store = tx.objectStore("guardians");
       const revoked = store.get("__revoked__");
       revoked.onsuccess = () => {
-        if (revoked.result) { tx.abort(); return; }
+        if (revoked.result?.deviceId === deviceId) { tx.abort(); return; }
         store.clear();
         for (const row of rows) store.put(row);
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_WRITE_FAILED"));
-      tx.onabort = () => reject(tx.error ?? new Error(revoked.result ? "GUARDIAN_CACHE_REVOKED" : "GUARDIAN_CACHE_WRITE_ABORTED"));
+      tx.onabort = () => reject(tx.error ?? new Error(revoked.result?.deviceId === deviceId ? "GUARDIAN_CACHE_REVOKED" : "GUARDIAN_CACHE_WRITE_ABORTED"));
     });
   }
   async read(): Promise<StoredGuardianSnapshot[]> {
@@ -94,22 +94,22 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
       request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_READ_FAILED"));
     });
   }
-  async clear(): Promise<void> { await this.replace([]); }
-  async isRevoked(): Promise<boolean> {
+  async clear(deviceId: string): Promise<void> { await this.replace([], deviceId); }
+  async isRevoked(deviceId: string): Promise<boolean> {
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const request = db.transaction("guardians", "readonly").objectStore("guardians").get("__revoked__");
-      request.onsuccess = () => resolve(!!request.result);
+      request.onsuccess = () => resolve(request.result?.deviceId === deviceId);
       request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_READ_FAILED"));
     });
   }
-  async markRevoked(): Promise<void> {
+  async markRevoked(deviceId: string): Promise<void> {
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("guardians", "readwrite");
       const store = tx.objectStore("guardians");
       store.clear();
-      store.put({ id: "__revoked__", revoked: true });
+      store.put({ id: "__revoked__", deviceId, revoked: true });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_FAILED"));
       tx.onabort = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_PURGE_ABORTED"));
@@ -119,21 +119,29 @@ export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPer
 
 /** Encrypted, read-only offline cache of guardian and active-student relationship references. */
 export class GuardianSnapshotCache {
+  private deviceId: string | null = null;
   constructor(private readonly vault: LocalDataVault, private readonly persistence: GuardianSnapshotPersistence) {}
 
-  async unlock(): Promise<void> {
-    if (await this.persistence.isRevoked()) throw new Error("GUARDIAN_CACHE_REVOKED");
+  async unlock(deviceId: string): Promise<void> {
+    if (!UUID.test(deviceId)) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    if (await this.persistence.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
+    this.deviceId = deviceId;
     await this.vault.unlock();
   }
   lock(): void { this.vault.lock(); }
-  async revoke(): Promise<void> {
+  async revoke(deviceId = this.deviceId ?? ""): Promise<void> {
+    if (!UUID.test(deviceId)) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    this.deviceId = deviceId;
     this.vault.lock();
-    await this.persistence.markRevoked();
+    await this.persistence.markRevoked(deviceId);
   }
+  get boundDeviceId(): string | null { return this.deviceId; }
   get isUnlocked(): boolean { return this.vault.isUnlocked; }
 
   async replace(value: unknown): Promise<void> {
-    if (await this.persistence.isRevoked()) throw new Error("GUARDIAN_CACHE_REVOKED");
+    const deviceId = this.deviceId;
+    if (!deviceId) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    if (await this.persistence.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
     const snapshot = validateSnapshot(value);
     const rows: StoredGuardianSnapshot[] = [];
@@ -151,12 +159,14 @@ export class GuardianSnapshotCache {
     rows.push({ id: "__snapshot__", context: markerContext,
       payload: await this.vault.encrypt({ kind: "snapshot_marker", version: 1 }, markerContext) });
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
-    if (await this.persistence.isRevoked()) throw new Error("GUARDIAN_CACHE_REVOKED");
-    await this.persistence.replace(rows);
+    if (await this.persistence.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
+    await this.persistence.replace(rows, deviceId);
   }
 
   async read(): Promise<GuardianSnapshot> {
-    if (await this.persistence.isRevoked()) throw new Error("GUARDIAN_CACHE_REVOKED");
+    const deviceId = this.deviceId;
+    if (!deviceId) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    if (await this.persistence.isRevoked(deviceId)) throw new Error("GUARDIAN_CACHE_REVOKED");
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
     const rows = await this.persistence.read();
     const guardians: GuardianReference[] = [];
@@ -203,7 +213,10 @@ export class GuardianSnapshotCache {
     await this.replace({ guardians, studentGuardians });
   }
 
-  clear(): Promise<void> { return this.persistence.clear(); }
+  clear(): Promise<void> {
+    if (!this.deviceId) throw new Error("GUARDIAN_CACHE_DEVICE_REQUIRED");
+    return this.persistence.clear(this.deviceId);
+  }
 
   private context(version: number): SyncEncryptionContext {
     return { idempotencyKey: globalThis.crypto.randomUUID(), aggregateType: "guardian.snapshot",
