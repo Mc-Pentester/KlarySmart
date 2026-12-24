@@ -47,6 +47,14 @@ test("guardian snapshot cache requires explicit vault unlock", async () => {
   await assert.rejects(() => cache.read(), /GUARDIAN_SNAPSHOT_NOT_INITIALIZED/);
 });
 
+test("guardian cache reports snapshot readiness without decrypting or exposing references", async () => {
+  const cache = new GuardianSnapshotCache(new LocalDataVault(new MemoryKeyStore(), cryptoProvider), new MemoryPersistence());
+  await cache.unlock(deviceId);
+  assert.equal(await cache.hasSnapshot(), false);
+  await cache.replace(snapshot);
+  assert.equal(await cache.hasSnapshot(), true);
+});
+
 test("guardian references are encrypted at rest and round-trip after unlock", async () => {
   const persistence = new MemoryPersistence();
   const vault = new LocalDataVault(new MemoryKeyStore(), cryptoProvider);
