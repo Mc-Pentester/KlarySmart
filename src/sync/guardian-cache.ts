@@ -107,6 +107,9 @@ export class GuardianSnapshotCache {
       rows.push({ id: "link:" + link.studentId + ":" + link.guardianId, context,
         payload: await this.vault.encrypt({ kind: "student_guardian", value: link }, context) });
     }
+    const markerContext = this.context("00000000-0000-4000-8000-000000000001", 1);
+    rows.push({ id: "__snapshot__", context: markerContext,
+      payload: await this.vault.encrypt({ kind: "snapshot_marker", version: 1 }, markerContext) });
     if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
     await this.persistence.replace(rows);
   }
@@ -116,12 +119,15 @@ export class GuardianSnapshotCache {
     const rows = await this.persistence.read();
     const guardians: GuardianReference[] = [];
     const studentGuardians: StudentGuardianReference[] = [];
+    let initialized = false;
     for (const row of rows) {
       const decoded = await this.vault.decrypt(row.payload, row.context);
       if (decoded.kind === "guardian") guardians.push(decoded.value as GuardianReference);
       else if (decoded.kind === "student_guardian") studentGuardians.push(decoded.value as StudentGuardianReference);
+      else if (decoded.kind === "snapshot_marker" && decoded.version === 1 && row.id === "__snapshot__") initialized = true;
       else throw new Error("GUARDIAN_CACHE_CORRUPT");
     }
+    if (!initialized) throw new Error("GUARDIAN_SNAPSHOT_NOT_INITIALIZED");
     return validateSnapshot({ guardians, studentGuardians });
   }
 
