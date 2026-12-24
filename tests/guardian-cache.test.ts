@@ -38,6 +38,10 @@ const snapshot = {
 
 test("guardian snapshot cache requires explicit vault unlock", async () => {
   const cache = new GuardianSnapshotCache(new LocalDataVault(new MemoryKeyStore(), cryptoProvider), new MemoryPersistence());
+  await assert.rejects(() => cache.replace(snapshot), /GUARDIAN_CACHE_DEVICE_REQUIRED/);
+  await assert.rejects(() => cache.read(), /GUARDIAN_CACHE_DEVICE_REQUIRED/);
+  await cache.unlock(deviceId);
+  cache.lock();
   await assert.rejects(() => cache.replace(snapshot), /LOCAL_VAULT_LOCKED/);
   await assert.rejects(() => cache.read(), /LOCAL_VAULT_LOCKED/);
   await cache.unlock(deviceId);
