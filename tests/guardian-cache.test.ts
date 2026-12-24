@@ -93,7 +93,7 @@ test("device revocation locks and purges the guardian cache permanently for this
   assert.equal(cache.isUnlocked, false);
   assert.equal(persistence.rows.length, 0);
   assert.equal(await persistence.isRevoked(deviceId), true);
-  await assert.rejects(() => cache.unlock(), /GUARDIAN_CACHE_REVOKED/);
+  await assert.rejects(() => cache.unlock(deviceId), /GUARDIAN_CACHE_REVOKED/);
   await assert.rejects(() => cache.read(), /GUARDIAN_CACHE_REVOKED/);
   await assert.rejects(() => cache.replace(snapshot), /GUARDIAN_CACHE_REVOKED/);
 });
