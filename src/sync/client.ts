@@ -304,16 +304,28 @@ function contextForAssessment(value: LocalAssessment) {
 
 export class IndexedDbSyncClientStore implements SyncClientStore {
   private db?: Promise<IDBDatabase>;
+  private readonly keyStore: IndexedDbDeviceKeyStore;
   private readonly cipher: SyncPayloadCipher;
   constructor(
     private readonly factory: IDBFactory = indexedDB,
     cryptoProvider: Crypto = globalThis.crypto,
     private readonly databaseName = "klarysmart-sync",
   ) {
-    this.cipher = new SyncPayloadCipher(
-      new IndexedDbDeviceKeyStore(factory, cryptoProvider, Date.now, databaseName + "-keys"),
-      cryptoProvider,
-    );
+    this.keyStore = new IndexedDbDeviceKeyStore(factory, cryptoProvider, Date.now, databaseName + "-keys");
+    this.cipher = new SyncPayloadCipher(this.keyStore, cryptoProvider);
+  }
+  /**
+   * Close both IndexedDB connections owned by this store. Call this when the
+   * client is disposed (for example, in Node tests) before deleting its DBs.
+   */
+  async close(): Promise<void> {
+    const database = this.db;
+    this.db = undefined;
+    if (database) {
+      const db = await database.catch(() => undefined);
+      db?.close();
+    }
+    await this.keyStore.close();
   }
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
