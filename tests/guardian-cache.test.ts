@@ -16,9 +16,15 @@ class MemoryKeyStore implements DeviceKeyStore {
 }
 class MemoryPersistence implements GuardianSnapshotPersistence {
   rows: StoredGuardianSnapshot[] = [];
-  async replace(rows: StoredGuardianSnapshot[]) { this.rows = structuredClone(rows); }
+  revoked = false;
+  async replace(rows: StoredGuardianSnapshot[]) {
+    if (this.revoked) throw new Error("GUARDIAN_CACHE_REVOKED");
+    this.rows = structuredClone(rows);
+  }
   async read() { return structuredClone(this.rows); }
   async clear() { this.rows = []; }
+  async isRevoked() { return this.revoked; }
+  async markRevoked() { this.rows = []; this.revoked = true; }
 }
 const guardianId = "50000000-0000-4000-8000-000000000001";
 const studentId = "20000000-0000-4000-8000-000000000001";
@@ -69,4 +75,22 @@ test("empty authorized snapshot clears previously cached references", async () =
   await cache.replace(snapshot);
   await cache.replace({ guardians: [], studentGuardians: [] });
   assert.deepEqual(await cache.read(), { guardians: [], studentGuardians: [] });
+});
+
+
+test("device revocation locks and purges the guardian cache permanently for this local scope", async () => {
+  const persistence = new MemoryPersistence();
+  const vault = new LocalDataVault(new MemoryKeyStore(), cryptoProvider);
+  const cache = new GuardianSnapshotCache(vault, persistence);
+  await cache.unlock();
+  await cache.replace(snapshot);
+  assert.deepEqual(await cache.read(), snapshot);
+
+  await cache.revoke();
+  assert.equal(cache.isUnlocked, false);
+  assert.equal(persistence.rows.length, 0);
+  assert.equal(await persistence.isRevoked(), true);
+  await assert.rejects(() => cache.unlock(), /GUARDIAN_CACHE_REVOKED/);
+  await assert.rejects(() => cache.read(), /GUARDIAN_CACHE_REVOKED/);
+  await assert.rejects(() => cache.replace(snapshot), /GUARDIAN_CACHE_REVOKED/);
 });
