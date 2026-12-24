@@ -18,6 +18,8 @@ function fixture(granted=1,studentExists=true,duplicate=false,availableStudents=
   if(q.includes('SELECT "id","syncVersion" FROM public."Guardian"'))return [{id:guardianId,syncVersion:1}] as T;
   if(q.includes('SELECT "id" FROM public."Guardian"'))return [{id:guardianId}] as T;
   if(q.includes('SELECT "id" FROM public."Student"'))return (studentExists?availableStudents.map(id=>({id})):[]) as T;
+  if(q.includes('FROM public."StudentGuardian" link')&&q.includes('INNER JOIN public."Student"'))return [{syncVersion:2}] as T;
+  if(q.includes('DELETE FROM public."StudentGuardian"'))return [{studentId,guardianId}] as T;
   if(q.includes('SELECT "guardianId" FROM public."StudentGuardian"'))return (duplicate?[{guardianId}]:[]) as T;
   if(q.includes('INSERT INTO public."StudentGuardian"'))return (duplicate?[]:[{guardianId,syncVersion:1}]) as T;
   if(q.includes('UPDATE public."Guardian"'))return [{id:guardianId,syncVersion:2}] as T;
