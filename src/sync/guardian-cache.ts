@@ -134,13 +134,11 @@ export class GuardianSnapshotCache {
 }
 
 export function createGuardianSnapshotCache(
-  organizationId: string,
-  membershipId: string,
+  scopedDatabaseName: string,
   factory: IDBFactory = indexedDB,
   cryptoProvider: Crypto = globalThis.crypto,
 ): GuardianSnapshotCache {
-  const scope = "klarysmart-guardian-" + organizationId + "-" + membershipId;
-  const keys = new IndexedDbDeviceKeyStore(factory, cryptoProvider, Date.now, scope + "-keys");
+  const keys = new IndexedDbDeviceKeyStore(factory, cryptoProvider, Date.now, scopedDatabaseName + "-keys");
   return new GuardianSnapshotCache(new LocalDataVault(keys, cryptoProvider),
-    new IndexedDbGuardianSnapshotPersistence(factory, scope));
+    new IndexedDbGuardianSnapshotPersistence(factory, scopedDatabaseName + "-guardians"));
 }
