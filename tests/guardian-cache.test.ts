@@ -74,6 +74,11 @@ test("locked Guardian cache records a non-PII resnapshot requirement until a fre
   assert.deepEqual([...persistence.pendingSnapshots], [deviceId]);
   await cache.unlock(deviceId);
   assert.equal(await cache.needsSnapshot(deviceId), true);
+  await assert.rejects(() => cache.replace({
+    guardians: [],
+    studentGuardians: [{ studentId, guardianId, syncVersion: 1, updatedAt: "2026-12-24T02:00:00.000Z" }],
+  }), /GUARDIAN_SNAPSHOT_INVALID/);
+  assert.equal(await cache.needsSnapshot(deviceId), true, "a failed snapshot must not clear the retry marker");
 
   await cache.replace({ guardians: [], studentGuardians: [] });
   await cache.clearNeedsSnapshot(deviceId);
