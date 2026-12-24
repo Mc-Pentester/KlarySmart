@@ -8,7 +8,7 @@ Empêcher un appareil révoqué de continuer à utiliser le cache local chiffré
 
 - Les routes Push, Pull et Snapshot identifient explicitement un appareil révoqué avec le code `DEVICE_REVOKED`.
 - Le client reconnaît uniquement ce code (et non tout refus HTTP 403), verrouille le coffre du cache des responsables et purge ses références.
-- Un marqueur local sans donnée personnelle est conservé dans le même magasin IndexedDB. Il interdit le déverrouillage, la lecture et le remplacement ultérieurs de ce cache dans ce périmètre local.
+- Un marqueur local sans donnée personnelle est conservé dans le même magasin IndexedDB, associé à l'identifiant de l'appareil révoqué. Il interdit le déverrouillage, la lecture et le remplacement ultérieurs de ce cache pour cet appareil, sans bloquer un nouvel appareil enregistré dans le même navigateur.
 - Une erreur réseau ne déclenche jamais la purge : un appareil hors ligne ne peut pas connaître une révocation distante tant qu'il ne contacte pas le serveur.
 
 ## Limite de sécurité
