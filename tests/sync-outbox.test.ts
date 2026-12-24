@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { SYNC_DATABASE_VERSION } from "../src/sync/database.js";
 import { test } from "node:test";
 import { webcrypto } from "node:crypto";
 import { SyncPayloadCipher, isEncryptedSyncPayload } from "../src/sync/crypto.js";
@@ -142,4 +143,8 @@ test("encrypted outbox persists ciphertext and sends plaintext only to the trans
   });
   assert.equal(result.accepted, 1);
   assert.deepEqual(sentPayload, sensitivePayload);
+});
+
+test("sync client and outbox share the current IndexedDB schema version", () => {
+  assert.equal(SYNC_DATABASE_VERSION, 12);
 });
