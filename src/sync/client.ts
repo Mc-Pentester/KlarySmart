@@ -238,7 +238,7 @@ function normalizeAttendanceSheet(value:unknown):LocalAttendanceSheet|null {
   return {...row,syncState:row.syncState==="PENDING"||row.syncState==="CONFLICT"?row.syncState:"SYNCED"} as unknown as LocalAttendanceSheet;
 }
 function contextForAttendanceSheet(sheet:LocalAttendanceSheet) {
-  return {idempotencyKey:"attendance-sheet:"+sheet.id+":"+sheet.syncVersion,aggregateType:"attendance_sheet",
+  return {idempotencyKey:sheet.id,aggregateType:"attendance_sheet",
     aggregateId:sheet.id,sequence:sheet.syncVersion,baseVersion:sheet.syncVersion-1};
 }
 
@@ -293,7 +293,7 @@ function normalizeReportCard(value:unknown):LocalReportCard|null {
   return {reportCard:card as unknown as LocalReportCard["reportCard"]};
 }
 function contextForReportCard(value:LocalReportCard) {
-  return {idempotencyKey:"report-card:"+value.reportCard.id+":"+value.reportCard.syncVersion,
+  return {idempotencyKey:value.reportCard.id,
     aggregateType:"report_card",aggregateId:value.reportCard.id,sequence:value.reportCard.syncVersion,
     baseVersion:value.reportCard.syncVersion-1};
 }
@@ -885,7 +885,15 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
             ? [(value as LocalClassSubject).schoolClassId,(value as LocalClassSubject).academicYearId,(value as LocalClassSubject).subjectId].join(":")
             : (value as {id?:string}|undefined)?.id;
           if (!value || !valid || expectedId !== change.entityId || (value as {syncVersion:number}).syncVersion !== change.changeVersion) throw new Error("Donnée du catalogue scolaire invalide; curseur conservé.");
-          const context = {idempotencyKey:change.entityType+":"+change.entityId,aggregateType:change.entityType,aggregateId:change.entityId,sequence:change.changeVersion,baseVersion:change.changeVersion-1};
+          // Bind class-subject encryption to stable UUIDs rather than its composite entity key.
+          const classSubject = change.entityType === "class_subject" ? value as LocalClassSubject : null;
+          const context = {
+            idempotencyKey: classSubject?.subjectId ?? change.entityId,
+            aggregateType: change.entityType,
+            aggregateId: classSubject?.schoolClassId ?? change.entityId,
+            sequence: change.changeVersion,
+            baseVersion: change.changeVersion - 1,
+          };
           catalogWrites.push({id:catalogId,entityType:change.entityType,entityId:change.entityId,version:change.changeVersion,context,payload:await this.cipher.encrypt(value as unknown as Record<string,unknown>,context)});
         }
         continue;
