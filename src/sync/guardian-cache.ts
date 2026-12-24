@@ -9,6 +9,12 @@ export interface GuardianSnapshot {
   guardians: GuardianReference[];
   studentGuardians: StudentGuardianReference[];
 }
+export interface GuardianSyncChange {
+  entityType: string;
+  entityId: string;
+  changeVersion: number;
+  data?: { tombstone?: { id: string; version: number; deletedAt: string } };
+}
 export interface StoredGuardianSnapshot { id: string; context: SyncEncryptionContext; payload: EncryptedSyncPayload; }
 export interface GuardianSnapshotPersistence {
   replace(rows: StoredGuardianSnapshot[]): Promise<void>;
@@ -165,6 +171,34 @@ export class GuardianSnapshotCache {
     }
     if (!initialized) throw new Error("GUARDIAN_SNAPSHOT_NOT_INITIALIZED");
     return validateSnapshot({ guardians, studentGuardians });
+  }
+
+  async applyTombstones(changes: GuardianSyncChange[]): Promise<void> {
+    if (!Array.isArray(changes)) throw new Error("GUARDIAN_TOMBSTONE_INVALID");
+    const snapshot = await this.read();
+    let guardians = snapshot.guardians;
+    let studentGuardians = snapshot.studentGuardians;
+    for (const change of changes) {
+      if (change.entityType !== "guardian" && change.entityType !== "student_guardian") continue;
+      const tombstone = change.data?.tombstone;
+      if (!tombstone) continue;
+      if (!Number.isSafeInteger(change.changeVersion) || change.changeVersion < 1 ||
+          tombstone.id !== change.entityId || tombstone.version !== change.changeVersion ||
+          !validTimestamp(tombstone.deletedAt)) throw new Error("GUARDIAN_TOMBSTONE_INVALID");
+      if (change.entityType === "guardian") {
+        const current = guardians.find(row => row.id === change.entityId);
+        if (current && current.syncVersion <= tombstone.version) {
+          guardians = guardians.filter(row => row.id !== change.entityId);
+          studentGuardians = studentGuardians.filter(row => row.guardianId !== change.entityId);
+        }
+      } else {
+        const match = change.entityId.match(/^([0-9a-f-]{36}):([0-9a-f-]{36})$/i);
+        if (!match || !UUID.test(match[1]) || !UUID.test(match[2])) throw new Error("GUARDIAN_TOMBSTONE_INVALID");
+        studentGuardians = studentGuardians.filter(row =>
+          !(row.studentId === match[1] && row.guardianId === match[2] && row.syncVersion <= tombstone.version));
+      }
+    }
+    await this.replace({ guardians, studentGuardians });
   }
 
   clear(): Promise<void> { return this.persistence.clear(); }
