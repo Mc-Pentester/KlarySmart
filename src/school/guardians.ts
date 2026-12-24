@@ -125,7 +125,7 @@ const attachRoute:TenantRoute=async(request,context,tx)=>{
 const detachRoute:TenantRoute=async(request,context,tx)=>{
  if(request.method!=="DELETE")return json(405,{error:"Méthode non autorisée."});
  if(!sameOrigin(request))return json(403,{error:"Origine non autorisée."});
- const match=new URL(request.url).pathname.match(/\\/guardians\\/([0-9a-f-]{36})\\/students\\/([0-9a-f-]{36})\\/?$/i);
+ const match=new URL(request.url).pathname.match(/\/guardians\/([0-9a-f-]{36})\/students\/([0-9a-f-]{36})\/?$/i);
  const guardianIdValue=match&&UUID.test(match[1])?match[1]:null;
  const studentId=match&&UUID.test(match[2])?match[2]:null;
  if(!guardianIdValue||!studentId)return json(400,{error:"Identifiants de rattachement invalides."});
