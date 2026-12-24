@@ -1,0 +1,146 @@
+import { IndexedDbDeviceKeyStore, type EncryptedSyncPayload, type SyncEncryptionContext } from "./crypto.js";
+import { LocalDataVault } from "./local-vault.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export interface GuardianReference { id: string; syncVersion: number; updatedAt: string; }
+export interface StudentGuardianReference { studentId: string; guardianId: string; syncVersion: number; updatedAt: string; }
+export interface GuardianSnapshot {
+  guardians: GuardianReference[];
+  studentGuardians: StudentGuardianReference[];
+}
+interface StoredGuardianSnapshot { id: string; context: SyncEncryptionContext; payload: EncryptedSyncPayload; }
+export interface GuardianSnapshotPersistence {
+  replace(rows: StoredGuardianSnapshot[]): Promise<void>;
+  read(): Promise<StoredGuardianSnapshot[]>;
+  clear(): Promise<void>;
+}
+
+function validTimestamp(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 64 && !Number.isNaN(Date.parse(value));
+}
+function validateSnapshot(value: unknown): GuardianSnapshot {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("GUARDIAN_SNAPSHOT_INVALID");
+  const snapshot = value as Record<string, unknown>;
+  if (!Array.isArray(snapshot.guardians) || !Array.isArray(snapshot.studentGuardians) ||
+      snapshot.guardians.length > 5000 || snapshot.studentGuardians.length > 5000 ||
+      snapshot.guardiansReadable !== undefined && snapshot.guardiansReadable !== true) {
+    throw new Error("GUARDIAN_SNAPSHOT_INVALID");
+  }
+  const guardians = snapshot.guardians as GuardianReference[];
+  const links = snapshot.studentGuardians as StudentGuardianReference[];
+  const guardianIds = new Set<string>();
+  for (const row of guardians) {
+    if (!row || !UUID.test(row.id) || !Number.isSafeInteger(row.syncVersion) || row.syncVersion < 1 ||
+        !validTimestamp(row.updatedAt) || guardianIds.has(row.id)) throw new Error("GUARDIAN_SNAPSHOT_INVALID");
+    guardianIds.add(row.id);
+  }
+  const linkIds = new Set<string>();
+  for (const row of links) {
+    const key = row && typeof row.studentId === "string" && typeof row.guardianId === "string"
+      ? row.studentId + ":" + row.guardianId : "";
+    if (!row || !UUID.test(row.studentId) || !UUID.test(row.guardianId) || !guardianIds.has(row.guardianId) ||
+        !Number.isSafeInteger(row.syncVersion) || row.syncVersion < 1 || !validTimestamp(row.updatedAt) ||
+        linkIds.has(key)) throw new Error("GUARDIAN_SNAPSHOT_INVALID");
+    linkIds.add(key);
+  }
+  return { guardians, studentGuardians: links };
+}
+
+export class IndexedDbGuardianSnapshotPersistence implements GuardianSnapshotPersistence {
+  private db?: Promise<IDBDatabase>;
+  constructor(private readonly factory: IDBFactory = indexedDB, private readonly name = "klarysmart-guardian-cache") {}
+  private open(): Promise<IDBDatabase> {
+    this.db ??= new Promise((resolve, reject) => {
+      const request = this.factory.open(this.name, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains("guardians")) request.result.createObjectStore("guardians", { keyPath: "id" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_UNAVAILABLE"));
+      request.onblocked = () => reject(new Error("GUARDIAN_CACHE_UPGRADE_BLOCKED"));
+    });
+    return this.db;
+  }
+  async replace(rows: StoredGuardianSnapshot[]): Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("guardians", "readwrite");
+      const store = tx.objectStore("guardians");
+      store.clear();
+      for (const row of rows) store.put(row);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_WRITE_FAILED"));
+      tx.onabort = () => reject(tx.error ?? new Error("GUARDIAN_CACHE_WRITE_ABORTED"));
+    });
+  }
+  async read(): Promise<StoredGuardianSnapshot[]> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction("guardians", "readonly").objectStore("guardians").getAll();
+      request.onsuccess = () => resolve(request.result as StoredGuardianSnapshot[]);
+      request.onerror = () => reject(request.error ?? new Error("GUARDIAN_CACHE_READ_FAILED"));
+    });
+  }
+  async clear(): Promise<void> { await this.replace([]); }
+}
+
+/** Encrypted, read-only offline cache of guardian and active-student relationship references. */
+export class GuardianSnapshotCache {
+  constructor(private readonly vault: LocalDataVault, private readonly persistence: GuardianSnapshotPersistence) {}
+
+  unlock(): Promise<void> { return this.vault.unlock(); }
+  lock(): void { this.vault.lock(); }
+  get isUnlocked(): boolean { return this.vault.isUnlocked; }
+
+  async replace(value: unknown): Promise<void> {
+    if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
+    const snapshot = validateSnapshot(value);
+    const rows: StoredGuardianSnapshot[] = [];
+    for (const guardian of snapshot.guardians) {
+      const context = this.context(guardian.id, guardian.syncVersion);
+      rows.push({ id: "guardian:" + guardian.id, context,
+        payload: await this.vault.encrypt({ kind: "guardian", value: guardian }, context) });
+    }
+    for (const link of snapshot.studentGuardians) {
+      const context = this.context(link.guardianId, link.syncVersion);
+      rows.push({ id: "link:" + link.studentId + ":" + link.guardianId, context,
+        payload: await this.vault.encrypt({ kind: "student_guardian", value: link }, context) });
+    }
+    if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
+    await this.persistence.replace(rows);
+  }
+
+  async read(): Promise<GuardianSnapshot> {
+    if (!this.vault.isUnlocked) throw new Error("LOCAL_VAULT_LOCKED");
+    const rows = await this.persistence.read();
+    const guardians: GuardianReference[] = [];
+    const studentGuardians: StudentGuardianReference[] = [];
+    for (const row of rows) {
+      const decoded = await this.vault.decrypt(row.payload, row.context);
+      if (decoded.kind === "guardian") guardians.push(decoded.value as GuardianReference);
+      else if (decoded.kind === "student_guardian") studentGuardians.push(decoded.value as StudentGuardianReference);
+      else throw new Error("GUARDIAN_CACHE_CORRUPT");
+    }
+    return validateSnapshot({ guardians, studentGuardians });
+  }
+
+  clear(): Promise<void> { return this.persistence.clear(); }
+
+  private context(guardianId: string, version: number): SyncEncryptionContext {
+    return { idempotencyKey: globalThis.crypto.randomUUID(), aggregateType: "guardian.snapshot",
+      aggregateId: guardianId, sequence: version, baseVersion: version - 1 };
+  }
+}
+
+export function createGuardianSnapshotCache(
+  organizationId: string,
+  membershipId: string,
+  factory: IDBFactory = indexedDB,
+  cryptoProvider: Crypto = globalThis.crypto,
+): GuardianSnapshotCache {
+  const scope = "klarysmart-guardian-" + organizationId + "-" + membershipId;
+  const keys = new IndexedDbDeviceKeyStore(factory, cryptoProvider, Date.now, scope + "-keys");
+  return new GuardianSnapshotCache(new LocalDataVault(keys, cryptoProvider),
+    new IndexedDbGuardianSnapshotPersistence(factory, scope));
+}
