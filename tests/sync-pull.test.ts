@@ -642,6 +642,14 @@ test("guardian journal changes require guardian.read and student.read",async()=>
  const query=denied.queries.find(sql=>sql.includes('FROM public."SyncChange"'));
  assert.ok(query?.includes("guardian_link"));
  assert.ok(query?.includes('guardian_link."guardianId"::text=change."entityId"'));
+ const legacy=fixture([guardianChange],{guardianAllowed:true,studentAllowed:true});
+ const legacyResponse=await legacy.handler(request({deviceId}));
+ const legacyBody=await legacyResponse.json() as {guardiansReadable:boolean};
+ assert.equal(legacyBody.guardiansReadable,false);
+ const legacyQueryIndex=legacy.queries.findIndex(sql=>sql.includes('FROM public."SyncChange"'));
+ assert.ok(legacyQueryIndex>=0);
+ assert.equal(legacy.values[legacyQueryIndex][11],false,"legacy clients must not opt into guardian events");
+ assert.ok(legacy.queries[legacyQueryIndex].includes("MIN(unsupported.\"sequence\")"));
  const noStudent=fixture([guardianChange],{guardianAllowed:true,studentAllowed:false});
  const noStudentResponse=await noStudent.handler(request({deviceId,guardians:true}));
  const noStudentBody=await noStudentResponse.json() as {guardiansReadable:boolean};
