@@ -357,7 +357,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     LIMIT 5001
   ` : [];
   const canReadClasses = !academicYearsOnly && !assessmentsOnly && !guardiansOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
-  const canReadSubjects = !academicYearsOnly && !assessmentsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
+  const canReadSubjects = !academicYearsOnly && !assessmentsOnly && !guardiansOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
   const classes = !enrollmentsOnly && !attendanceOnly && !reportCardsOnly && !guardiansOnly && canReadClasses ? await tx.$queryRaw<SnapshotSchoolClassRow[]>`
     SELECT "id","academicYearId","campusId","name","code","educationStage","gradeLevel","capacity","syncVersion","createdAt","updatedAt"
     FROM public."SchoolClass" WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL ORDER BY "id" ASC LIMIT 5001
