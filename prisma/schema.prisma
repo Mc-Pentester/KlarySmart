@@ -397,6 +397,7 @@ model StudentGuardian {
   @@id([organizationId, studentId, guardianId])
   @@index([organizationId, guardianId])
   @@index([organizationId, studentId, isEmergencyContact, emergencyPriority])
+  @@index([organizationId, updatedAt, studentId, guardianId])
 }
 
 
