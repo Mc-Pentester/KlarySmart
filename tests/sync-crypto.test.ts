@@ -126,11 +126,12 @@ test("locking while device-key loading is pending prevents a late unlock", async
   };
   const vault = new LocalDataVault(store, cryptoProvider);
   const unlocking = vault.unlock();
+  const rejectedUnlock = assert.rejects(unlocking, /LOCAL_VAULT_LOCKED/);
   vault.lock();
   pending.resolve(await cryptoProvider.subtle.generateKey(
     { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
   ));
-  await assert.rejects(unlocking, /LOCAL_VAULT_LOCKED/);
+  await rejectedUnlock;
   assert.equal(vault.isUnlocked, false);
 });
 
