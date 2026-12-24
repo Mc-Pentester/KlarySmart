@@ -4,6 +4,15 @@ import { test } from "node:test";
 import "fake-indexeddb/auto";
 import { IndexedDbSyncClientStore, type SyncChange } from "../src/sync/client.js";
 
+async function deleteDatabase(name: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error ?? new Error(`Unable to delete IndexedDB database: ${name}`));
+    request.onblocked = () => reject(new Error(`IndexedDB database deletion is blocked: ${name}`));
+  });
+}
+
 test("encrypted Pull accepts UUID contexts for catalog, attendance and report-card records", async () => {
   const databaseName = "klarysmart-sync-context-regression";
   const store = new IndexedDbSyncClientStore(indexedDB, webcrypto as unknown as Crypto, databaseName);
@@ -39,15 +48,23 @@ test("encrypted Pull accepts UUID contexts for catalog, attendance and report-ca
     } } } },
   ];
   try {
+    console.error("[sync-encryption-context] stage=applyChanges:start changes=" + changes.map(change => change.entityType).join(","));
     await store.applyChanges(changes, "context-regression-cursor");
+    console.error("[sync-encryption-context] stage=applyChanges:done");
     const catalog = await store.catalog();
+    console.error("[sync-encryption-context] stage=catalog:done");
     assert.equal(catalog.classes.length, 1);
     assert.equal(catalog.subjects.length, 1);
     assert.equal(catalog.classSubjects.length, 1);
     assert.equal((await store.attendanceSheets()).length, 1);
+    console.error("[sync-encryption-context] stage=attendance:done");
     assert.equal((await store.reportCards()).length, 1);
+    console.error("[sync-encryption-context] stage=report-cards:done");
   } finally {
-    indexedDB.deleteDatabase(databaseName);
-    indexedDB.deleteDatabase(databaseName + "-keys");
+    await store.close();
+    await Promise.all([
+      deleteDatabase(databaseName),
+      deleteDatabase(databaseName + "-keys"),
+    ]);
   }
 });
