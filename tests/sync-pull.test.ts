@@ -14,7 +14,7 @@ const deviceId = "70000000-0000-4000-8000-000000000001";
 const secret = "test-only-sync-cursor-secret-at-least-32-bytes";
 const changeId = "80000000-0000-4000-8000-000000000001";
 
-function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; assessmentAllowed?:boolean; gradeAllowed?:boolean; reportCardAllowed?:boolean; studentAllowed?:boolean; deviceActive?: boolean; secret?: string; reportCardRows?: Array<Record<string, unknown>> } = {}) {
+function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllowed?: boolean; academicYearAllowed?: boolean; classAllowed?: boolean; subjectAllowed?: boolean; enrollmentAllowed?: boolean; attendanceAllowed?:boolean; assessmentAllowed?:boolean; gradeAllowed?:boolean; reportCardAllowed?:boolean; studentAllowed?:boolean; guardianAllowed?:boolean; deviceActive?: boolean; secret?: string; reportCardRows?: Array<Record<string, unknown>> } = {}) {
   const queries: string[] = [];
   const executions: string[] = [];
   const values: unknown[][] = [];
@@ -24,8 +24,8 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes("set_config")) return [] as T;
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) {
-        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read" || value === "assessment.read" || value === "grade.read" || value === "report.academic.read" || value === "student.read"));
-        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : permission === "enrollment.read" ? options.enrollmentAllowed !== false : permission === "attendance.read" ? options.attendanceAllowed !== false : permission === "assessment.read" ? options.assessmentAllowed !== false : permission === "grade.read" ? options.gradeAllowed !== false : permission === "report.academic.read" ? options.reportCardAllowed !== false : permission === "student.read" ? options.studentAllowed !== false : options.campusAllowed !== false }] as T;
+        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read" || value === "assessment.read" || value === "grade.read" || value === "report.academic.read" || value === "student.read" || value === "guardian.read"));
+        return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : permission === "enrollment.read" ? options.enrollmentAllowed !== false : permission === "attendance.read" ? options.attendanceAllowed !== false : permission === "assessment.read" ? options.assessmentAllowed !== false : permission === "grade.read" ? options.gradeAllowed !== false : permission === "report.academic.read" ? options.reportCardAllowed !== false : permission === "student.read" ? options.studentAllowed !== false : permission === "guardian.read" ? options.guardianAllowed !== false : options.campusAllowed !== false }] as T;
       }
       if (sql.includes('FROM public."MembershipRole"')) { const required = params.find(value => Array.isArray(value)) as unknown[] | undefined; return [{ grantedCount: options.allowed === false ? Math.max(0, (required?.length ?? 1) - 1) : required?.length ?? 1 }] as T; }
       if (sql.includes('FROM public."Device"')) return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
@@ -53,8 +53,13 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes('FROM public."Subject"')) return [{ id: "52000000-0000-4000-8000-000000000001", code: "MATH", name: "Mathématiques", syncVersion: 1, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-07-01T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."ClassSubject"')) return [{ schoolClassId: "51000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", subjectId: "52000000-0000-4000-8000-000000000001", syncVersion: 1, createdAt: new Date("2026-07-01T00:00:00.000Z"), updatedAt: new Date("2026-07-01T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."StudentEnrollment"')) return [{ id: "53000000-0000-4000-8000-000000000001", studentId: "60000000-0000-4000-8000-000000000001", academicYearId: "50000000-0000-4000-8000-000000000001", schoolClassId: "51000000-0000-4000-8000-000000000001", status: "ACTIVE", syncVersion: 1, enrolledAt: new Date("2026-08-01T00:00:00.000Z"), withdrawnAt: null, createdAt: new Date("2026-08-01T00:00:00.000Z"), updatedAt: new Date("2026-08-01T00:00:00.000Z") }] as T;
+      if (sql.includes('FROM public."Guardian" guardian')) return [{ id:"50000000-0000-4000-8000-000000000001",syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
+      if (sql.includes('FROM public."StudentGuardian" link')) return [{ studentId:"60000000-0000-4000-8000-000000000001",guardianId:"50000000-0000-4000-8000-000000000001",syncVersion:2,updatedAt:new Date("2026-12-12T00:00:00.000Z") }] as T;
       if (sql.includes('FROM public."AttendanceSheet" sheet')) return [] as T;
-      if (sql.includes('FROM public."SyncChange"')) return rows as T;
+      if (sql.includes('FROM public."SyncChange"')) {
+        const guardianCapability = params[11] === true;
+        return rows.filter(row => !["guardian","student_guardian"].includes(String((row as {entityType?:unknown}).entityType)) || guardianCapability) as T;
+      }
       throw new Error("Unexpected SQL: " + sql);
     },
     $executeRaw: async (parts: TemplateStringsArray, ...params: unknown[]): Promise<number> => {
@@ -621,4 +626,65 @@ test("pull delivers assessment aggregates only to capable devices with both read
     body:JSON.stringify({deviceId,assessmentsOnly:true}),
   }));
   assert.equal(snapshotResponse.status,403);
+});
+
+test("guardian journal changes require guardian.read and student.read",async()=>{
+ const guardianChange={id:"80000000-0000-4000-8000-000000000021",sequence:3n,entityType:"guardian",entityId:"50000000-0000-4000-8000-000000000001",changeVersion:1,metadata:{guardian:{id:"50000000-0000-4000-8000-000000000001",syncVersion:1}},createdAt:new Date("2026-12-11T16:00:00.000Z")};
+ const allowed=fixture([guardianChange],{guardianAllowed:true,studentAllowed:true});
+ const response=await allowed.handler(request({deviceId,guardians:true}));
+ assert.equal(response.status,200);
+ const body=await response.json() as {changes:Array<{entityType:string;data:unknown}>;guardiansReadable:boolean};
+ assert.equal(body.guardiansReadable,true);
+ assert.equal(body.changes[0]?.entityType,"guardian");
+ assert.equal(JSON.stringify(body.changes[0]?.data).includes("phone"),false);
+ const denied=fixture([guardianChange],{guardianAllowed:false,studentAllowed:true});
+ const deniedResponse=await denied.handler(request({deviceId,guardians:true}));
+ assert.equal(deniedResponse.status,200);
+ const deniedBody=await deniedResponse.json() as {guardiansReadable:boolean};
+ assert.equal(deniedBody.guardiansReadable,false);
+ const query=denied.queries.find(sql=>sql.includes('FROM public."SyncChange"'));
+ assert.ok(query?.includes("guardian_link"));
+ assert.ok(query?.includes('guardian_link."guardianId"::text=change."entityId"'));
+ const legacy=fixture([guardianChange],{guardianAllowed:true,studentAllowed:true});
+ const legacyResponse=await legacy.handler(request({deviceId}));
+ const legacyBody=await legacyResponse.json() as {guardiansReadable:boolean};
+ assert.equal(legacyBody.guardiansReadable,false);
+ const legacyQueryIndex=legacy.queries.findIndex(sql=>sql.includes('FROM public."SyncChange"'));
+ assert.ok(legacyQueryIndex>=0);
+ assert.equal(legacy.values[legacyQueryIndex][11],false,"legacy clients must not opt into guardian events");
+ assert.ok(legacy.queries[legacyQueryIndex].includes("MIN(unsupported.\"sequence\")"));
+ const noStudent=fixture([guardianChange],{guardianAllowed:true,studentAllowed:false});
+ const noStudentResponse=await noStudent.handler(request({deviceId,guardians:true}));
+ const noStudentBody=await noStudentResponse.json() as {guardiansReadable:boolean};
+ assert.equal(noStudentBody.guardiansReadable,false);
+});
+
+test("guardian reference snapshot requires both permissions and returns only linked active-student references",async()=>{
+ const f=fixture([], {guardianAllowed:true,studentAllowed:true});
+ const response=await f.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot",{
+  method:"POST",headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+  body:JSON.stringify({deviceId,guardiansOnly:true}),
+ }));
+ assert.equal(response.status,200);
+ const body=await response.json() as {guardians:Array<{id:string;syncVersion:number}>;studentGuardians:Array<{studentId:string;guardianId:string}>;guardiansReadable:boolean;students:Array<unknown>};
+ assert.equal(body.guardiansReadable,true);
+ assert.equal(body.guardians.length,1);
+ assert.equal(body.studentGuardians.length,1);
+ assert.equal(body.students.length,0);
+ assert.equal(JSON.stringify(body).includes("phone"),false);
+ assert.equal(JSON.stringify(body).includes("hasCustody"),false);
+ assert.ok(f.queries.some(sql=>sql.includes('FROM public."Guardian" guardian')&&sql.includes('student."deletedAt" IS NULL')));
+ assert.ok(f.queries.some(sql=>sql.includes('FROM public."StudentGuardian" link')&&sql.includes('student."deletedAt" IS NULL')));
+ const denied=fixture([], {guardianAllowed:false,studentAllowed:true});
+ const deniedResponse=await denied.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot",{
+  method:"POST",headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+  body:JSON.stringify({deviceId,guardiansOnly:true}),
+ }));
+ assert.equal(deniedResponse.status,403);
+ const noStudents=fixture([], {guardianAllowed:true,studentAllowed:false});
+ const noStudentResponse=await noStudents.snapshotHandler(new Request("https://school.example.test/api/school/sync/snapshot",{
+  method:"POST",headers:{Cookie:"__Host-klarysmart_session=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",Origin:"https://school.example.test","Content-Type":"application/json"},
+  body:JSON.stringify({deviceId,guardiansOnly:true}),
+ }));
+ assert.equal(noStudentResponse.status,403);
 });

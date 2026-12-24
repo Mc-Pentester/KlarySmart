@@ -366,6 +366,7 @@ model Guardian {
   countryCode      String?  @db.VarChar(2)
   occupation       String?  @db.VarChar(120)
   preferredLanguage String? @db.VarChar(16)
+  syncVersion      Int      @default(1)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -374,6 +375,7 @@ model Guardian {
   @@index([organizationId, lastName, firstName])
   @@index([organizationId, phone])
   @@index([organizationId, email])
+  @@index([organizationId, updatedAt, id])
 }
 
 model StudentGuardian {
@@ -387,12 +389,15 @@ model StudentGuardian {
   canPickup         Boolean  @default(false)
   isEmergencyContact Boolean @default(false)
   emergencyPriority Int?
+  syncVersion       Int      @default(1)
   createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
   student           Student  @relation(fields: [organizationId, studentId], references: [organizationId, id], onDelete: Cascade)
   guardian          Guardian @relation(fields: [organizationId, guardianId], references: [organizationId, id], onDelete: Cascade)
   @@id([organizationId, studentId, guardianId])
   @@index([organizationId, guardianId])
   @@index([organizationId, studentId, isEmergencyContact, emergencyPriority])
+  @@index([organizationId, updatedAt, studentId, guardianId])
 }
 
 
