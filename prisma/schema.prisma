@@ -509,7 +509,6 @@ model AttendanceSheet {
   schoolClass SchoolClass @relation(fields: [organizationId, schoolClassId], references: [organizationId, id], onDelete: Restrict)
   records AttendanceRecord[]
   @@unique([organizationId, id])
-  @@unique([organizationId, schoolClassId, attendanceDate])
   @@index([organizationId, attendanceDate])
   @@index([organizationId, deletedAt, id])
 }
