@@ -432,7 +432,7 @@ export async function processSyncInboxBatch(
         await fail(tx, operation, "INVALID_VERSION_CONTRACT");
         return "failed" as const;
       }
-      if ((operation.aggregateType === "student_enrollment" || operation.aggregateType === "attendance_sheet" || operation.aggregateType === "assessment") && (isDelete || (operation.aggregateType === "assessment" && isCreate))) {
+      if ((operation.aggregateType === "student_enrollment" || operation.aggregateType === "assessment") && (isDelete || (operation.aggregateType === "assessment" && isCreate))) {
         await fail(tx, operation, "INVALID_DOMAIN_DELETE_OPERATION_KIND");
         return "failed" as const;
       }
@@ -442,7 +442,7 @@ export async function processSyncInboxBatch(
       } else if (operation.aggregateType === "student_enrollment") {
         permissions = [isCreate ? "enrollment.create" : "enrollment.withdraw"];
       } else if (operation.aggregateType === "attendance_sheet") {
-        permissions = [isCreate ? "attendance.create" : "attendance.update"];
+        permissions = [isCreate ? "attendance.create" : isDelete ? "attendance.delete" : "attendance.update"];
       } else {
         // A complete roster save may insert some grades and update others.
         // Require both permissions so a mixed upsert cannot bypass least privilege.
