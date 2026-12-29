@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyAssessmentGradeOperation } from "../src/sync/assessment-worker.js";
+import { applyAssessmentCreateOperation, applyAssessmentGradeOperation } from "../src/sync/assessment-worker.js";
 import type { TenantTransaction } from "../src/auth/tenant-context.js";
 
 const organizationId = "10000000-0000-4000-8000-000000000001";
@@ -77,4 +77,59 @@ test("rejects assessment creation and deletion through the grade inbox", async (
   const f = fixture();
   assert.equal(await applyAssessmentGradeOperation(f.tx, { ...operation(), operationKind: "CREATE" }), "ASSESSMENT_OPERATION_KIND_OR_VERSION_INVALID");
   assert.equal(await applyAssessmentGradeOperation(f.tx, { ...operation(), operationKind: "DELETE" }), "ASSESSMENT_OPERATION_KIND_OR_VERSION_INVALID");
+});
+
+
+const classId = "80000000-0000-4000-8000-000000000001";
+const yearId = "90000000-0000-4000-8000-000000000001";
+const subjectId = "a0000000-0000-4000-8000-000000000001";
+
+function createFixture(options: { classFound?: boolean; subjectAssigned?: boolean } = {}) {
+  const queries: string[] = [];
+  const tx: TenantTransaction = {
+    $queryRaw: async <T>(parts: TemplateStringsArray, ..._params: unknown[]): Promise<T> => {
+      const query = parts.join("?");
+      queries.push(query);
+      if (query.includes('FROM public."SchoolClass"')) return (options.classFound === false ? [] : [{ id: classId }]) as T;
+      if (query.includes('FROM public."ClassSubject"')) return (options.subjectAssigned === false ? [] : [{ id: subjectId }]) as T;
+      if (query.includes('INSERT INTO public."Assessment"')) return [{ syncVersion: 1 }] as T;
+      if (query.includes('FROM public."Assessment"')) return [{
+        id: assessmentId, schoolClassId: classId, academicYearId: yearId, subjectId,
+        title: "Contrôle", assessmentType: "TEST", period: "T1", heldOn: "2026-12-01",
+        maxPoints: "20.00", coefficient: "1.00", status: "DRAFT", publishedAt: null,
+        syncVersion: 1, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+      }] as T;
+      if (query.includes('FROM public."Grade"')) return [] as T;
+      throw new Error("Unexpected SQL: " + query);
+    },
+    $executeRaw: async (parts: TemplateStringsArray, ..._params: unknown[]): Promise<number> => {
+      queries.push(parts.join("?"));
+      return 1;
+    },
+  };
+  return { tx, queries };
+}
+
+const createOperation = (payload: unknown = {
+  academicYearId: yearId, assessmentType: "TEST", classId, coefficient: 1,
+  heldOn: "2026-12-01", maxPoints: 20, period: "T1", subjectId, title: "Contrôle",
+}) => ({
+  id: "50000000-0000-4000-8000-000000000002", organizationId, aggregateId: assessmentId,
+  actorUserId, operationKind: "CREATE" as const, sequence: 1, baseVersion: 0, payload,
+});
+
+test("creates an offline draft assessment and journals its non-PII aggregate", async () => {
+  const f = createFixture();
+  assert.equal(await applyAssessmentCreateOperation(f.tx, createOperation()), null);
+  assert.ok(f.queries.some(query => query.includes('INSERT INTO public."Assessment"')));
+  assert.ok(f.queries.some(query => query.includes('INSERT INTO public."SyncChange"')));
+});
+
+test("rejects offline assessment creation when class or subject assignment is no longer valid", async () => {
+  assert.equal(await applyAssessmentCreateOperation(createFixture({ classFound: false }).tx, createOperation()),
+    "ASSESSMENT_CLASS_OR_YEAR_NOT_ACTIVE");
+  assert.equal(await applyAssessmentCreateOperation(createFixture({ subjectAssigned: false }).tx, createOperation()),
+    "ASSESSMENT_SUBJECT_NOT_ASSIGNED");
+  assert.equal(await applyAssessmentCreateOperation(createFixture().tx, createOperation({ title: "x" })),
+    "INVALID_ASSESSMENT_CREATE_PAYLOAD");
 });
