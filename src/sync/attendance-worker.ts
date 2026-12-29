@@ -203,6 +203,7 @@ export async function applyAttendanceSheetOperation(
       SELECT "id","syncVersion" FROM public."AttendanceSheet"
       WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${operation.aggregateId}::uuid
         AND "schoolClassId" = ${payload.classId}::uuid AND "attendanceDate" = ${payload.attendanceDate}::date
+        AND "deletedAt" IS NULL
       FOR UPDATE
     `;
     if (sheets.length !== 1 || sheets[0].syncVersion !== operation.baseVersion) return "ATTENDANCE_SHEET_VERSION_CONFLICT";
