@@ -49,7 +49,7 @@ export async function applyAssessmentCreateOperation(
       typeof body.subjectId !== "string" || !UUID.test(body.subjectId) ||
       typeof body.title !== "string" || typeof body.assessmentType !== "string" ||
       typeof body.period !== "string" || typeof body.heldOn !== "string" ||
-      !/^\\d{4}-\\d{2}-\\d{2}$/.test(body.heldOn) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(body.heldOn) ||
       Number.isNaN(Date.parse(body.heldOn)) ||
       new Date(body.heldOn + "T00:00:00.000Z").toISOString().slice(0, 10) !== body.heldOn) {
     return "INVALID_ASSESSMENT_CREATE_PAYLOAD";
