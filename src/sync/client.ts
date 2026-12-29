@@ -1219,7 +1219,7 @@ export class PwaSyncClient {
       throw new Error("ASSESSMENT_SUBJECT_NOT_ASSIGNED");
     const title=input.title.trim(),assessmentType=input.assessmentType.trim(),period=input.period.trim();
     if(title.length<2||title.length>160||assessmentType.length<1||assessmentType.length>40||period.length<1||period.length>40||
-      !/^\\d{4}-\\d{2}-\\d{2}$/.test(input.heldOn)||Number.isNaN(Date.parse(input.heldOn))||
+      !/^\d{4}-\d{2}-\d{2}$/.test(input.heldOn)||Number.isNaN(Date.parse(input.heldOn))||new Date(input.heldOn+"T00:00:00.000Z").toISOString().slice(0,10)!==input.heldOn||
       !Number.isFinite(input.maxPoints)||input.maxPoints<=0||input.maxPoints>10000||
       !Number.isFinite(input.coefficient)||input.coefficient<=0||input.coefficient>100)
       throw new Error("INVALID_ASSESSMENT_CREATE_PAYLOAD");
