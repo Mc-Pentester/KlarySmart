@@ -85,9 +85,15 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
   const checked = await validateClassAndEnrollments(tx, context.organizationId, body.classId, body.date, body.records);
   if (!checked.ok) return checked.error;
   const existing = await tx.$queryRaw<Array<{ id: string; enrollmentId: string; status: string; reason: string | null }>> `
-    SELECT "id", "enrollmentId", "status"::text AS "status", "reason" FROM public."AttendanceRecord"
-    WHERE "organizationId" = ${context.organizationId}::uuid AND "attendanceDate" = ${body.date}::date
-      AND "enrollmentId" = ANY(${body.records.map((record) => record.enrollmentId)}::uuid[])`;
+    SELECT record."id", record."enrollmentId", record."status"::text AS "status", record."reason"
+    FROM public."AttendanceRecord" record
+    INNER JOIN public."AttendanceSheet" sheet
+      ON sheet."organizationId" = record."organizationId" AND sheet."id" = record."sheetId"
+      AND sheet."deletedAt" IS NULL AND sheet."schoolClassId" = ${body.classId}::uuid
+      AND sheet."attendanceDate" = ${body.date}::date
+    WHERE record."organizationId" = ${context.organizationId}::uuid
+      AND record."attendanceDate" = ${body.date}::date
+      AND record."enrollmentId" = ANY(${body.records.map((record) => record.enrollmentId)}::uuid[])`;
   if (!correction && existing.length) return json(409, { error: "Une feuille existe déjà pour au moins un élève. Utilisez la correction pour modifier les données.", existing: existing.length });
   if (correction && existing.length === 0) return json(409, { error: "Aucune feuille existante à corriger pour cette classe et cette date." });
   let sheetId: string;
@@ -117,14 +123,20 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
       await tx.$queryRaw<unknown[]> `
         UPDATE public."AttendanceRecord" SET "status" = ${record.status}::public."AttendanceStatus", "reason" = ${record.reason?.trim() || null},
           "updatedByUserId" = ${context.userId}::uuid, "updatedAt" = now()
-        WHERE "organizationId" = ${context.organizationId}::uuid AND "enrollmentId" = ${record.enrollmentId}::uuid AND "attendanceDate" = ${body.date}::date`;
+        WHERE "organizationId" = ${context.organizationId}::uuid AND "sheetId" = ${sheetId}::uuid
+          AND "enrollmentId" = ${record.enrollmentId}::uuid AND "attendanceDate" = ${body.date}::date`;
       await tx.$queryRaw<unknown[]> `
         INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
         VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid, 'attendance.correct', 'AttendanceRecord', ${old.id}, ${JSON.stringify({ date: body.date, before: { status: old.status, reason: old.reason }, after: { status: record.status, reason: record.reason?.trim() || null } })}::jsonb)`;
     } else {
       const inserted = await tx.$queryRaw<Array<{ id: string }>> `
         INSERT INTO public."AttendanceRecord" ("id", "organizationId", "sheetId", "enrollmentId", "attendanceDate", "status", "reason", "recordedByUserId")
-        VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${sheetId}::uuid, ${record.enrollmentId}::uuid, ${body.date}::date, ${record.status}::public."AttendanceStatus", ${record.reason?.trim() || null}, ${context.userId}::uuid) RETURNING "id"`;
+        VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${sheetId}::uuid, ${record.enrollmentId}::uuid, ${body.date}::date, ${record.status}::public."AttendanceStatus", ${record.reason?.trim() || null}, ${context.userId}::uuid)
+        ON CONFLICT ("organizationId","enrollmentId","attendanceDate")
+        DO UPDATE SET "sheetId" = EXCLUDED."sheetId", "status" = EXCLUDED."status",
+          "reason" = EXCLUDED."reason", "recordedByUserId" = EXCLUDED."recordedByUserId",
+          "updatedByUserId" = NULL, "updatedAt" = now()
+        RETURNING "id"`;
       await tx.$queryRaw<unknown[]> `
         INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
         VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid, 'attendance.record', 'AttendanceRecord', ${inserted[0].id}, ${JSON.stringify({ date: body.date, status: record.status, reason: record.reason?.trim() || null })}::jsonb)`;
