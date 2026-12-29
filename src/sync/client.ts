@@ -1206,6 +1206,35 @@ export class PwaSyncClient {
     const state=await this.store.state();
     return !!state?.initialized && state.assessmentInitialized===true && state.assessmentReadable===true && !!this.store.assessments;
   }
+  async enqueueAssessmentCreate(input:{schoolClassId:string;academicYearId:string;subjectId:string;title:string;assessmentType:string;period:string;heldOn:string;maxPoints:number;coefficient:number}):Promise<LocalAssessment> {
+    const state=await this.store.state();
+    if(!state?.initialized||!state.enrollmentsInitialized||state.assessmentInitialized!==true||state.assessmentReadable!==true||
+      !this.store.upsertAssessment||!this.store.assessments) throw new Error("SYNC_ASSESSMENT_SNAPSHOT_REQUIRED");
+    const catalog=await this.store.catalog();
+    const schoolClass=catalog.classes.find(row=>row.id===input.schoolClassId&&row.academicYearId===input.academicYearId);
+    if(!schoolClass) throw new Error("CLASS_NOT_AVAILABLE_OFFLINE");
+    const year=(await this.store.academicYears()).find(row=>row.id===input.academicYearId&&row.status==="ACTIVE");
+    if(!year) throw new Error("ASSESSMENT_ACADEMIC_YEAR_NOT_ACTIVE");
+    if(!catalog.classSubjects.some(row=>row.schoolClassId===input.schoolClassId&&row.academicYearId===input.academicYearId&&row.subjectId===input.subjectId))
+      throw new Error("ASSESSMENT_SUBJECT_NOT_ASSIGNED");
+    const title=input.title.trim(),assessmentType=input.assessmentType.trim(),period=input.period.trim();
+    if(title.length<2||title.length>160||assessmentType.length<1||assessmentType.length>40||period.length<1||period.length>40||
+      !/^\\d{4}-\\d{2}-\\d{2}$/.test(input.heldOn)||Number.isNaN(Date.parse(input.heldOn))||
+      !Number.isFinite(input.maxPoints)||input.maxPoints<=0||input.maxPoints>10000||
+      !Number.isFinite(input.coefficient)||input.coefficient<=0||input.coefficient>100)
+      throw new Error("INVALID_ASSESSMENT_CREATE_PAYLOAD");
+    const id=this.makeId(),now=new Date().toISOString();
+    const assessment:LocalAssessment={assessment:{id,schoolClassId:input.schoolClassId,academicYearId:input.academicYearId,
+      subjectId:input.subjectId,title,assessmentType,period,heldOn:input.heldOn,maxPoints:String(input.maxPoints),
+      coefficient:String(input.coefficient),status:"DRAFT",publishedAt:null,syncVersion:1,createdAt:now,updatedAt:now},grades:[],syncState:"PENDING"};
+    const payload={academicYearId:input.academicYearId,assessmentType,classId:input.schoolClassId,
+      coefficient:input.coefficient,heldOn:input.heldOn,maxPoints:input.maxPoints,period,subjectId:input.subjectId,title};
+    if(new TextEncoder().encode(JSON.stringify(payload)).byteLength>16*1024)throw new Error("ASSESSMENT_CREATE_PAYLOAD_TOO_LARGE");
+    await this.outbox.enqueue({idempotencyKey:this.makeId(),aggregateType:"assessment",aggregateId:id,
+      operationKind:"CREATE",sequence:1,baseVersion:0,payload});
+    await this.store.upsertAssessment(assessment);
+    return assessment;
+  }
   async enqueueAssessmentGrades(assessmentId:string, grades:Array<{enrollmentId:string;points:number;comment?:string|null}>):Promise<LocalAssessment> {
     const state=await this.store.state();
     if(!state?.initialized||!state.enrollmentsInitialized||state.assessmentInitialized!==true||state.assessmentReadable!==true||!this.store.upsertAssessment||!this.store.assessments)
