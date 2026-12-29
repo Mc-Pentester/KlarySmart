@@ -802,6 +802,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const catalogWrites: StoredCatalog[] = []; const catalogDeletes: string[] = [];
     const enrollmentWrites: StoredEnrollment[] = []; const enrollmentDeletes: string[] = [];
     const attendanceWrites:StoredAttendanceSheet[]=[];
+    const attendanceDeletes:string[]=[];
     const assessmentWrites:StoredAssessment[]=[];
     const reportCardWrites:StoredReportCard[]=[];
     for (const change of changes) {
@@ -833,8 +834,14 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       }
       if (change.entityType === "attendance_sheet") {
         const existing=attendanceCurrent.get(change.entityId);
-        if(existing&&existing.version>change.changeVersion)continue;
-        if(change.data?.attendanceSheet&&normalizeAttendanceSheet(change.data.attendanceSheet)&&
+        if(existing&&existing.version>=change.changeVersion)continue;
+        if(change.data?.tombstone) {
+          if(change.data.tombstone.id!==change.entityId||change.data.tombstone.version!==change.changeVersion||
+            typeof change.data.tombstone.deletedAt!=="string"||Number.isNaN(Date.parse(change.data.tombstone.deletedAt))||
+            new Date(change.data.tombstone.deletedAt).toISOString()!==change.data.tombstone.deletedAt)
+            throw new Error("Suppression de feuille de présence invalide; curseur conservé.");
+          attendanceDeletes.push(change.entityId);
+        } else if(change.data?.attendanceSheet&&normalizeAttendanceSheet(change.data.attendanceSheet)&&
           change.data.attendanceSheet.id===change.entityId&&change.data.attendanceSheet.syncVersion===change.changeVersion){
           const sheet={...change.data.attendanceSheet,syncState:"SYNCED" as const};
           const context=contextForAttendanceSheet(sheet);
@@ -941,6 +948,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       for (const id of enrollmentDeletes) enrollmentStore.delete(id);
       for (const row of enrollmentWrites) enrollmentStore.put(row);
       const attendanceStore=tx.objectStore("attendance-sheets");
+      for(const id of attendanceDeletes)attendanceStore.delete(id);
       for(const row of attendanceWrites)attendanceStore.put(row);
       const assessmentStore=tx.objectStore("assessments");
       for(const row of assessmentWrites)assessmentStore.put(row);
