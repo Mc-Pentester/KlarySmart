@@ -14,7 +14,7 @@ CREATE POLICY "Permission_catalog_migration_insert"
   WITH CHECK (true);
 
 INSERT INTO public."Permission" ("id", "key", "description")
-VALUES ('61000000-0000-4000-8000-000000000066', 'attendance.delete', 'Supprimer logiquement une feuille de présence.')
+VALUES ('d1c2e3f4-5a6b-47c8-9d0e-1f2a3b4c5d6e', 'attendance.delete', 'Supprimer logiquement une feuille de présence.')
 ON CONFLICT ("key") DO NOTHING;
 
 DROP POLICY "Permission_catalog_migration_insert" ON public."Permission";
