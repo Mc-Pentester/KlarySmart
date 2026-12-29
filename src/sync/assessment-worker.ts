@@ -33,6 +33,73 @@ function parseGrades(value: unknown): GradeInput[] | null {
   return rows;
 }
 
+/** Creates a draft assessment from a validated offline inbox operation. */
+export async function applyAssessmentCreateOperation(
+  tx: TenantTransaction,
+  operation: AssessmentInboxOperation,
+): Promise<string | null> {
+  if (operation.operationKind !== "CREATE" || operation.baseVersion !== 0 || operation.sequence !== 1 ||
+      !UUID.test(operation.aggregateId) || !operation.actorUserId || !UUID.test(operation.actorUserId)) return "ASSESSMENT_CREATE_VERSION_INVALID";
+  if (!operation.payload || typeof operation.payload !== "object" || Array.isArray(operation.payload)) return "INVALID_ASSESSMENT_CREATE_PAYLOAD";
+  const body = operation.payload as Record<string, unknown>;
+  const allowed = ["academicYearId", "assessmentType", "classId", "coefficient", "heldOn", "maxPoints", "period", "subjectId", "title"];
+  if (Object.keys(body).sort().join(",") !== [...allowed].sort().join(",") ||
+      typeof body.classId !== "string" || !UUID.test(body.classId) ||
+      typeof body.academicYearId !== "string" || !UUID.test(body.academicYearId) ||
+      typeof body.subjectId !== "string" || !UUID.test(body.subjectId) ||
+      typeof body.title !== "string" || typeof body.assessmentType !== "string" ||
+      typeof body.period !== "string" || typeof body.heldOn !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(body.heldOn) ||
+      Number.isNaN(Date.parse(body.heldOn)) ||
+      new Date(body.heldOn + "T00:00:00.000Z").toISOString().slice(0, 10) !== body.heldOn) {
+    return "INVALID_ASSESSMENT_CREATE_PAYLOAD";
+  }
+  const title = body.title.trim(), assessmentType = body.assessmentType.trim(), period = body.period.trim();
+  const maxPoints = Number(body.maxPoints), coefficient = Number(body.coefficient);
+  if (title.length < 2 || title.length > 160 || assessmentType.length < 1 || assessmentType.length > 40 ||
+      period.length < 1 || period.length > 40 || !Number.isFinite(maxPoints) || maxPoints <= 0 || maxPoints > 10000 ||
+      !Number.isFinite(coefficient) || coefficient <= 0 || coefficient > 100) return "INVALID_ASSESSMENT_CREATE_PAYLOAD";
+
+  const classes = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT cl."id" FROM public."SchoolClass" cl
+    INNER JOIN public."AcademicYear" ay ON ay."organizationId" = cl."organizationId" AND ay."id" = cl."academicYearId"
+    WHERE cl."organizationId" = ${operation.organizationId}::uuid AND cl."id" = ${body.classId}::uuid
+      AND cl."academicYearId" = ${body.academicYearId}::uuid AND cl."deletedAt" IS NULL
+      AND ay."status" = 'ACTIVE'::"AcademicYearStatus"
+    FOR SHARE OF cl, ay
+  `;
+  if (classes.length !== 1) return "ASSESSMENT_CLASS_OR_YEAR_NOT_ACTIVE";
+  const subjects = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT cs."subjectId" AS "id" FROM public."ClassSubject" cs
+    INNER JOIN public."Subject" s ON s."organizationId" = cs."organizationId" AND s."id" = cs."subjectId"
+    WHERE cs."organizationId" = ${operation.organizationId}::uuid AND cs."schoolClassId" = ${body.classId}::uuid
+      AND cs."academicYearId" = ${body.academicYearId}::uuid AND cs."subjectId" = ${body.subjectId}::uuid
+      AND cs."deletedAt" IS NULL AND s."deletedAt" IS NULL
+    FOR SHARE OF cs, s
+  `;
+  if (subjects.length !== 1) return "ASSESSMENT_SUBJECT_NOT_ASSIGNED";
+
+  const existing = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM public."Assessment"
+    WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${operation.aggregateId}::uuid
+    FOR UPDATE
+  `;
+  if (existing.length) return "ASSESSMENT_ALREADY_EXISTS";
+
+  const inserted = await tx.$queryRaw<Array<{ syncVersion: number }>>`
+    INSERT INTO public."Assessment"
+      ("id","organizationId","schoolClassId","academicYearId","subjectId","title","assessmentType","period",
+       "heldOn","maxPoints","coefficient","createdByUserId")
+    VALUES (${operation.aggregateId}::uuid,${operation.organizationId}::uuid,${body.classId}::uuid,
+      ${body.academicYearId}::uuid,${body.subjectId}::uuid,${title},${assessmentType},${period},
+      ${body.heldOn}::date,${maxPoints},${coefficient},${operation.actorUserId}::uuid)
+    RETURNING "syncVersion"
+  `;
+  if (inserted.length !== 1 || inserted[0].syncVersion !== 1) return "ASSESSMENT_CREATE_FAILED";
+  await recordAssessmentChange(tx, operation.organizationId, operation.aggregateId, 1);
+  return null;
+}
+
 /** Applies a complete draft-grade aggregate using compare-and-swap and a locked active roster. */
 export async function applyAssessmentGradeOperation(
   tx: TenantTransaction,

@@ -3,7 +3,7 @@ import type { TenantDatabase, TenantTransaction } from "../auth/tenant-context.j
 import { studentIdentificationCode } from "./student-code.js";
 import { recordEnrollmentChange, type EnrollmentSyncRow } from "./enrollment-journal.js";
 import { applyAttendanceSheetOperation } from "./attendance-worker.js";
-import { applyAssessmentGradeOperation } from "./assessment-worker.js";
+import { applyAssessmentCreateOperation, applyAssessmentGradeOperation } from "./assessment-worker.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_BATCH = 25;
@@ -432,7 +432,7 @@ export async function processSyncInboxBatch(
         await fail(tx, operation, "INVALID_VERSION_CONTRACT");
         return "failed" as const;
       }
-      if ((operation.aggregateType === "student_enrollment" || operation.aggregateType === "attendance_sheet" || operation.aggregateType === "assessment") && (isDelete || (operation.aggregateType === "assessment" && isCreate))) {
+      if ((operation.aggregateType === "student_enrollment" || operation.aggregateType === "assessment") && isDelete) {
         await fail(tx, operation, "INVALID_DOMAIN_DELETE_OPERATION_KIND");
         return "failed" as const;
       }
@@ -442,7 +442,9 @@ export async function processSyncInboxBatch(
       } else if (operation.aggregateType === "student_enrollment") {
         permissions = [isCreate ? "enrollment.create" : "enrollment.withdraw"];
       } else if (operation.aggregateType === "attendance_sheet") {
-        permissions = [isCreate ? "attendance.create" : "attendance.update"];
+        permissions = [isCreate ? "attendance.create" : isDelete ? "attendance.delete" : "attendance.update"];
+      } else if (isCreate) {
+        permissions = ["assessment.create"];
       } else {
         // A complete roster save may insert some grades and update others.
         // Require both permissions so a mixed upsert cannot bypass least privilege.
@@ -507,7 +509,9 @@ export async function processSyncInboxBatch(
           return "failed" as const;
         }
       } else {
-        const reason = await applyAssessmentGradeOperation(tx, operation);
+        const reason = operation.operationKind === "CREATE"
+          ? await applyAssessmentCreateOperation(tx, operation)
+          : await applyAssessmentGradeOperation(tx, operation);
         if (reason) {
           await fail(tx, operation, reason);
           return "failed" as const;

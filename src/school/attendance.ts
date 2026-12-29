@@ -62,7 +62,7 @@ const list: TenantRoute = async (request, context, tx) => {
       ar."id" AS "attendanceId", ar."status"::text AS "status", ar."reason", ar."updatedAt"
     FROM public."StudentEnrollment" e
     JOIN public."Student" s ON s."organizationId" = e."organizationId" AND s."id" = e."studentId"
-    LEFT JOIN public."AttendanceRecord" ar ON ar."organizationId" = e."organizationId" AND ar."enrollmentId" = e."id" AND ar."attendanceDate" = ${date}::date
+    LEFT JOIN public."AttendanceRecord" ar ON ar."organizationId" = e."organizationId" AND ar."enrollmentId" = e."id" AND ar."attendanceDate" = ${date}::date\n      AND EXISTS (SELECT 1 FROM public."AttendanceSheet" active_sheet WHERE active_sheet."organizationId" = ar."organizationId" AND active_sheet."id" = ar."sheetId" AND active_sheet."deletedAt" IS NULL)
     WHERE e."organizationId" = ${context.organizationId}::uuid AND e."schoolClassId" = ${classId}::uuid AND e."status" = 'ACTIVE'
     ORDER BY s."lastName", s."firstName", s."studentCode"`;
   const counts = await tx.$queryRaw<Array<{ total: number; present: number; absent: number; late: number; excused: number; unmarked: number }>> `
@@ -73,7 +73,7 @@ const list: TenantRoute = async (request, context, tx) => {
       count(*) FILTER (WHERE ar."status" = 'EXCUSED')::int AS excused,
       count(*) FILTER (WHERE ar."id" IS NULL)::int AS unmarked
     FROM public."StudentEnrollment" e
-    LEFT JOIN public."AttendanceRecord" ar ON ar."organizationId" = e."organizationId" AND ar."enrollmentId" = e."id" AND ar."attendanceDate" = ${date}::date
+    LEFT JOIN public."AttendanceRecord" ar ON ar."organizationId" = e."organizationId" AND ar."enrollmentId" = e."id" AND ar."attendanceDate" = ${date}::date\n      AND EXISTS (SELECT 1 FROM public."AttendanceSheet" active_sheet WHERE active_sheet."organizationId" = ar."organizationId" AND active_sheet."id" = ar."sheetId" AND active_sheet."deletedAt" IS NULL)
     WHERE e."organizationId" = ${context.organizationId}::uuid AND e."schoolClassId" = ${classId}::uuid AND e."status" = 'ACTIVE'`;
   return json(200, { records: rows, summary: counts[0] ?? { total: 0, present: 0, absent: 0, late: 0, excused: 0, unmarked: 0 }, date, classId });
 };
@@ -85,9 +85,15 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
   const checked = await validateClassAndEnrollments(tx, context.organizationId, body.classId, body.date, body.records);
   if (!checked.ok) return checked.error;
   const existing = await tx.$queryRaw<Array<{ id: string; enrollmentId: string; status: string; reason: string | null }>> `
-    SELECT "id", "enrollmentId", "status"::text AS "status", "reason" FROM public."AttendanceRecord"
-    WHERE "organizationId" = ${context.organizationId}::uuid AND "attendanceDate" = ${body.date}::date
-      AND "enrollmentId" = ANY(${body.records.map((record) => record.enrollmentId)}::uuid[])`;
+    SELECT record."id", record."enrollmentId", record."status"::text AS "status", record."reason"
+    FROM public."AttendanceRecord" record
+    INNER JOIN public."AttendanceSheet" sheet
+      ON sheet."organizationId" = record."organizationId" AND sheet."id" = record."sheetId"
+      AND sheet."deletedAt" IS NULL AND sheet."schoolClassId" = ${body.classId}::uuid
+      AND sheet."attendanceDate" = ${body.date}::date
+    WHERE record."organizationId" = ${context.organizationId}::uuid
+      AND record."attendanceDate" = ${body.date}::date
+      AND record."enrollmentId" = ANY(${body.records.map((record) => record.enrollmentId)}::uuid[])`;
   if (!correction && existing.length) return json(409, { error: "Une feuille existe déjà pour au moins un élève. Utilisez la correction pour modifier les données.", existing: existing.length });
   if (correction && existing.length === 0) return json(409, { error: "Aucune feuille existante à corriger pour cette classe et cette date." });
   let sheetId: string;
@@ -97,6 +103,7 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
       SET "syncVersion" = "syncVersion" + 1, "updatedByUserId" = ${context.userId}::uuid, "updatedAt" = now()
       WHERE "organizationId" = ${context.organizationId}::uuid
         AND "schoolClassId" = ${body.classId}::uuid AND "attendanceDate" = ${body.date}::date
+        AND "deletedAt" IS NULL
       RETURNING "id"`;
     if (sheets.length !== 1) return json(409, { error: "La feuille de présence est introuvable ou a changé. Rechargez-la avant de corriger." });
     sheetId = sheets[0].id;
@@ -116,14 +123,20 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
       await tx.$queryRaw<unknown[]> `
         UPDATE public."AttendanceRecord" SET "status" = ${record.status}::public."AttendanceStatus", "reason" = ${record.reason?.trim() || null},
           "updatedByUserId" = ${context.userId}::uuid, "updatedAt" = now()
-        WHERE "organizationId" = ${context.organizationId}::uuid AND "enrollmentId" = ${record.enrollmentId}::uuid AND "attendanceDate" = ${body.date}::date`;
+        WHERE "organizationId" = ${context.organizationId}::uuid AND "sheetId" = ${sheetId}::uuid
+          AND "enrollmentId" = ${record.enrollmentId}::uuid AND "attendanceDate" = ${body.date}::date`;
       await tx.$queryRaw<unknown[]> `
         INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
         VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid, 'attendance.correct', 'AttendanceRecord', ${old.id}, ${JSON.stringify({ date: body.date, before: { status: old.status, reason: old.reason }, after: { status: record.status, reason: record.reason?.trim() || null } })}::jsonb)`;
     } else {
       const inserted = await tx.$queryRaw<Array<{ id: string }>> `
         INSERT INTO public."AttendanceRecord" ("id", "organizationId", "sheetId", "enrollmentId", "attendanceDate", "status", "reason", "recordedByUserId")
-        VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${sheetId}::uuid, ${record.enrollmentId}::uuid, ${body.date}::date, ${record.status}::public."AttendanceStatus", ${record.reason?.trim() || null}, ${context.userId}::uuid) RETURNING "id"`;
+        VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${sheetId}::uuid, ${record.enrollmentId}::uuid, ${body.date}::date, ${record.status}::public."AttendanceStatus", ${record.reason?.trim() || null}, ${context.userId}::uuid)
+        ON CONFLICT ("organizationId","enrollmentId","attendanceDate")
+        DO UPDATE SET "sheetId" = EXCLUDED."sheetId", "status" = EXCLUDED."status",
+          "reason" = EXCLUDED."reason", "recordedByUserId" = EXCLUDED."recordedByUserId",
+          "updatedByUserId" = NULL, "updatedAt" = now()
+        RETURNING "id"`;
       await tx.$queryRaw<unknown[]> `
         INSERT INTO public."AuditEvent" ("id", "organizationId", "actorUserId", "action", "entityType", "entityId", "metadata")
         VALUES (${randomUUID()}::uuid, ${context.organizationId}::uuid, ${context.userId}::uuid, 'attendance.record', 'AttendanceRecord', ${inserted[0].id}, ${JSON.stringify({ date: body.date, status: record.status, reason: record.reason?.trim() || null })}::jsonb)`;

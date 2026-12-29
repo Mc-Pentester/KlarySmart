@@ -500,6 +500,7 @@ model AttendanceSheet {
   schoolClassId String @db.Uuid
   attendanceDate DateTime @db.Date
   syncVersion Int @default(1)
+  deletedAt DateTime?
   recordedByUserId String @db.Uuid
   updatedByUserId String? @db.Uuid
   createdAt DateTime @default(now())
@@ -508,8 +509,8 @@ model AttendanceSheet {
   schoolClass SchoolClass @relation(fields: [organizationId, schoolClassId], references: [organizationId, id], onDelete: Restrict)
   records AttendanceRecord[]
   @@unique([organizationId, id])
-  @@unique([organizationId, schoolClassId, attendanceDate])
   @@index([organizationId, attendanceDate])
+  @@index([organizationId, deletedAt, id])
 }
 
 model AttendanceRecord {
