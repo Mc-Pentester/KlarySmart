@@ -177,6 +177,7 @@ export async function applyAttendanceSheetOperation(
       SELECT "id" FROM public."AttendanceSheet"
       WHERE "organizationId" = ${operation.organizationId}::uuid
         AND "schoolClassId" = ${payload.classId}::uuid AND "attendanceDate" = ${payload.attendanceDate}::date
+        AND "deletedAt" IS NULL
       FOR UPDATE
     `;
     if (existing.length) return "ATTENDANCE_SHEET_ALREADY_EXISTS";
