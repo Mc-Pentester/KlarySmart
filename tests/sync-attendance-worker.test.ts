@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyAttendanceSheetOperation } from "../src/sync/attendance-worker.js";
+import { applyAttendanceSheetOperation, type AttendanceSheetInboxOperation } from "../src/sync/attendance-worker.js";
 import type { TenantTransaction } from "../src/auth/tenant-context.js";
 
 const organizationId = "10000000-0000-4000-8000-000000000001";
@@ -26,7 +26,7 @@ function fixture(options: { version?: number; missing?: boolean } = {}) {
   return { tx, queries };
 }
 
-function operation(overrides: Record<string, unknown> = {}) {
+function operation(overrides: Partial<AttendanceSheetInboxOperation> = {}) {
   return {
     id: "50000000-0000-4000-8000-000000000001",
     idempotencyKey: "attendance-delete-test",
