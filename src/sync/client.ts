@@ -63,6 +63,7 @@ export interface SyncClientStore {
   enrollments(): Promise<LocalEnrollment[]>;
   attendanceSheets?(): Promise<LocalAttendanceSheet[]>;
   upsertAttendanceSheet?(sheet:LocalAttendanceSheet):Promise<void>;
+  removeAttendanceSheet?(sheetId:string):Promise<void>;
   applyAttendanceSnapshot?(sheets:LocalAttendanceSheet[],complete:boolean,readable?:boolean,excludedIds?:readonly string[]):Promise<void>;
   setAttendanceSyncState?(sheetId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void>;
   assessments?(): Promise<LocalAssessment[]>;
@@ -464,6 +465,10 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       payload:await this.cipher.encrypt(normalized as unknown as Record<string,unknown>,context)};
     const db=await this.open();
     await new Promise<void>((resolve,reject)=>{const tx=db.transaction("attendance-sheets","readwrite");tx.objectStore("attendance-sheets").put(row);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
+  }
+  async removeAttendanceSheet(sheetId:string):Promise<void> {
+    const db=await this.open();
+    await new Promise<void>((resolve,reject)=>{const tx=db.transaction("attendance-sheets","readwrite");tx.objectStore("attendance-sheets").delete(sheetId);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
   }
   async setAttendanceSyncState(sheetId:string,syncState:"SYNCED"|"CONFLICT"):Promise<void> {
     const stored=(await this.readStoredAttendanceSheets()).find(row=>row.id===sheetId);if(!stored)return;
@@ -1286,6 +1291,17 @@ export class PwaSyncClient {
       operationKind:input.operationKind,sequence:sheet.syncVersion,baseVersion:sheet.syncVersion-1,payload});
     await this.store.upsertAttendanceSheet(sheet);
     return sheet;
+  }
+  async enqueueAttendanceSheetDelete(sheetId:string):Promise<void> {
+    const state=await this.store.state();
+    if(!state?.initialized||state.attendanceInitialized!==true||state.attendanceReadable!==true||
+      !this.store.attendanceSheets||!this.store.removeAttendanceSheet)throw new Error("SYNC_ATTENDANCE_SNAPSHOT_REQUIRED");
+    const current=(await this.store.attendanceSheets()).find(row=>row.id===sheetId);
+    if(!current)throw new Error("ATTENDANCE_SHEET_NOT_FOUND_LOCALLY");
+    if(current.syncState==="CONFLICT")throw new Error("ATTENDANCE_SHEET_CONFLICT_REQUIRES_RESOLUTION");
+    await this.outbox.enqueue({idempotencyKey:this.makeId(),aggregateType:"attendance_sheet",aggregateId:current.id,
+      operationKind:"DELETE",sequence:current.syncVersion+1,baseVersion:current.syncVersion,payload:{}});
+    await this.store.removeAttendanceSheet(current.id);
   }
   async resolveAttendanceConflict(sheetId:string):Promise<LocalAttendanceSheet[]> {
     const state=await this.store.state();
