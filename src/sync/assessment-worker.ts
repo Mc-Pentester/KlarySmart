@@ -39,7 +39,7 @@ export async function applyAssessmentCreateOperation(
   operation: AssessmentInboxOperation,
 ): Promise<string | null> {
   if (operation.operationKind !== "CREATE" || operation.baseVersion !== 0 || operation.sequence !== 1 ||
-      !UUID.test(operation.aggregateId)) return "ASSESSMENT_CREATE_VERSION_INVALID";
+      !UUID.test(operation.aggregateId) || !operation.actorUserId || !UUID.test(operation.actorUserId)) return "ASSESSMENT_CREATE_VERSION_INVALID";
   if (!operation.payload || typeof operation.payload !== "object" || Array.isArray(operation.payload)) return "INVALID_ASSESSMENT_CREATE_PAYLOAD";
   const body = operation.payload as Record<string, unknown>;
   const allowed = ["academicYearId", "assessmentType", "classId", "coefficient", "heldOn", "maxPoints", "period", "subjectId", "title"];
@@ -78,6 +78,13 @@ export async function applyAssessmentCreateOperation(
     FOR SHARE OF cs, s
   `;
   if (subjects.length !== 1) return "ASSESSMENT_SUBJECT_NOT_ASSIGNED";
+
+  const existing = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM public."Assessment"
+    WHERE "organizationId" = ${operation.organizationId}::uuid AND "id" = ${operation.aggregateId}::uuid
+    FOR UPDATE
+  `;
+  if (existing.length) return "ASSESSMENT_ALREADY_EXISTS";
 
   const inserted = await tx.$queryRaw<Array<{ syncVersion: number }>>`
     INSERT INTO public."Assessment"
