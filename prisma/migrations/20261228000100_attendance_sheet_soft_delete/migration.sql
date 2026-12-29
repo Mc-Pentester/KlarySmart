@@ -4,6 +4,13 @@ BEGIN;
 ALTER TABLE public."AttendanceSheet"
   ADD COLUMN "deletedAt" timestamptz;
 
+-- Keep one active sheet per class/date while allowing a deleted sheet to be recreated.
+ALTER TABLE public."AttendanceSheet"
+  DROP CONSTRAINT IF EXISTS "AttendanceSheet_organizationId_schoolClassId_attendanceDate_key";
+CREATE UNIQUE INDEX "AttendanceSheet_active_class_date_key"
+  ON public."AttendanceSheet" ("organizationId", "schoolClassId", "attendanceDate")
+  WHERE "deletedAt" IS NULL;
+
 CREATE INDEX "AttendanceSheet_tenant_deleted_idx"
   ON public."AttendanceSheet" ("organizationId", "deletedAt", "id");
 
