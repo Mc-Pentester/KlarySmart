@@ -511,6 +511,7 @@ model AttendanceSheet {
   @@unique([organizationId, id])
   @@unique([organizationId, schoolClassId, attendanceDate])
   @@index([organizationId, attendanceDate])
+  @@index([organizationId, deletedAt, id])
 }
 
 model AttendanceRecord {
