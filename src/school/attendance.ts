@@ -62,7 +62,7 @@ const list: TenantRoute = async (request, context, tx) => {
       ar."id" AS "attendanceId", ar."status"::text AS "status", ar."reason", ar."updatedAt"
     FROM public."StudentEnrollment" e
     JOIN public."Student" s ON s."organizationId" = e."organizationId" AND s."id" = e."studentId"
-    LEFT JOIN public."AttendanceRecord" ar ON ar."organizationId" = e."organizationId" AND ar."enrollmentId" = e."id" AND ar."attendanceDate" = ${date}::date
+    LEFT JOIN public."AttendanceRecord" ar ON ar."organizationId" = e."organizationId" AND ar."enrollmentId" = e."id" AND ar."attendanceDate" = ${date}::date\n      AND EXISTS (SELECT 1 FROM public."AttendanceSheet" active_sheet WHERE active_sheet."organizationId" = ar."organizationId" AND active_sheet."id" = ar."sheetId" AND active_sheet."deletedAt" IS NULL)
     WHERE e."organizationId" = ${context.organizationId}::uuid AND e."schoolClassId" = ${classId}::uuid AND e."status" = 'ACTIVE'
     ORDER BY s."lastName", s."firstName", s."studentCode"`;
   const counts = await tx.$queryRaw<Array<{ total: number; present: number; absent: number; late: number; excused: number; unmarked: number }>> `
@@ -73,7 +73,7 @@ const list: TenantRoute = async (request, context, tx) => {
       count(*) FILTER (WHERE ar."status" = 'EXCUSED')::int AS excused,
       count(*) FILTER (WHERE ar."id" IS NULL)::int AS unmarked
     FROM public."StudentEnrollment" e
-    LEFT JOIN public."AttendanceRecord" ar ON ar."organizationId" = e."organizationId" AND ar."enrollmentId" = e."id" AND ar."attendanceDate" = ${date}::date
+    LEFT JOIN public."AttendanceRecord" ar ON ar."organizationId" = e."organizationId" AND ar."enrollmentId" = e."id" AND ar."attendanceDate" = ${date}::date\n      AND EXISTS (SELECT 1 FROM public."AttendanceSheet" active_sheet WHERE active_sheet."organizationId" = ar."organizationId" AND active_sheet."id" = ar."sheetId" AND active_sheet."deletedAt" IS NULL)
     WHERE e."organizationId" = ${context.organizationId}::uuid AND e."schoolClassId" = ${classId}::uuid AND e."status" = 'ACTIVE'`;
   return json(200, { records: rows, summary: counts[0] ?? { total: 0, present: 0, absent: 0, late: 0, excused: 0, unmarked: 0 }, date, classId });
 };
@@ -97,6 +97,7 @@ async function save(request: Request, context: Parameters<TenantRoute>[1], tx: P
       SET "syncVersion" = "syncVersion" + 1, "updatedByUserId" = ${context.userId}::uuid, "updatedAt" = now()
       WHERE "organizationId" = ${context.organizationId}::uuid
         AND "schoolClassId" = ${body.classId}::uuid AND "attendanceDate" = ${body.date}::date
+        AND "deletedAt" IS NULL
       RETURNING "id"`;
     if (sheets.length !== 1) return json(409, { error: "La feuille de présence est introuvable ou a changé. Rechargez-la avant de corriger." });
     sheetId = sheets[0].id;
