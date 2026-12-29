@@ -93,6 +93,7 @@ function createFixture(options: { classFound?: boolean; subjectAssigned?: boolea
       if (query.includes('FROM public."SchoolClass"')) return (options.classFound === false ? [] : [{ id: classId }]) as T;
       if (query.includes('FROM public."ClassSubject"')) return (options.subjectAssigned === false ? [] : [{ id: subjectId }]) as T;
       if (query.includes('INSERT INTO public."Assessment"')) return [{ syncVersion: 1 }] as T;
+      if (query.includes('FROM public."Assessment"') && query.includes('SELECT "id" FROM')) return [] as T;
       if (query.includes('FROM public."Assessment"')) return [{
         id: assessmentId, schoolClassId: classId, academicYearId: yearId, subjectId,
         title: "Contrôle", assessmentType: "TEST", period: "T1", heldOn: "2026-12-01",
