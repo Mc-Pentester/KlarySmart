@@ -85,8 +85,58 @@ export async function applyAttendanceSheetOperation(
   tx: TenantTransaction,
   operation: AttendanceSheetInboxOperation,
 ): Promise<string | null> {
-  if (operation.operationKind === "DELETE") return "ATTENDANCE_SHEET_DELETE_NOT_SUPPORTED";
+  const isDelete = operation.operationKind === "DELETE";
   const isCreate = operation.operationKind === "CREATE";
+  if (isDelete) {
+    if (operation.baseVersion < 1 || operation.sequence !== operation.baseVersion + 1 ||
+        !operation.payload || typeof operation.payload !== "object" || Array.isArray(operation.payload) ||
+        Object.keys(operation.payload as Record<string, unknown>).length !== 0) {
+      return "ATTENDANCE_SHEET_VERSION_CONFLICT";
+    }
+    const sheets = await tx.$queryRaw<Array<{ syncVersion: number }>>`
+      SELECT "syncVersion" FROM public."AttendanceSheet"
+      WHERE "organizationId" = ${operation.organizationId}::uuid
+        AND "id" = ${operation.aggregateId}::uuid AND "deletedAt" IS NULL
+      FOR UPDATE
+    `;
+    if (sheets.length !== 1 || sheets[0].syncVersion !== operation.baseVersion) {
+      return "ATTENDANCE_SHEET_VERSION_CONFLICT";
+    }
+    const version = operation.baseVersion + 1;
+    const deleted = await tx.$queryRaw<Array<{ deletedAt: Date | string }>>`
+      UPDATE public."AttendanceSheet"
+      SET "deletedAt" = now(), "syncVersion" = ${version},
+          "updatedByUserId" = ${operation.actorUserId}::uuid, "updatedAt" = now()
+      WHERE "organizationId" = ${operation.organizationId}::uuid
+        AND "id" = ${operation.aggregateId}::uuid AND "deletedAt" IS NULL
+      RETURNING "deletedAt"
+    `;
+    if (deleted.length !== 1) return "ATTENDANCE_SHEET_VERSION_CONFLICT";
+    const deletedAt = new Date(deleted[0].deletedAt).toISOString();
+    await tx.$queryRaw`
+      INSERT INTO public."AuditEvent"
+        ("id","organizationId","actorUserId","action","entityType","entityId","metadata")
+      VALUES (${randomUUID()}::uuid,${operation.organizationId}::uuid,${operation.actorUserId}::uuid,
+        'attendance.sheet.delete','AttendanceSheet',${operation.aggregateId},
+        ${JSON.stringify({ syncVersion: version })}::jsonb)
+    `;
+    const syncOperationId = randomUUID();
+    await tx.$queryRaw`
+      INSERT INTO public."SyncOperation"
+        ("id","organizationId","deviceId","idempotencyKey","payloadHash","operationType","status","receivedAt","completedAt")
+      VALUES (${syncOperationId}::uuid,${operation.organizationId}::uuid,${operation.deviceId}::uuid,
+        ${operation.idempotencyKey},${operation.payloadHash},'PUSH'::"SyncOperationType",
+        'COMPLETED'::"SyncOperationStatus",now(),now())
+    `;
+    await tx.$queryRaw`
+      INSERT INTO public."SyncChange"
+        ("id","organizationId","operationId","entityType","entityId","changeVersion","metadata","createdAt")
+      VALUES (${randomUUID()}::uuid,${operation.organizationId}::uuid,${syncOperationId}::uuid,
+        'attendance_sheet',${operation.aggregateId},${version},
+        ${JSON.stringify({ tombstone: { id: operation.aggregateId, version, deletedAt } })}::jsonb,now())
+    `;
+    return null;
+  }
   if ((isCreate && (operation.sequence !== 1 || operation.baseVersion !== 0)) ||
       (!isCreate && (operation.baseVersion < 1 || operation.sequence !== operation.baseVersion + 1))) {
     return "ATTENDANCE_SHEET_VERSION_CONFLICT";
