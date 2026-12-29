@@ -393,6 +393,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     LEFT JOIN public."AttendanceRecord" record
       ON record."organizationId" = sheet."organizationId" AND record."sheetId" = sheet."id"
     WHERE sheet."organizationId" = ${context.organizationId}::uuid
+      AND sheet."deletedAt" IS NULL
     GROUP BY sheet."id"
     ORDER BY sheet."attendanceDate" DESC, sheet."id" ASC
     LIMIT 5001
