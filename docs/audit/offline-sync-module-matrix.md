@@ -82,3 +82,64 @@ Un module passe à **validé** uniquement lorsque :
 ## Limites de cet audit initial
 
 Cette matrice est une première lecture statique des fichiers principaux. Elle ne certifie ni le comportement réel sur appareil, ni la couverture exhaustive de chaque route API, ni l'état d'une base de données ou d'un déploiement. Les statuts « non démontré » et « à confirmer » doivent être levés par traçage des parcours complets et tests ciblés avant toute déclaration de disponibilité hors ligne.
+
+
+---
+
+## Mise à jour de l'audit — 2026-12-29 après fusion de la PR #133
+
+Base examinée : `main` au commit `2bb923257fefe946dc1a0ec45a33b0f6cb3564a2`.
+
+Cette mise à jour remplace les constats devenus obsolètes dans la matrice initiale. Elle reste un audit statique du code GitHub : elle ne constitue pas une preuve de tests réels sur deux appareils ni une validation d'un déploiement.
+
+### Évolutions confirmées depuis l'audit initial
+
+- IndexedDB est à la version de schéma **12**. Les stores déclarés couvrent `outbox`, `students`, `campuses`, `academic-years`, `school-catalog`, `enrollments`, `attendance-sheets`, `assessments`, `report-cards`, `report-card-staging` et `sync-meta`.
+- Les agrégats métier synchronisés sont persistés sous forme de payloads chiffrés dans les stores du client. Le cache Guardian est un mécanisme distinct, chiffré et en lecture seule.
+- La PR #133 ajoute la suppression logique versionnée des feuilles de présence, la permission serveur `attendance.delete`, l'audit, les tombstones Pull et leur application locale.
+- La PR #133 ajoute la création d'évaluations en brouillon hors ligne, après initialisation des snapshots et du roster. La publication reste réservée au serveur et au mode en ligne.
+- La CI du commit de fusion `2bb9232` a réussi sur le workflow déclenché par push (run 52424466746).
+
+### Matrice actualisée — niveau de preuve du code
+
+| Module | Lecture locale | Écriture hors ligne | Réplication et limites observées | Statut au 2026-12-29 |
+|---|---|---|---|---|
+| Élèves | Oui, cache chiffré et repli local | Création via outbox ; le CRUD complet n'est pas démontré | Pull/Push et tombstones ; parcours UI/API complet et conflits à approfondir | **Partiel** |
+| Responsables légaux | Snapshot de références chiffré dédié | CRUD Guardian non démontré hors ligne | Cache distinct et tombstones ; pas de preuve de synchronisation complète des dossiers | **Partiel — données sensibles** |
+| Campus | Oui, lecture locale | Création/modification/suppression refusées hors ligne dans l'écran examiné | Suppression logique en ligne puis actualisation locale/Pull | **Lecture locale seulement** |
+| Années académiques | Oui, snapshot local | Pas de mutation offline démontrée | Utilisées comme référentiel des inscriptions et évaluations | **Lecture locale seulement** |
+| Classes et matières | Oui, catalogue local | Pas de mutation offline démontrée | Relations classe-matière incluses dans le catalogue synchronisé | **Lecture locale seulement** |
+| Inscriptions | Oui, après snapshot initial | Création en file locale via outbox | Worker serveur, contrôle de version et intégration PostgreSQL ; scénarios appareils réels à compléter | **Partiel avancé** |
+| Présences élèves | Oui, feuilles et roster locaux | Création, mise à jour et suppression logique en file locale | Worker, versionnement, audit, tombstones et application Pull ; tests multi-appareils réels non démontrés | **Partiel avancé** |
+| Évaluations et notes | Oui, agrégats locaux | Création d'évaluation et sauvegarde des notes en brouillon | Worker et journal ; création vérifie année/classe/matière ; publication online-only | **Partiel avancé** |
+| Bulletins | Oui, snapshot local paginé | Aucune émission offline ; émission online-only | Journal et snapshot ; révocation/expiration du cache et scénarios multi-appareils à compléter | **Lecture seule hors ligne** |
+| Finances scolaires | Non démontrée dans l'écran examiné | Aucune écriture locale/outbox identifiée | API serveur ; confirmation des paiements doit rester online-only | **En ligne — priorité critique** |
+| Personnel et contrats | Non démontrée | Non démontrée | Parcours serveur ; aucune intégration au client partagé identifiée | **En ligne — priorité élevée** |
+| Paie du personnel | Non démontrée | Non démontrée | API serveur ; validation et marquage payé restent des transitions serveur | **En ligne — priorité critique** |
+| Présences du personnel | Non démontrée | Non démontrée | Le gestionnaire observé utilise directement l'API | **En ligne — priorité élevée** |
+| Communications et annonces | Non démontrée | Non démontrée | À tracer route par route | **À auditer** |
+| Portail parents/élèves | Non démontrée dans le composant portail examiné | Non démontrée | Flux authentifiés serveur ; pas de cache métier offline établi | **À auditer — priorité élevée** |
+| Rapports et statistiques | Non démontrée | Sans objet pour les calculs | Requêtes serveur ; pas de snapshot local dédié identifié | **En ligne — priorité moyenne** |
+| Emploi du temps | Non démontrée | Non démontrée | Parcours UI/API à tracer | **À auditer — priorité élevée** |
+| Utilisateurs, rôles et permissions | Non démontrée | Pas de mutation offline autorisée | Les mutations d'accès doivent rester autoritatives côté serveur | **En ligne par conception** |
+| Onboarding et configuration | Non démontrée | Non démontrée | Dépendances à la session et à la configuration serveur | **En ligne par conception** |
+
+### Points de contrôle transversaux à terminer
+
+1. **Cycle de vie IndexedDB :** vérifier par tests dédiés les migrations de version, l'absence de perte d'outbox, la séparation organisation/membership/appareil, et l'effacement à la déconnexion, au changement de compte et à la révocation.
+2. **Reprise et concurrence :** démontrer fermeture/redémarrage avec opérations en attente, bail expiré, double envoi, retry, conflit entre deux appareils et reprise après perte réseau pendant Push/Pull.
+3. **Dépendances :** vérifier l'ordre d'application des référentiels, inscriptions, présences, évaluations et bulletins lorsqu'un appareil reçoit plusieurs types de changements.
+4. **Parcours UI/API :** pour chaque action déclarée offline, suivre l'appel depuis le composant jusqu'à l'outbox, au worker, à la journalisation et au Pull sur un second appareil.
+5. **Sécurité :** vérifier la portée et l'invalidation des clés, la purge des caches sensibles et les permissions serveur après révocation. Ne jamais stocker PII Guardian, paie ou données financières en clair.
+6. **Limites métier :** ne jamais considérer une opération financière locale comme confirmée ; ne pas permettre la publication d'évaluations ou l'émission de bulletins hors ligne.
+
+### Ordre de travail recommandé
+
+1. **Socle de synchronisation (prochaine tranche)** : tests de migrations IndexedDB, outbox après redémarrage, isolation de scope, retry/bail et Pull multi-entités. C'est le prérequis aux extensions métier.
+2. **Référentiels scolaires** : décider explicitement si campus, années, classes et matières doivent rester en lecture locale ou recevoir des mutations offline ; ne pas ajouter de mutation sans validation des dépendances et permissions.
+3. **Portail et emploi du temps** : définir un cache minimal et des règles de fraîcheur avant d'implémenter des écritures.
+4. **RH et communications**, puis **finances en lecture seule chiffrée** si le besoin est confirmé ; les transitions financières irréversibles restent en ligne.
+
+### Limite de preuve
+
+La CI verte valide les jobs automatisés existants, mais ne prouve pas à elle seule le parcours navigateur complet, la reprise sur appareil mobile, ni la cohérence de deux appareils réels. Aucun module ci-dessus ne doit être qualifié de « totalement validé hors ligne » sur la seule base de cet audit statique.
