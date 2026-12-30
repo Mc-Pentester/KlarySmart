@@ -205,3 +205,53 @@ test("client and outbox open the shared IndexedDB schema in either order", async
     }
   }
 });
+
+test("encrypted outbox survives a database connection restart and reclaims an expired lease", async () => {
+  const factory = globalThis.indexedDB;
+  assert.ok(factory, "Node runtime must expose the IndexedDB implementation");
+  const databaseName = `klarysmart-outbox-restart-${webcrypto.randomUUID()}`;
+  const cryptoProvider = webcrypto as unknown as Crypto;
+  let key: CryptoKey | undefined;
+  const keyStore = {
+    async getOrCreate() {
+      key ??= await cryptoProvider.subtle.generateKey(
+        { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+      );
+      return key;
+    },
+    async destroy() { key = undefined; },
+  };
+  const cipher = new SyncPayloadCipher(keyStore, cryptoProvider);
+  const firstStore = new IndexedDbSyncQueueStore(factory, databaseName);
+  const firstQueue = new SyncOutbox(firstStore, () => 1_000, () => uuid("901"), cipher);
+  const original = { ...input(), payload: { present: true, note: "survives restart" } };
+  const queued = await firstQueue.enqueue(original);
+
+  const claimedBeforeRestart = await firstStore.claimDue(1_000, 5_000, 10);
+  assert.equal(claimedBeforeRestart.length, 1);
+  assert.equal(claimedBeforeRestart[0].id, queued.id);
+
+  const firstConnection = (firstStore as unknown as { database?: Promise<IDBDatabase> }).database;
+  await firstConnection?.then((database) => database.close());
+
+  const reopenedStore = new IndexedDbSyncQueueStore(factory, databaseName);
+  const reopenedQueue = new SyncOutbox(reopenedStore, () => 6_000, () => uuid("902"), cipher);
+  let delivered: Record<string, unknown> | undefined;
+  const result = await reopenedQueue.flush(async (entry) => {
+    delivered = entry.payload;
+    return { status: "accepted", serverVersion: 1 };
+  });
+
+  assert.equal(result.accepted, 1, "an expired in-flight lease must be reclaimed after restart");
+  assert.deepEqual(delivered, original.payload, "the persisted ciphertext must decrypt after reopening");
+  assert.equal(await reopenedQueue.pendingCount(), 0);
+
+  const reopenedConnection = (reopenedStore as unknown as { database?: Promise<IDBDatabase> }).database;
+  await reopenedConnection?.then((database) => database.close());
+  await new Promise<void>((resolve, reject) => {
+    const request = factory.deleteDatabase(databaseName);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error ?? new Error("Unable to delete test database."));
+    request.onblocked = () => reject(new Error("Test database deletion was blocked."));
+  });
+});
