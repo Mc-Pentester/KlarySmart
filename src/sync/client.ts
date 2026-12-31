@@ -1073,7 +1073,7 @@ export class PwaSyncClient {
   async syncTimetableSnapshot(): Promise<void> {
     if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
     const state = await this.store.state();
-    if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    if (!state?.deviceId) throw new Error("SYNC_DEVICE_REGISTRATION_REQUIRED");
     let snapshot: { slots: LocalTimetableSlot[]; timetableReadable: boolean };
     try {
       snapshot = await this.json<{ slots: LocalTimetableSlot[]; timetableReadable: boolean }>(
