@@ -115,7 +115,7 @@ export class TimetableSnapshotCache {
       if (!validSlot(value)) throw new Error("Donnée locale du planning invalide.");
       result.push(value);
     }
-    return result;
+    return result.sort((a, b) => a.weekday - b.weekday || a.startsAt.localeCompare(b.startsAt) || a.className.localeCompare(b.className) || a.id.localeCompare(b.id));
   }
   async purge(): Promise<void> {
     const db = await this.open();
