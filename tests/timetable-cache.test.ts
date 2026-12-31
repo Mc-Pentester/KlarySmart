@@ -27,6 +27,20 @@ test("timetable snapshot is encrypted at rest and survives cache reopening", asy
   const first = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
   await first.replace([slot]);
   await first.close();
+  const rawDb = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = factory.open("klarysmart-timetable-" + scope.join("-"), 1);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const stored = await new Promise<Array<{ payload: { ciphertext: string } }>>((resolve, reject) => {
+    const request = rawDb.transaction("slots", "readonly").objectStore("slots").getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  rawDb.close();
+  assert.equal(stored.length, 1);
+  assert.equal(JSON.stringify(stored).includes("Marie Jean"), false);
+  assert.equal(typeof stored[0]?.payload.ciphertext, "string");
 
   const second = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
   assert.deepEqual(await second.read(), [slot]);
@@ -50,4 +64,13 @@ test("timetable caches are isolated by organization and membership", async () =>
   assert.deepEqual(await second.read(), []);
   await first.close();
   await second.close();
+});
+
+test("purging the timetable cache removes local schedule data", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  await cache.purge();
+  assert.deepEqual(await cache.read(), []);
+  await cache.close();
 });
