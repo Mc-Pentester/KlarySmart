@@ -196,6 +196,7 @@ export function handleReportCardsHistory(request: Request): Promise<Response> { 
 export function handleTimetableList(request: Request): Promise<Response> { return getRuntime().timetable.list(request); }
 export function handleTimetableCreate(request: Request): Promise<Response> { return getRuntime().timetable.create(request); }
 export function handleTimetableUpdate(request: Request): Promise<Response> { return getRuntime().timetable.update(request); }
+export function handleTimetableDelete(request: Request): Promise<Response> { return getRuntime().timetable.remove(request); }
 export function handleTeachersList(request: Request): Promise<Response> { return getRuntime().timetable.teachersList(request); }
 export function handleTeacherCreate(request: Request): Promise<Response> { return getRuntime().timetable.teacherCreate(request); }
 export function handleRoomsList(request: Request): Promise<Response> { return getRuntime().timetable.roomsList(request); }
