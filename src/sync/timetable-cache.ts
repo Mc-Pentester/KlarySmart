@@ -1,0 +1,117 @@
+import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
+
+export interface LocalTimetableSlot {
+  id: string;
+  academicYearId: string;
+  schoolClassId: string;
+  subjectId: string;
+  teacherId: string;
+  classroomId: string;
+  className: string;
+  subjectName: string;
+  teacherName: string;
+  roomName: string;
+  weekday: number;
+  startsAt: string;
+  endsAt: string;
+}
+interface StoredSlot {
+  id: string;
+  context: { idempotencyKey: string; aggregateType: string; aggregateId: string; sequence: number; baseVersion: number };
+  payload: EncryptedSyncPayload;
+}
+const DB_VERSION = 1;
+const STORE = "slots";
+const CONTEXT = {
+  idempotencyKey: "70000000-0000-4000-8000-000000000001",
+  aggregateType: "timetable_snapshot",
+  aggregateId: "70000000-0000-4000-8000-000000000002",
+  sequence: 1,
+  baseVersion: 0,
+};
+function validSlot(value: unknown): value is LocalTimetableSlot {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.id === "string" && typeof row.academicYearId === "string" &&
+    typeof row.schoolClassId === "string" && typeof row.subjectId === "string" &&
+    typeof row.teacherId === "string" && typeof row.classroomId === "string" &&
+    typeof row.className === "string" && typeof row.subjectName === "string" &&
+    typeof row.teacherName === "string" && typeof row.roomName === "string" &&
+    Number.isInteger(row.weekday) && Number(row.weekday) >= 1 && Number(row.weekday) <= 6 &&
+    typeof row.startsAt === "string" && /^([01]\\d|2[0-3]):[0-5]\\d$/.test(row.startsAt) &&
+    typeof row.endsAt === "string" && /^([01]\\d|2[0-3]):[0-5]\\d$/.test(row.endsAt) &&
+    row.startsAt < row.endsAt;
+}
+
+/** Encrypted, tenant-scoped cache for read-only timetable snapshots. */
+export class TimetableSnapshotCache {
+  private database?: Promise<IDBDatabase>;
+  private readonly keyStore: IndexedDbDeviceKeyStore;
+  private readonly cipher: SyncPayloadCipher;
+  constructor(
+    organizationId: string,
+    membershipId: string,
+    private readonly factory: IDBFactory = indexedDB,
+    cryptoProvider: Crypto = globalThis.crypto,
+  ) {
+    const scope = [organizationId, membershipId].map(value => value.toLowerCase()).join("-");
+    const name = "klarysmart-timetable-" + scope;
+    this.keyStore = new IndexedDbDeviceKeyStore(factory, cryptoProvider, Date.now, name + "-keys");
+    this.cipher = new SyncPayloadCipher(this.keyStore, cryptoProvider);
+    this.databaseName = name;
+  }
+  private readonly databaseName: string;
+  private open(): Promise<IDBDatabase> {
+    this.database ??= new Promise((resolve, reject) => {
+      const request = this.factory.open(this.databaseName, DB_VERSION);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE, { keyPath: "id" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("Cache du planning indisponible."));
+      request.onblocked = () => reject(new Error("Mise à niveau du cache du planning bloquée."));
+    });
+    return this.database;
+  }
+  async replace(slots: LocalTimetableSlot[]): Promise<void> {
+    if (!Array.isArray(slots) || slots.length > 5000 || slots.some(row => !validSlot(row)) ||
+        new Set(slots.map(row => row.id)).size !== slots.length) {
+      throw new Error("Snapshot du planning invalide ou trop volumineux.");
+    }
+    const rows: StoredSlot[] = await Promise.all(slots.map(async slot => ({
+      id: slot.id, context: { ...CONTEXT, aggregateId: slot.id },
+      payload: await this.cipher.encrypt(slot as unknown as Record<string, unknown>, { ...CONTEXT, aggregateId: slot.id }),
+    })));
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      store.clear();
+      for (const row of rows) store.put(row);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Écriture du planning impossible."));
+      tx.onabort = () => reject(tx.error ?? new Error("Écriture du planning interrompue."));
+    });
+  }
+  async read(): Promise<LocalTimetableSlot[]> {
+    const db = await this.open();
+    const rows = await new Promise<StoredSlot[]>((resolve, reject) => {
+      const request = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
+      request.onsuccess = () => resolve(request.result as StoredSlot[]);
+      request.onerror = () => reject(request.error ?? new Error("Lecture du planning impossible."));
+    });
+    const result: LocalTimetableSlot[] = [];
+    for (const row of rows) {
+      const value = await this.cipher.decrypt(row.payload, row.context);
+      if (!validSlot(value)) throw new Error("Donnée locale du planning invalide.");
+      result.push(value);
+    }
+    return result;
+  }
+  async close(): Promise<void> {
+    const pending = this.database;
+    this.database = undefined;
+    if (pending) (await pending.catch(() => undefined))?.close();
+    await this.keyStore.close();
+  }
+}
