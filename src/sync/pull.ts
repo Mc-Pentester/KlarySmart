@@ -288,12 +288,12 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) return json(503, { error: "Synchronisation temporairement indisponible.", code: "SYNC_CURSOR_SECRET_MISSING" });
   const body = await readBody(request);
   if (!body || typeof body !== "object" || Array.isArray(body) ||
-      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly", "attendanceSheets", "assessmentsOnly", "reportCardsOnly", "guardiansOnly", "reportCardsPageCursor", "reportCardsPagination"].includes(key)) ||
+      Object.keys(body as Record<string, unknown>).some(key => !["deviceId", "academicYearsOnly", "catalogOnly", "enrollmentsOnly", "attendanceOnly", "attendanceSheets", "assessmentsOnly", "reportCardsOnly", "guardiansOnly", "timetableOnly", "reportCardsPageCursor", "reportCardsPagination"].includes(key)) ||
       typeof (body as Record<string, unknown>).deviceId !== "string" ||
       !UUID.test((body as Record<string, unknown>).deviceId as string) ||
       ((body as Record<string, unknown>).reportCardsPageCursor !== undefined && (typeof (body as Record<string, unknown>).reportCardsPageCursor !== "string" || ((body as Record<string, unknown>).reportCardsPageCursor as string).length > 1024 || (body as Record<string, unknown>).reportCardsOnly !== true || (body as Record<string, unknown>).reportCardsPagination !== true)) ||
       ((body as Record<string, unknown>).reportCardsPagination !== undefined && ((body as Record<string, unknown>).reportCardsPagination !== true || (body as Record<string, unknown>).reportCardsOnly !== true)) ||
-      ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true) || ((body as Record<string, unknown>).catalogOnly !== undefined && (body as Record<string, unknown>).catalogOnly !== true) || ((body as Record<string, unknown>).enrollmentsOnly !== undefined && (body as Record<string, unknown>).enrollmentsOnly !== true) || ((body as Record<string, unknown>).attendanceOnly !== undefined && (body as Record<string, unknown>).attendanceOnly !== true) || ((body as Record<string, unknown>).attendanceSheets !== undefined && (body as Record<string, unknown>).attendanceSheets !== true) || ((body as Record<string, unknown>).assessmentsOnly !== undefined && (body as Record<string, unknown>).assessmentsOnly !== true) || ((body as Record<string, unknown>).reportCardsOnly !== undefined && (body as Record<string, unknown>).reportCardsOnly !== true) || ((body as Record<string, unknown>).guardiansOnly !== undefined && (body as Record<string, unknown>).guardiansOnly !== true) || [((body as Record<string, unknown>).academicYearsOnly === true),((body as Record<string, unknown>).catalogOnly === true),((body as Record<string, unknown>).enrollmentsOnly === true),((body as Record<string, unknown>).attendanceOnly === true),((body as Record<string, unknown>).assessmentsOnly === true),((body as Record<string, unknown>).reportCardsOnly === true),((body as Record<string, unknown>).guardiansOnly === true)].filter(Boolean).length > 1) {
+      ((body as Record<string, unknown>).academicYearsOnly !== undefined && (body as Record<string, unknown>).academicYearsOnly !== true) || ((body as Record<string, unknown>).catalogOnly !== undefined && (body as Record<string, unknown>).catalogOnly !== true) || ((body as Record<string, unknown>).enrollmentsOnly !== undefined && (body as Record<string, unknown>).enrollmentsOnly !== true) || ((body as Record<string, unknown>).attendanceOnly !== undefined && (body as Record<string, unknown>).attendanceOnly !== true) || ((body as Record<string, unknown>).attendanceSheets !== undefined && (body as Record<string, unknown>).attendanceSheets !== true) || ((body as Record<string, unknown>).assessmentsOnly !== undefined && (body as Record<string, unknown>).assessmentsOnly !== true) || ((body as Record<string, unknown>).reportCardsOnly !== undefined && (body as Record<string, unknown>).reportCardsOnly !== true) || ((body as Record<string, unknown>).guardiansOnly !== undefined && (body as Record<string, unknown>).guardiansOnly !== true) || ((body as Record<string, unknown>).timetableOnly !== undefined && (body as Record<string, unknown>).timetableOnly !== true) || [((body as Record<string, unknown>).academicYearsOnly === true),((body as Record<string, unknown>).catalogOnly === true),((body as Record<string, unknown>).enrollmentsOnly === true),((body as Record<string, unknown>).attendanceOnly === true),((body as Record<string, unknown>).assessmentsOnly === true),((body as Record<string, unknown>).reportCardsOnly === true),((body as Record<string, unknown>).guardiansOnly === true),((body as Record<string, unknown>).timetableOnly === true)].filter(Boolean).length > 1) {
     return json(400, { error: "Requête de snapshot invalide." });
   }
   const deviceId = (body as { deviceId: string }).deviceId;
@@ -305,6 +305,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   const assessmentsOnly = (body as { assessmentsOnly?: boolean }).assessmentsOnly === true;
   const reportCardsOnly = (body as { reportCardsOnly?: boolean }).reportCardsOnly === true;
   const guardiansOnly = (body as { guardiansOnly?: boolean }).guardiansOnly === true;
+  const timetableOnly = (body as { timetableOnly?: boolean }).timetableOnly === true;
   const reportCardsPagination = (body as Record<string, unknown>).reportCardsPagination === true;
   const reportCardsPageCursorValue = (body as Record<string, unknown>).reportCardsPageCursor as string | undefined;
   const devices = await tx.$queryRaw<Array<{ id: string }>>`
@@ -315,14 +316,16 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
   `;
   if (devices.length !== 1) return json(403, { error: "Appareil non autorisé ou révoqué.", code: "DEVICE_REVOKED" });
   const canReadStudents = await hasTenantPermission(tx, context.organizationId, context.membershipId, "student.read");
-  if (!reportCardsOnly && !canReadStudents) return json(403, { error: "Permission de lecture des élèves requise." });
+  if (!reportCardsOnly && !guardiansOnly && !timetableOnly && !canReadStudents) return json(403, { error: "Permission de lecture des élèves requise." });
   const canReadAcademicYear = await hasTenantPermission(tx, context.organizationId, context.membershipId, "academic_year.read");
   const canReadAssessments = assessmentsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "assessment.read") && await hasTenantPermission(tx, context.organizationId, context.membershipId, "grade.read");
   const canReadReportCards = reportCardsOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "report.academic.read");
   const canReadGuardians = guardiansOnly && canReadStudents && await hasTenantPermission(tx, context.organizationId, context.membershipId, "guardian.read");
+  const canReadTimetable = timetableOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "timetable.read");
   if (assessmentsOnly && !canReadAssessments) return json(403, { error: "Permissions de lecture des évaluations et des notes requises." });
   if (reportCardsOnly && !canReadReportCards) return json(403, { error: "Permission de lecture des bulletins requise." });
   if (guardiansOnly && !canReadGuardians) return json(403, { error: "Permissions de lecture des responsables et des élèves requises." });
+  if (timetableOnly && !canReadTimetable) return json(403, { error: "Permission timetable.read requise." });
   if (academicYearsOnly && !canReadAcademicYear) return json(403, { error: "Permission de lecture des années académiques requise." });
   const reportCardsPageState = reportCardsPageCursorValue
     ? verifyReportCardPageCursor(reportCardsPageCursorValue, secret, context.organizationId, deviceId)
@@ -333,7 +336,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     : await tx.$queryRaw<Array<{ sequence: bigint | string }>>`
         SELECT public.lock_sync_journal_state(${context.organizationId}::uuid) AS "sequence"
       `;
-  const students = academicYearsOnly || catalogOnly || enrollmentsOnly || attendanceOnly || assessmentsOnly || reportCardsOnly || guardiansOnly ? [] : await tx.$queryRaw<SnapshotStudentRow[]>`
+  const students = academicYearsOnly || catalogOnly || enrollmentsOnly || attendanceOnly || assessmentsOnly || reportCardsOnly || guardiansOnly || timetableOnly ? [] : await tx.$queryRaw<SnapshotStudentRow[]>`
     SELECT "id", "studentCode", "firstName", "lastName", "dateOfBirth", "campusId",
       "status"::text AS "status", "syncVersion"
     FROM public."Student"
@@ -341,7 +344,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   `;
-  const canReadCampus = !academicYearsOnly && !catalogOnly && !enrollmentsOnly && !attendanceOnly && !assessmentsOnly && !reportCardsOnly && !guardiansOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
+  const canReadCampus = !academicYearsOnly && !catalogOnly && !enrollmentsOnly && !attendanceOnly && !assessmentsOnly && !reportCardsOnly && !guardiansOnly && !timetableOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "campus.read");
   const campuses = canReadCampus ? await tx.$queryRaw<SnapshotCampusRow[]>`
     SELECT "id", "name", "code", "syncVersion", "createdAt", "updatedAt"
     FROM public."Campus"
@@ -349,15 +352,15 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY "id" ASC
     LIMIT 5001
   ` : [];
-  const academicYears = !catalogOnly && !enrollmentsOnly && !attendanceOnly && !assessmentsOnly && !reportCardsOnly && !guardiansOnly && canReadAcademicYear ? await tx.$queryRaw<SnapshotAcademicYearRow[]>`
+  const academicYears = !catalogOnly && !enrollmentsOnly && !attendanceOnly && !assessmentsOnly && !reportCardsOnly && !guardiansOnly && !timetableOnly && canReadAcademicYear ? await tx.$queryRaw<SnapshotAcademicYearRow[]>`
     SELECT "id", "name", "startsOn", "endsOn", "status"::text AS "status", "syncVersion", "createdAt", "updatedAt"
     FROM public."AcademicYear"
     WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL
     ORDER BY "id" ASC
     LIMIT 5001
   ` : [];
-  const canReadClasses = !academicYearsOnly && !assessmentsOnly && !guardiansOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
-  const canReadSubjects = !academicYearsOnly && !assessmentsOnly && !guardiansOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
+  const canReadClasses = !academicYearsOnly && !assessmentsOnly && !guardiansOnly && !timetableOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "class.read");
+  const canReadSubjects = !academicYearsOnly && !assessmentsOnly && !guardiansOnly && !timetableOnly && await hasTenantPermission(tx, context.organizationId, context.membershipId, "subject.read");
   const classes = !enrollmentsOnly && !attendanceOnly && !reportCardsOnly && !guardiansOnly && canReadClasses ? await tx.$queryRaw<SnapshotSchoolClassRow[]>`
     SELECT "id","academicYearId","campusId","name","code","educationStage","gradeLevel","capacity","syncVersion","createdAt","updatedAt"
     FROM public."SchoolClass" WHERE "organizationId" = ${context.organizationId}::uuid AND "deletedAt" IS NULL ORDER BY "id" ASC LIMIT 5001
@@ -415,10 +418,12 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
     ORDER BY link."studentId",link."guardianId" LIMIT 5001
   ` : [];
   const assessments = assessmentsOnly && canReadAssessments ? await loadAssessmentSnapshot(tx, context.organizationId) : [];
+  const slots = timetableOnly && canReadTimetable ? await tx.$queryRaw<Array<{id:string;academicYearId:string;schoolClassId:string;subjectId:string;teacherId:string;classroomId:string;className:string;subjectName:string;teacherName:string;roomName:string;weekday:number;startsAt:string;endsAt:string}>>`SELECT slot."id",slot."academicYearId",slot."schoolClassId",slot."subjectId",slot."teacherId",slot."classroomId",school_class."name" AS "className",subject."name" AS "subjectName",teacher."firstName" || chr(32) || teacher."lastName" AS "teacherName",room."name" AS "roomName",slot."weekday",left(slot."startsAt"::text,5) AS "startsAt",left(slot."endsAt"::text,5) AS "endsAt" FROM public."TimetableSlot" slot INNER JOIN public."SchoolClass" school_class ON school_class."organizationId"=slot."organizationId" AND school_class."id"=slot."schoolClassId" INNER JOIN public."Subject" subject ON subject."organizationId"=slot."organizationId" AND subject."id"=slot."subjectId" INNER JOIN public."TeachingStaff" teacher ON teacher."organizationId"=slot."organizationId" AND teacher."id"=slot."teacherId" INNER JOIN public."Classroom" room ON room."organizationId"=slot."organizationId" AND room."id"=slot."classroomId" WHERE slot."organizationId"=${context.organizationId}::uuid ORDER BY slot."academicYearId",slot."weekday",slot."startsAt",slot."id" LIMIT 5001` : [];
   const reportCardsPage = reportCardsOnly && canReadReportCards
     ? await loadReportCardSnapshot(tx, context.organizationId, reportCardsPageState ? { issuedAt: reportCardsPageState.issuedAt, id: reportCardsPageState.lastId } : null, reportCardsPagination ? 200 : 5000)
     : { cards: [], hasMore: false, next: null };
   if (reportCardsOnly && !reportCardsPagination && reportCardsPage.hasMore) return json(413, { error: "Snapshot trop volumineux pour cette version du client.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
+  if (slots.length > 5000) return json(413, { error: "Snapshot du planning trop volumineux.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
   if (students.length > 5000 || campuses.length > 5000 || academicYears.length > 5000 || classes.length > 5000 || subjects.length > 5000 || classSubjects.length > 5000 || enrollments.length > 5000 || attendanceSheets.length > 5000 || guardians.length > 5000 || studentGuardians.length > 5000 || assessments.length > 5000) return json(413, { error: "Snapshot trop volumineux pour le lot initial.", code: "SYNC_SNAPSHOT_TOO_LARGE", maximum: 5000 });
   await tx.$executeRaw!`
     UPDATE public."Device" SET "lastSeenAt" = now()
@@ -432,7 +437,7 @@ const snapshotRoute = (secret: string | undefined): TenantRoute => async (reques
         issuedAt: reportCardsPage.next.issuedAt, lastId: reportCardsPage.next.id, snapshotCursor: cursor }, secret)
     : null;
   const catalogComplete = !reportCardsOnly && !guardiansOnly && canReadClasses && canReadSubjects && canReadAcademicYear;
-  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, enrollments, attendanceSheets, guardians, studentGuardians, guardiansReadable:canReadGuardians, assessments, assessmentsReadable: canReadAssessments, reportCards: reportCardsPage.cards, reportCardsReadable: canReadReportCards, reportCardsHasMore: reportCardsPage.hasMore, reportCardsNextCursor, reportCardsPagination, reportCardsSnapshotCursor: cursor, enrollmentsComplete: canReadEnrollments, attendanceReadable: canReadAttendance, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, enrollmentsOnly, attendanceOnly, assessmentsOnly, reportCardsOnly, catalogComplete });
+  return json(200, { students, campuses, academicYears, classes, subjects, classSubjects, enrollments, attendanceSheets, guardians, studentGuardians, guardiansReadable:canReadGuardians, assessments, assessmentsReadable: canReadAssessments, reportCards: reportCardsPage.cards, reportCardsReadable: canReadReportCards, reportCardsHasMore: reportCardsPage.hasMore, reportCardsNextCursor, reportCardsPagination, reportCardsSnapshotCursor: cursor, enrollmentsComplete: canReadEnrollments, attendanceReadable: canReadAttendance, cursor, snapshotSequence: String(highWater[0]?.sequence ?? 0), complete: true, catalogOnly, enrollmentsOnly, attendanceOnly, assessmentsOnly, reportCardsOnly, timetableOnly, timetableReadable: canReadTimetable, slots, catalogComplete });
 };
 
 export function createSyncSnapshotHandler(auth: Pick<AuthHttpService, "authenticate">, database: TenantDatabase, cursorSecret: string | undefined) {
