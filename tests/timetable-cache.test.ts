@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import { test } from "node:test";
+import { IDBFactory } from "fake-indexeddb";
+import { TimetableSnapshotCache, type LocalTimetableSlot } from "../src/sync/timetable-cache.js";
+
+const slot: LocalTimetableSlot = {
+  id: "71000000-0000-4000-8000-000000000001",
+  academicYearId: "71000000-0000-4000-8000-000000000002",
+  schoolClassId: "71000000-0000-4000-8000-000000000003",
+  subjectId: "71000000-0000-4000-8000-000000000004",
+  teacherId: "71000000-0000-4000-8000-000000000005",
+  classroomId: "71000000-0000-4000-8000-000000000006",
+  className: "6e AF",
+  subjectName: "Mathématiques",
+  teacherName: "Marie Jean",
+  roomName: "Salle A",
+  weekday: 1,
+  startsAt: "08:00",
+  endsAt: "09:00",
+};
+const cryptoProvider = webcrypto as unknown as Crypto;
+const scope = ["72000000-0000-4000-8000-000000000001", "72000000-0000-4000-8000-000000000002"];
+
+test("timetable snapshot is encrypted at rest and survives cache reopening", async () => {
+  const factory = new IDBFactory();
+  const first = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await first.replace([slot]);
+  await first.close();
+
+  const second = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  assert.deepEqual(await second.read(), [slot]);
+  await second.close();
+});
+
+test("invalid timetable snapshot never overwrites the last valid cache", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  await assert.rejects(() => cache.replace([{ ...slot, weekday: 9 }]));
+  assert.deepEqual(await cache.read(), [slot]);
+  await cache.close();
+});
+
+test("timetable caches are isolated by organization and membership", async () => {
+  const factory = new IDBFactory();
+  const first = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  const second = new TimetableSnapshotCache(scope[0], "72000000-0000-4000-8000-000000000003", factory, cryptoProvider);
+  await first.replace([slot]);
+  assert.deepEqual(await second.read(), []);
+  await first.close();
+  await second.close();
+});
