@@ -2,6 +2,7 @@ import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload }
 
 export interface LocalTimetableSlot {
   id: string;
+  syncVersion: number;
   academicYearId: string;
   schoolClassId: string;
   subjectId: string;
@@ -33,7 +34,7 @@ const CONTEXT = {
 function validSlot(value: unknown): value is LocalTimetableSlot {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
-  return typeof row.id === "string" && typeof row.academicYearId === "string" &&
+  return typeof row.id === "string" && Number.isSafeInteger(row.syncVersion) && Number(row.syncVersion) >= 1 && typeof row.academicYearId === "string" &&
     typeof row.schoolClassId === "string" && typeof row.subjectId === "string" &&
     typeof row.teacherId === "string" && typeof row.classroomId === "string" &&
     typeof row.className === "string" && typeof row.subjectName === "string" &&
