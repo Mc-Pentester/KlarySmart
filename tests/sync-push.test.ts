@@ -25,7 +25,7 @@ type Stored = {
   id: string; payloadHash: string; aggregateType: string; aggregateId: string; operationKind: "CREATE" | "UPDATE" | "DELETE";
   sequence: number; baseVersion: number; status: string; idempotencyKey: string;
 };
-function fixture(options: { allowed?: boolean; deviceActive?: boolean; recentCount?: number; initial?: Stored[] } = {}) {
+function fixture(options: { allowed?: boolean; deviceActive?: boolean; registeredDeviceId?: string; recentCount?: number; initial?: Stored[] } = {}) {
   const queries: string[] = [];
   const values: unknown[][] = [];
   const stored = [...(options.initial ?? [])];
@@ -39,7 +39,7 @@ function fixture(options: { allowed?: boolean; deviceActive?: boolean; recentCou
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 0 : 1 }] as T;
       if (sql.includes('FROM public."Device"') && sql.includes('"revokedAt" IS NULL')) {
-        return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
+        return (options.deviceActive === false ? [] : [{ id: options.registeredDeviceId ?? deviceId }]) as T;
       }
       if (sql.includes('COUNT(*)::int AS count') && sql.includes('FROM public."SyncInboxOperation"')) return [{ count: options.recentCount ?? 0 }] as T;
       if (sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"idempotencyKey" = ?')) {
@@ -81,7 +81,7 @@ function request(body: unknown, origin = "https://school.example.test") {
     body: JSON.stringify(body),
   });
 }
-function pushBody(operations = [operation]) { return { deviceId, operations }; }
+function pushBody(operations = [operation], targetDeviceId = deviceId) { return { deviceId: targetDeviceId, operations }; }
 
 test("authenticated push stores pending operations under the session tenant and registered device", async () => {
   const f = fixture();
@@ -213,12 +213,13 @@ test("a second device cannot reuse an aggregate sequence already accepted from a
     status: "PENDING",
     idempotencyKey: "80000000-0000-4000-8000-000000000099",
   };
+  const secondDeviceId = "70000000-0000-4000-8000-000000000002";
   const secondDeviceOperation = {
     ...operation,
     idempotencyKey: "80000000-0000-4000-8000-000000000098",
   };
-  const f = fixture({ initial: [firstDeviceOperation] });
-  const response = await f.handler(request(pushBody([secondDeviceOperation])));
+  const f = fixture({ registeredDeviceId: secondDeviceId, initial: [firstDeviceOperation] });
+  const response = await f.handler(request(pushBody([secondDeviceOperation], secondDeviceId)));
   assert.equal(response.status, 409);
   assert.equal((await response.json() as { code: string }).code, "AGGREGATE_SEQUENCE_REUSED");
   assert.equal(f.inserts, 0);
