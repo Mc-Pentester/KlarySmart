@@ -108,6 +108,17 @@ export class TimetableSnapshotCache {
     }
     return result;
   }
+  async purge(): Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Purge du planning impossible."));
+      tx.onabort = () => reject(tx.error ?? new Error("Purge du planning interrompue."));
+    });
+    await this.keyStore.destroy();
+  }
   async close(): Promise<void> {
     const pending = this.database;
     this.database = undefined;
