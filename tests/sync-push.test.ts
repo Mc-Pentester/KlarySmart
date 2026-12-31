@@ -231,3 +231,30 @@ test("a second device cannot reuse an aggregate sequence already accepted from a
   assert.doesNotMatch(sequenceQuery, /"deviceId" = \?/,
     "aggregate sequence uniqueness must span devices within the same tenant");
 });
+
+
+test("push scopes device, idempotency, aggregate sequence, rate limit and writes to the authenticated tenant", async () => {
+  const f = fixture();
+  const response = await f.handler(request(pushBody()));
+  assert.equal(response.status, 202);
+
+  const deviceIndex = f.queries.findIndex((sql) => sql.includes('FROM public."Device"'));
+  assert.ok(deviceIndex >= 0);
+  assert.ok(f.queries[deviceIndex].includes('"organizationId" = ?'));
+  assert.ok(f.queries[deviceIndex].includes('"membershipId" = ?'));
+  assert.ok(f.values[deviceIndex].includes(principal.organizationId));
+
+  const inboxIndexes = f.queries.map((sql, index) =>
+    sql.includes('FROM public."SyncInboxOperation"') ? index : -1
+  ).filter((index) => index >= 0);
+  assert.equal(inboxIndexes.length, 3);
+  for (const index of inboxIndexes) {
+    assert.ok(f.queries[index].includes('"organizationId" = ?'));
+    assert.ok(f.values[index].includes(principal.organizationId));
+  }
+
+  const insertIndex = f.queries.findIndex((sql) => sql.includes('INSERT INTO public."SyncInboxOperation"'));
+  assert.ok(insertIndex >= 0);
+  assert.ok(f.values[insertIndex].includes(principal.organizationId));
+  assert.ok(f.values[insertIndex].includes(deviceId));
+});
