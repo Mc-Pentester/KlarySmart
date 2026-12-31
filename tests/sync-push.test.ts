@@ -238,23 +238,23 @@ test("push scopes device, idempotency, aggregate sequence, rate limit and writes
   const response = await f.handler(request(pushBody()));
   assert.equal(response.status, 202);
 
-  const scopedQueries = [
-    'FROM public."Device"',
-    'FROM public."SyncInboxOperation"\\n      WHERE "organizationId"',
-    'FROM public."SyncInboxOperation"\\n      WHERE "organizationId"',
-    'COUNT(*)::int AS count',
-    'INSERT INTO public."SyncInboxOperation"',
-  ];
-  for (const fragment of scopedQueries) {
-    const index = f.queries.findIndex((sql) => sql.includes(fragment));
-    assert.ok(index >= 0, `expected tenant-scoped query containing ${fragment}`);
-    assert.match(f.queries[index], /"organizationId" = \\?/);
-    assert.ok(f.values[index].includes(principal.organizationId),
-      `query containing ${fragment} must bind the authenticated organization`);
+  const deviceIndex = f.queries.findIndex((sql) => sql.includes('FROM public."Device"'));
+  assert.ok(deviceIndex >= 0);
+  assert.ok(f.queries[deviceIndex].includes('"organizationId" = ?'));
+  assert.ok(f.queries[deviceIndex].includes('"membershipId" = ?'));
+  assert.ok(f.values[deviceIndex].includes(principal.organizationId));
+
+  const inboxIndexes = f.queries.map((sql, index) =>
+    sql.includes('FROM public."SyncInboxOperation"') ? index : -1
+  ).filter((index) => index >= 0);
+  assert.equal(inboxIndexes.length, 3);
+  for (const index of inboxIndexes) {
+    assert.ok(f.queries[index].includes('"organizationId" = ?'));
+    assert.ok(f.values[index].includes(principal.organizationId));
   }
 
-  const deviceQuery = f.queries.find((sql) => sql.includes('FROM public."Device"'));
-  assert.match(deviceQuery ?? "", /"membershipId" = \\?/);
   const insertIndex = f.queries.findIndex((sql) => sql.includes('INSERT INTO public."SyncInboxOperation"'));
+  assert.ok(insertIndex >= 0);
+  assert.ok(f.values[insertIndex].includes(principal.organizationId));
   assert.ok(f.values[insertIndex].includes(deviceId));
 });
