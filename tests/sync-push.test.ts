@@ -25,7 +25,7 @@ type Stored = {
   id: string; payloadHash: string; aggregateType: string; aggregateId: string; operationKind: "CREATE" | "UPDATE" | "DELETE";
   sequence: number; baseVersion: number; status: string; idempotencyKey: string;
 };
-function fixture(options: { allowed?: boolean; deviceActive?: boolean; recentCount?: number; initial?: Stored[] } = {}) {
+function fixture(options: { allowed?: boolean; deviceActive?: boolean; registeredDeviceId?: string; recentCount?: number; initial?: Stored[] } = {}) {
   const queries: string[] = [];
   const values: unknown[][] = [];
   const stored = [...(options.initial ?? [])];
@@ -39,7 +39,7 @@ function fixture(options: { allowed?: boolean; deviceActive?: boolean; recentCou
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes('FROM public."MembershipRole"')) return [{ grantedCount: options.allowed === false ? 0 : 1 }] as T;
       if (sql.includes('FROM public."Device"') && sql.includes('"revokedAt" IS NULL')) {
-        return (options.deviceActive === false ? [] : [{ id: deviceId }]) as T;
+        return (options.deviceActive === false ? [] : [{ id: options.registeredDeviceId ?? deviceId }]) as T;
       }
       if (sql.includes('COUNT(*)::int AS count') && sql.includes('FROM public."SyncInboxOperation"')) return [{ count: options.recentCount ?? 0 }] as T;
       if (sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"idempotencyKey" = ?')) {
@@ -81,7 +81,7 @@ function request(body: unknown, origin = "https://school.example.test") {
     body: JSON.stringify(body),
   });
 }
-function pushBody(operations = [operation]) { return { deviceId, operations }; }
+function pushBody(operations = [operation], targetDeviceId = deviceId) { return { deviceId: targetDeviceId, operations }; }
 
 test("authenticated push stores pending operations under the session tenant and registered device", async () => {
   const f = fixture();
@@ -198,4 +198,36 @@ test("per-device push rate limit rejects new operations without blocking idempot
   assert.equal(retry.inserts, 0);
   const result = await retryResponse.json() as { operations: Array<{ duplicate: boolean }> };
   assert.equal(result.operations[0].duplicate, true);
+});
+
+
+test("a second device cannot reuse an aggregate sequence already accepted from another device", async () => {
+  const firstDeviceOperation: Stored = {
+    id: "50000000-0000-4000-8000-000000000099",
+    payloadHash: "d8a9a6a9c7e4d4b7c7bba4c8a6c0a3a7d9a2f6f4a0b8c2d6e4f8a0b2c4d6e8f0",
+    aggregateType: operation.aggregateType,
+    aggregateId: operation.aggregateId,
+    operationKind: operation.operationKind,
+    sequence: operation.sequence,
+    baseVersion: operation.baseVersion,
+    status: "PENDING",
+    idempotencyKey: "80000000-0000-4000-8000-000000000099",
+  };
+  const secondDeviceId = "70000000-0000-4000-8000-000000000002";
+  const secondDeviceOperation = {
+    ...operation,
+    idempotencyKey: "80000000-0000-4000-8000-000000000098",
+  };
+  const f = fixture({ registeredDeviceId: secondDeviceId, initial: [firstDeviceOperation] });
+  const response = await f.handler(request(pushBody([secondDeviceOperation], secondDeviceId)));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { code: string }).code, "AGGREGATE_SEQUENCE_REUSED");
+  assert.equal(f.inserts, 0);
+
+  const sequenceQuery = f.queries.find((sql) =>
+    sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"aggregateType" = ?'));
+  assert.ok(sequenceQuery);
+  assert.match(sequenceQuery, /"organizationId" = \?::uuid/);
+  assert.doesNotMatch(sequenceQuery, /"deviceId" = \?/,
+    "aggregate sequence uniqueness must span devices within the same tenant");
 });
