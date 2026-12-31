@@ -6,6 +6,7 @@ import { TimetableSnapshotCache, type LocalTimetableSlot } from "../src/sync/tim
 
 const slot: LocalTimetableSlot = {
   id: "71000000-0000-4000-8000-000000000001",
+  syncVersion: 1,
   academicYearId: "71000000-0000-4000-8000-000000000002",
   schoolClassId: "71000000-0000-4000-8000-000000000003",
   subjectId: "71000000-0000-4000-8000-000000000004",
