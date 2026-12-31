@@ -71,6 +71,6 @@ test("purging the timetable cache removes local schedule data", async () => {
   const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
   await cache.replace([slot]);
   await cache.purge();
-  assert.deepEqual(await cache.read(), []);
+  await assert.rejects(() => cache.read(), /TIMETABLE_SNAPSHOT_REQUIRED/);
   await cache.close();
 });
