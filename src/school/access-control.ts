@@ -21,7 +21,7 @@ const DIRECTION_PERMISSIONS = [
   "attendance.read", "attendance.create", "attendance.update", "attendance.validate",
   "assessment.read", "assessment.create", "assessment.update",
   "grade.read", "grade.create", "grade.update", "grade.publish",
-  "timetable.read", "timetable.create", "timetable.update",
+  "timetable.read", "timetable.create", "timetable.update", "timetable.delete",
   "academic_year.read", "academic_year.create", "academic_year.update", "academic_year.close",
   "fee.read", "fee.create", "fee.update",
   "payment.read", "payment.create", "payment.refund",
