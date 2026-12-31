@@ -22,6 +22,7 @@ interface StoredSlot {
 }
 const DB_VERSION = 1;
 const STORE = "slots";
+const META = "meta";
 const CONTEXT = {
   idempotencyKey: "70000000-0000-4000-8000-000000000001",
   aggregateType: "timetable_snapshot",
@@ -66,6 +67,7 @@ export class TimetableSnapshotCache {
       const request = this.factory.open(this.databaseName, DB_VERSION);
       request.onupgradeneeded = () => {
         if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE, { keyPath: "id" });
+        if (!request.result.objectStoreNames.contains(META)) request.result.createObjectStore(META, { keyPath: "id" });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error ?? new Error("Cache du planning indisponible."));
@@ -84,10 +86,11 @@ export class TimetableSnapshotCache {
     })));
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, "readwrite");
+      const tx = db.transaction([STORE, META], "readwrite");
       const store = tx.objectStore(STORE);
       store.clear();
       for (const row of rows) store.put(row);
+      tx.objectStore(META).put({ id: "snapshot", initialized: true });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Écriture du planning impossible."));
       tx.onabort = () => reject(tx.error ?? new Error("Écriture du planning interrompue."));
@@ -95,6 +98,12 @@ export class TimetableSnapshotCache {
   }
   async read(): Promise<LocalTimetableSlot[]> {
     const db = await this.open();
+    const initialized = await new Promise<boolean>((resolve, reject) => {
+      const request = db.transaction(META, "readonly").objectStore(META).get("snapshot");
+      request.onsuccess = () => resolve(request.result?.initialized === true);
+      request.onerror = () => reject(request.error ?? new Error("État du cache du planning indisponible."));
+    });
+    if (!initialized) throw new Error("TIMETABLE_SNAPSHOT_REQUIRED");
     const rows = await new Promise<StoredSlot[]>((resolve, reject) => {
       const request = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
       request.onsuccess = () => resolve(request.result as StoredSlot[]);
@@ -111,8 +120,9 @@ export class TimetableSnapshotCache {
   async purge(): Promise<void> {
     const db = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, "readwrite");
+      const tx = db.transaction([STORE, META], "readwrite");
       tx.objectStore(STORE).clear();
+      tx.objectStore(META).clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Purge du planning impossible."));
       tx.onabort = () => reject(tx.error ?? new Error("Purge du planning interrompue."));
