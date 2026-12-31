@@ -61,7 +61,7 @@ test("timetable caches are isolated by organization and membership", async () =>
   const first = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
   const second = new TimetableSnapshotCache(scope[0], "72000000-0000-4000-8000-000000000003", factory, cryptoProvider);
   await first.replace([slot]);
-  assert.deepEqual(await second.read(), []);
+  await assert.rejects(() => second.read(), /TIMETABLE_SNAPSHOT_REQUIRED/);
   await first.close();
   await second.close();
 });
