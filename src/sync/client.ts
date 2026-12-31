@@ -1074,9 +1074,18 @@ export class PwaSyncClient {
     if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
     const state = await this.store.state();
     if (!state?.initialized || !state.deviceId) throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
-    const snapshot = await this.json<{ slots: LocalTimetableSlot[]; timetableReadable: boolean }>(
-      "/api/school/sync/snapshot", { deviceId: state.deviceId, timetableOnly: true });
+    let snapshot: { slots: LocalTimetableSlot[]; timetableReadable: boolean };
+    try {
+      snapshot = await this.json<{ slots: LocalTimetableSlot[]; timetableReadable: boolean }>(
+        "/api/school/sync/snapshot", { deviceId: state.deviceId, timetableOnly: true });
+    } catch (error) {
+      if (error instanceof SyncHttpError && (error.status === 401 || error.status === 403)) {
+        await this.timetableCache.purge();
+      }
+      throw error;
+    }
     if (snapshot.timetableReadable !== true || !Array.isArray(snapshot.slots)) {
+      await this.timetableCache.purge();
       throw new Error("TIMETABLE_READ_PERMISSION_REQUIRED");
     }
     await this.timetableCache.replace(snapshot.slots);
