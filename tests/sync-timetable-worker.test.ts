@@ -42,12 +42,10 @@ test("creates a timetable slot with tenant-scoped version and sync journal", asy
   assert.ok(f.sql.some(q=>q.includes('INSERT INTO public."SyncChange"')));
 });
 test("rejects stale updates before writing timetable data", async () => {
-  const f = fixture({currentVersion:2});
-  f.operation.operationKind="UPDATE"; f.operation.sequence=3; f.operation.baseVersion=2;
-  assert.equal(await applyTimetableOperation(f.tx,f.operation),null);
-  const stale = fixture({currentVersion:1});
+  const stale = fixture({currentVersion:2});
   stale.operation.operationKind="UPDATE"; stale.operation.sequence=2; stale.operation.baseVersion=1;
-  assert.equal(await applyTimetableOperation(stale.tx,stale.operation),null);
+  assert.equal(await applyTimetableOperation(stale.tx,stale.operation),"TIMETABLE_VERSION_CONFLICT");
+  assert.equal(stale.sql.some(q=>q.includes('UPDATE public."TimetableSlot"')),false);
 });
 test("rejects invalid references and timetable conflicts", async () => {
   const invalid = fixture({validRefs:false});
