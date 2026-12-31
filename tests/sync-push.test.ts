@@ -231,3 +231,30 @@ test("a second device cannot reuse an aggregate sequence already accepted from a
   assert.doesNotMatch(sequenceQuery, /"deviceId" = \?/,
     "aggregate sequence uniqueness must span devices within the same tenant");
 });
+
+
+test("push scopes device, idempotency, aggregate sequence, rate limit and writes to the authenticated tenant", async () => {
+  const f = fixture();
+  const response = await f.handler(request(pushBody()));
+  assert.equal(response.status, 202);
+
+  const scopedQueries = [
+    'FROM public."Device"',
+    'FROM public."SyncInboxOperation"\\n      WHERE "organizationId"',
+    'FROM public."SyncInboxOperation"\\n      WHERE "organizationId"',
+    'COUNT(*)::int AS count',
+    'INSERT INTO public."SyncInboxOperation"',
+  ];
+  for (const fragment of scopedQueries) {
+    const index = f.queries.findIndex((sql) => sql.includes(fragment));
+    assert.ok(index >= 0, `expected tenant-scoped query containing ${fragment}`);
+    assert.match(f.queries[index], /"organizationId" = \\?/);
+    assert.ok(f.values[index].includes(principal.organizationId),
+      `query containing ${fragment} must bind the authenticated organization`);
+  }
+
+  const deviceQuery = f.queries.find((sql) => sql.includes('FROM public."Device"'));
+  assert.match(deviceQuery ?? "", /"membershipId" = \\?/);
+  const insertIndex = f.queries.findIndex((sql) => sql.includes('INSERT INTO public."SyncInboxOperation"'));
+  assert.ok(f.values[insertIndex].includes(deviceId));
+});
