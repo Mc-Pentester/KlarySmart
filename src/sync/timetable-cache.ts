@@ -38,8 +38,8 @@ function validSlot(value: unknown): value is LocalTimetableSlot {
     typeof row.className === "string" && typeof row.subjectName === "string" &&
     typeof row.teacherName === "string" && typeof row.roomName === "string" &&
     Number.isInteger(row.weekday) && Number(row.weekday) >= 1 && Number(row.weekday) <= 6 &&
-    typeof row.startsAt === "string" && /^([01]\\d|2[0-3]):[0-5]\\d$/.test(row.startsAt) &&
-    typeof row.endsAt === "string" && /^([01]\\d|2[0-3]):[0-5]\\d$/.test(row.endsAt) &&
+    typeof row.startsAt === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(row.startsAt) &&
+    typeof row.endsAt === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(row.endsAt) &&
     row.startsAt < row.endsAt;
 }
 
