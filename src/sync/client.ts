@@ -3,6 +3,7 @@ import { createGuardianSnapshotCache, GuardianSnapshotCache, type GuardianSnapsh
 import { IndexedDbDeviceKeyStore, SyncPayloadCipher, type EncryptedSyncPayload } from "./crypto.js";
 import { SyncOutbox, IndexedDbSyncQueueStore, type SyncQueueEntry } from "./outbox.js";
 import { studentIdentificationCode } from "./student-code.js";
+import { TimetableSnapshotCache, type LocalTimetableSlot } from "./timetable-cache.js";
 
 export interface LocalStudent {
   id: string;
@@ -1051,7 +1052,8 @@ export function createScopedPwaSyncClient(
   );
   const outbox = new SyncOutbox(new IndexedDbSyncQueueStore(indexedDB, databaseName), Date.now, undefined, cipher);
   const guardianCache = createGuardianSnapshotCache(databaseName, indexedDB, globalThis.crypto);
-  return new PwaSyncClient(store, fetcher, outbox, undefined, guardianCache);
+  const timetableCache = new TimetableSnapshotCache(organizationId, membershipId, indexedDB, globalThis.crypto);
+  return new PwaSyncClient(store, fetcher, outbox, undefined, guardianCache, timetableCache);
 }
 
 export class PwaSyncClient {
@@ -1059,13 +1061,38 @@ export class PwaSyncClient {
   constructor(private readonly store: SyncClientStore,
     private readonly fetcher: FetchLike = (input, init) => globalThis.fetch(input, init),
     outbox?: SyncOutbox, private readonly makeId: () => string = () => crypto.randomUUID(),
-    private readonly guardianCache?: GuardianSnapshotCache) {
+    private readonly guardianCache?: GuardianSnapshotCache,
+    private readonly timetableCache?: TimetableSnapshotCache) {
     if (outbox) {
       this.outbox = outbox;
     } else {
       const cipher = new SyncPayloadCipher(new IndexedDbDeviceKeyStore());
       this.outbox = new SyncOutbox(new IndexedDbSyncQueueStore(), Date.now, undefined, cipher);
     }
+  }
+  async syncTimetableSnapshot(): Promise<void> {
+    if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
+    const state = await this.store.state();
+    if (!state?.deviceId) throw new Error("SYNC_DEVICE_REGISTRATION_REQUIRED");
+    let snapshot: { slots: LocalTimetableSlot[]; timetableReadable: boolean };
+    try {
+      snapshot = await this.json<{ slots: LocalTimetableSlot[]; timetableReadable: boolean }>(
+        "/api/school/sync/snapshot", { deviceId: state.deviceId, timetableOnly: true });
+    } catch (error) {
+      if (error instanceof SyncHttpError && (error.status === 401 || error.status === 403)) {
+        await this.timetableCache.purge();
+      }
+      throw error;
+    }
+    if (snapshot.timetableReadable !== true || !Array.isArray(snapshot.slots)) {
+      await this.timetableCache.purge();
+      throw new Error("TIMETABLE_READ_PERMISSION_REQUIRED");
+    }
+    await this.timetableCache.replace(snapshot.slots);
+  }
+  async localTimetableSlots(): Promise<LocalTimetableSlot[]> {
+    if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
+    return this.timetableCache.read();
   }
   async unlockGuardianCache(): Promise<void> {
     if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
