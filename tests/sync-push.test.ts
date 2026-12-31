@@ -199,3 +199,34 @@ test("per-device push rate limit rejects new operations without blocking idempot
   const result = await retryResponse.json() as { operations: Array<{ duplicate: boolean }> };
   assert.equal(result.operations[0].duplicate, true);
 });
+
+
+test("a second device cannot reuse an aggregate sequence already accepted from another device", async () => {
+  const firstDeviceOperation: Stored = {
+    id: "50000000-0000-4000-8000-000000000099",
+    payloadHash: "d8a9a6a9c7e4d4b7c7bba4c8a6c0a3a7d9a2f6f4a0b8c2d6e4f8a0b2c4d6e8f0",
+    aggregateType: operation.aggregateType,
+    aggregateId: operation.aggregateId,
+    operationKind: operation.operationKind,
+    sequence: operation.sequence,
+    baseVersion: operation.baseVersion,
+    status: "PENDING",
+    idempotencyKey: "80000000-0000-4000-8000-000000000099",
+  };
+  const secondDeviceOperation = {
+    ...operation,
+    idempotencyKey: "80000000-0000-4000-8000-000000000098",
+  };
+  const f = fixture({ initial: [firstDeviceOperation] });
+  const response = await f.handler(request(pushBody([secondDeviceOperation])));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { code: string }).code, "AGGREGATE_SEQUENCE_REUSED");
+  assert.equal(f.inserts, 0);
+
+  const sequenceQuery = f.queries.find((sql) =>
+    sql.includes('FROM public."SyncInboxOperation"') && sql.includes('"aggregateType" = ?'));
+  assert.ok(sequenceQuery);
+  assert.match(sequenceQuery, /"organizationId" = \?::uuid/);
+  assert.doesNotMatch(sequenceQuery, /"deviceId" = \?/,
+    "aggregate sequence uniqueness must span devices within the same tenant");
+});
