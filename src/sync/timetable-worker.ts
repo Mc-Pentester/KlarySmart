@@ -18,8 +18,8 @@ function parsePayload(value: unknown): TimetablePayload | null {
   if (Object.keys(row).sort().join(",") !== fields.slice().sort().join(",") ||
       fields.slice(0,5).some(key => typeof row[key] !== "string" || !UUID.test(row[key] as string)) ||
       !Number.isInteger(row.weekday) || Number(row.weekday) < 1 || Number(row.weekday) > 6 ||
-      typeof row.startsAt !== "string" || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(row.startsAt) ||
-      typeof row.endsAt !== "string" || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(row.endsAt) || row.startsAt >= row.endsAt) return null;
+      typeof row.startsAt !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(row.startsAt) ||
+      typeof row.endsAt !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(row.endsAt) || row.startsAt >= row.endsAt) return null;
   return row as unknown as TimetablePayload;
 }
 async function journal(tx: TenantTransaction, op: TimetableInboxOperation, version: number, deleted = false): Promise<void> {
