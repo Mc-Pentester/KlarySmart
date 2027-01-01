@@ -87,8 +87,12 @@ export class TimetableSnapshotCache {
     for (const local of existing) {
       if (local.syncState === "PENDING_DELETE") {
         // Ordinary refreshes must not resolve an operation that is still queued.
-        // Only a post-push authoritative snapshot may confirm or restore the row.
+        // A post-push snapshot restores rejected deletions as explicit conflicts.
         if (!options.resolvePendingDeletes) incoming.set(local.id, local);
+        else {
+          const server = incoming.get(local.id);
+          if (server) incoming.set(local.id, { ...server, syncState: "CONFLICT" });
+        }
         continue;
       }
       if (local.syncState === "PENDING" || local.syncState === "CONFLICT") {
