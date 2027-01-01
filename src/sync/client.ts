@@ -1130,6 +1130,7 @@ export class PwaSyncClient {
     const server = snapshot.slots.find(slot => slot.id === slotId);
     if (choice === "LOCAL" && operation.operationKind === "UPDATE" && !server)
       throw new Error("TIMETABLE_SERVER_ROW_MISSING");
+    const serverVersion = server?.syncVersion;
     await this.outbox.discardBlockedAggregate("timetable_slot", slotId);
     await this.timetableCache.replace(snapshot.slots, {
       resolvePendingDeletes: [slotId],
@@ -1139,12 +1140,12 @@ export class PwaSyncClient {
 
     if (operation.operationKind === "DELETE") {
       if (!server) return;
-      await this.queueTimetableMutation({ operationKind: "DELETE", slotId, baseVersion: server.syncVersion });
+      await this.queueTimetableMutation({ operationKind: "DELETE", slotId, baseVersion: serverVersion! });
       return;
     }
     if (operation.operationKind === "UPDATE") {
       await this.queueTimetableMutation({
-        operationKind: "UPDATE", slotId, baseVersion: server.syncVersion,
+        operationKind: "UPDATE", slotId, baseVersion: serverVersion!,
         payload: {
           academicYearId: local.academicYearId, schoolClassId: local.schoolClassId,
           subjectId: local.subjectId, teacherId: local.teacherId, classroomId: local.classroomId,
