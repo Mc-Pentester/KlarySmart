@@ -121,6 +121,7 @@ class AttendanceMemoryStore extends MemoryStore {
     await super.applyChanges(changes.filter(row=>row.entityType!=="attendance_sheet"),cursor);
   }
   async attendanceSheets() { return [...this.attendanceRecords.values()]; }
+  async removeAttendanceSheet(id:string) { this.attendanceRecords.delete(id); }
   async upsertAttendanceSheet(row:LocalAttendanceSheet) { this.attendanceRecords.set(row.id,row); }
   async applyAttendanceSnapshot(rows:LocalAttendanceSheet[],complete:boolean,readable=true,excludedIds:readonly string[] = []) {
     const merged=new Map<string,LocalAttendanceSheet>(rows.map(row=>[row.id,{...row,syncState:"SYNCED" as const}]));
