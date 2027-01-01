@@ -28,7 +28,8 @@ export function TimetableManager(){
     await syncClient.syncOnce();
     await syncClient.syncTimetableSnapshot();
     const remaining=await syncClient.localTimetableSlots();
-    setNotice(remaining.some(row=>row.id===slot.id)?"La suppression a été refusée ou est en conflit. Le cours a été restauré depuis le serveur.":"Cours supprimé après confirmation du serveur.");
+    const result=remaining.find(row=>row.id===slot.id);
+    setNotice(!result?"Cours supprimé après confirmation du serveur.":result.syncState==="CONFLICT"?"La suppression a été refusée ou est en conflit. Le cours a été restauré depuis le serveur.":"Suppression toujours en attente : elle sera retentée automatiquement au retour d’une connexion stable.");
    }else{setNotice("Suppression mise en attente dans la copie locale chiffrée. Le cours reste visible jusqu’à la confirmation du serveur.");}
    await refresh();
   }catch(e){setError(e instanceof Error?e.message:"Suppression impossible.");try{await refresh();}catch{/* Preserve the current local view if refresh is unavailable. */}}
