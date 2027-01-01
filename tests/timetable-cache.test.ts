@@ -84,7 +84,9 @@ test("server snapshots preserve a newer locally queued timetable edit", async ()
   await cache.upsert(pending);
   await cache.replace([{ ...slot, startsAt: "08:00", endsAt: "09:00", syncVersion: 1 }]);
   assert.deepEqual(await cache.read(), [pending]);
-  await cache.replace([{ ...pending, syncState: undefined }]);
-  assert.deepEqual(await cache.read(), [{ ...pending, syncState: undefined }]);
+  const synced = { ...pending };
+  delete synced.syncState;
+  await cache.replace([synced]);
+  assert.deepEqual(await cache.read(), [synced]);
   await cache.close();
 });
