@@ -103,3 +103,29 @@ test("offline timetable creation is stored in the encrypted local snapshot", asy
   assert.equal(rows.find(row => row.id === created.id)?.syncState, "PENDING");
   await cache.close();
 });
+
+test("pending timetable deletion survives a non-authoritative refresh and is removed after server confirmation", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  const pendingDelete: LocalTimetableSlot = { ...slot, syncVersion: 2, syncState: "PENDING_DELETE" };
+  await cache.upsert(pendingDelete);
+
+  await cache.replace([slot]);
+  assert.deepEqual(await cache.read(), [pendingDelete]);
+
+  await cache.replace([], { resolvePendingDeletes: true });
+  assert.deepEqual(await cache.read(), []);
+  await cache.close();
+});
+
+test("a rejected timetable deletion is restored from the authoritative server snapshot", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  await cache.upsert({ ...slot, syncVersion: 2, syncState: "PENDING_DELETE" });
+
+  await cache.replace([{ ...slot, syncVersion: 1 }], { resolvePendingDeletes: true });
+  assert.deepEqual(await cache.read(), [slot]);
+  await cache.close();
+});
