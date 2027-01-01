@@ -15,7 +15,7 @@ export interface LocalTimetableSlot {
   weekday: number;
   startsAt: string;
   endsAt: string;
-  syncState?: "PENDING" | "SYNCED" | "CONFLICT";
+  syncState?: "PENDING" | "PENDING_DELETE" | "SYNCED" | "CONFLICT";
 }
 interface StoredSlot {
   id: string;
@@ -85,6 +85,11 @@ export class TimetableSnapshotCache {
     const existing = await this.read().catch(() => [] as LocalTimetableSlot[]);
     const incoming = new Map(slots.map(slot => [slot.id, slot]));
     for (const local of existing) {
+      if (local.syncState === "PENDING_DELETE") {
+        // The authoritative snapshot decides the outcome: a still-present server row
+        // restores a rejected/conflicting deletion; an absent row confirms deletion.
+        continue;
+      }
       if (local.syncState === "PENDING" || local.syncState === "CONFLICT") {
         const server = incoming.get(local.id);
         if (!server || local.syncVersion > server.syncVersion) incoming.set(local.id, local);
