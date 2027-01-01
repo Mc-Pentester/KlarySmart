@@ -77,7 +77,7 @@ export class TimetableSnapshotCache {
     });
     return this.database;
   }
-  async replace(slots: LocalTimetableSlot[]): Promise<void> {
+  async replace(slots: LocalTimetableSlot[], options: { resolvePendingDeletes?: boolean } = {}): Promise<void> {
     if (!Array.isArray(slots) || slots.length > 5000 || slots.some(row => !validSlot(row)) ||
         new Set(slots.map(row => row.id)).size !== slots.length) {
       throw new Error("Snapshot du planning invalide ou trop volumineux.");
@@ -86,8 +86,9 @@ export class TimetableSnapshotCache {
     const incoming = new Map(slots.map(slot => [slot.id, slot]));
     for (const local of existing) {
       if (local.syncState === "PENDING_DELETE") {
-        // The authoritative snapshot decides the outcome: a still-present server row
-        // restores a rejected/conflicting deletion; an absent row confirms deletion.
+        // Ordinary refreshes must not resolve an operation that is still queued.
+        // Only a post-push authoritative snapshot may confirm or restore the row.
+        if (!options.resolvePendingDeletes) incoming.set(local.id, local);
         continue;
       }
       if (local.syncState === "PENDING" || local.syncState === "CONFLICT") {
