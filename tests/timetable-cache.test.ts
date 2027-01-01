@@ -169,3 +169,13 @@ test("a resolved server-side deletion removes the local conflicted row", async (
   assert.deepEqual(await cache.read(), []);
   await cache.close();
 });
+
+test("a rejected pending deletion can be marked as a resolvable conflict", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  await cache.upsert({ ...slot, syncVersion: 2, syncState: "PENDING_DELETE" });
+  await cache.setSyncState(slot.id, "CONFLICT");
+  assert.deepEqual(await cache.read(), [{ ...slot, syncVersion: 2, syncState: "CONFLICT" }]);
+  await cache.close();
+});
