@@ -1116,6 +1116,12 @@ export class PwaSyncClient {
       operationKind: input.operationKind, sequence, baseVersion: baseVersion as number,
       payload: payload as unknown as Record<string, unknown>,
     });
+    if (this.timetableCache && input.operationKind === "UPDATE" && input.payload) {
+      const current = await this.timetableCache.read();
+      const previous = current.find(slot => slot.id === aggregateId);
+      if (!previous || previous.syncVersion !== baseVersion) throw new Error("TIMETABLE_LOCAL_VERSION_CONFLICT");
+      await this.timetableCache.upsert({ ...previous, ...input.payload, syncVersion: sequence, syncState: "PENDING" });
+    }
     return { aggregateId, sequence };
   }
   async unlockGuardianCache(): Promise<void> {
