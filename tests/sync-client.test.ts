@@ -15,7 +15,6 @@ class MemoryStore implements SyncClientStore {
   subjectRecords = new Map<string, LocalSubject>();
   classSubjectRecords = new Map<string, LocalClassSubject>();
   enrollmentRecords = new Map<string, LocalEnrollment>();
-  attendanceRecords = new Map<string, LocalAttendanceSheet>();
   assessmentRecords = new Map<string, LocalAssessment>();
   reportCardRecords = new Map<string, LocalReportCard>();
   reportCardStaging = new Map<string, LocalReportCard>();
@@ -25,13 +24,6 @@ class MemoryStore implements SyncClientStore {
   async campuses() { return [...this.campusRecords.values()]; }
   async academicYears() { return [...this.academicYearRecords.values()]; }
   async enrollments() { return [...this.enrollmentRecords.values()]; }
-  async attendanceSheets() { return [...this.attendanceRecords.values()]; }
-  async upsertAttendanceSheet(row:LocalAttendanceSheet) { this.attendanceRecords.set(row.id,row); }
-  async applyAttendanceSnapshot(rows:LocalAttendanceSheet[],complete:boolean,readable=true,excludedIds:readonly string[] = []) {
-    const merged=new Map<string,LocalAttendanceSheet>(rows.map(row=>[row.id,{...row,syncState:"SYNCED" as const}]));
-    if(complete&&readable)for(const row of this.attendanceRecords.values())if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const server=merged.get(row.id);if(!server||row.syncVersion>server.syncVersion)merged.set(row.id,row);}
-    this.attendanceRecords=merged;this.value={...this.value!,attendanceInitialized:complete,attendanceReadable:readable};
-  }
   async assessments() { return [...this.assessmentRecords.values()]; }
   async reportCards() { return [...this.reportCardRecords.values()]; }
   async applyReportCardSnapshot(rows:LocalReportCard[],complete:boolean,readable=true) { this.reportCardRecords=new Map((readable?rows:[]).map(row=>[row.reportCard.id,row]));this.value={...this.value!,reportCardsInitialized:complete,reportCardsReadable:readable}; }
@@ -111,6 +103,16 @@ class MemoryStore implements SyncClientStore {
       }
     }
     this.value = { ...this.value!, cursor };
+  }
+}
+class AttendanceMemoryStore extends MemoryStore {
+  attendanceRecords = new Map<string,LocalAttendanceSheet>();
+  async attendanceSheets() { return [...this.attendanceRecords.values()]; }
+  async upsertAttendanceSheet(row:LocalAttendanceSheet) { this.attendanceRecords.set(row.id,row); }
+  async applyAttendanceSnapshot(rows:LocalAttendanceSheet[],complete:boolean,readable=true,excludedIds:readonly string[] = []) {
+    const merged=new Map<string,LocalAttendanceSheet>(rows.map(row=>[row.id,{...row,syncState:"SYNCED" as const}]));
+    if(complete&&readable)for(const row of this.attendanceRecords.values())if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const server=merged.get(row.id);if(!server||row.syncVersion>server.syncVersion)merged.set(row.id,row);}
+    this.attendanceRecords=merged;this.value={...this.value!,attendanceInitialized:complete,attendanceReadable:readable};
   }
 }
 class EmptyQueue implements SyncQueueStore {
@@ -990,7 +992,7 @@ nodeTest("PWA sync loads the encrypted assessment snapshot and applies subsequen
 
 
 nodeTest("attendance conflict can be rebased onto the latest server version", async () => {
-  const store=new MemoryStore();
+  const store=new AttendanceMemoryStore();
   const sheetId="64000000-0000-4000-8000-000000000001";
   const classId="65000000-0000-4000-8000-000000000001";
   const yearId="66000000-0000-4000-8000-000000000001";
