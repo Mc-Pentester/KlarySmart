@@ -146,3 +146,36 @@ test("resolving one timetable deletion does not discard another deletion awaitin
   assert.deepEqual(await cache.read(), [{ ...other, syncVersion: 2, syncState: "PENDING_DELETE" }]);
   await cache.close();
 });
+
+test("a timetable conflict preserves the local version until an explicit choice", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  const local = { ...slot, startsAt: "09:00", endsAt: "10:00", syncVersion: 2, syncState: "CONFLICT" as const };
+  await cache.upsert(local);
+  await cache.replace([{ ...slot, syncVersion: 3 }]);
+  assert.deepEqual(await cache.read(), [local]);
+  await cache.replace([{ ...slot, syncVersion: 3 }], { resolveConflicts: [slot.id] });
+  assert.deepEqual(await cache.read(), [{ ...slot, syncVersion: 3 }]);
+  await cache.close();
+});
+
+test("a resolved server-side deletion removes the local conflicted row", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  await cache.upsert({ ...slot, syncVersion: 2, syncState: "CONFLICT" });
+  await cache.replace([], { resolveConflicts: [slot.id] });
+  assert.deepEqual(await cache.read(), []);
+  await cache.close();
+});
+
+test("a rejected pending deletion can be marked as a resolvable conflict", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  await cache.upsert({ ...slot, syncVersion: 2, syncState: "PENDING_DELETE" });
+  await cache.setSyncState(slot.id, "CONFLICT");
+  assert.deepEqual(await cache.read(), [{ ...slot, syncVersion: 2, syncState: "CONFLICT" }]);
+  await cache.close();
+});
