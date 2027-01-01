@@ -136,6 +136,10 @@ export class SyncOutbox {
     return (await this.store.all()).filter((entry) => entry.state === "BLOCKED");
   }
 
+  async entries(): Promise<SyncQueueEntry[]> {
+    return this.store.all();
+  }
+
   async discardBlockedAggregate(aggregateType:string,aggregateId:string):Promise<number> {
     const matching=(await this.store.all()).filter(entry=>entry.aggregateType===aggregateType&&entry.aggregateId===aggregateId);
     if(matching.some(entry=>entry.state!=="BLOCKED"))throw new Error("SYNC_AGGREGATE_HAS_PENDING_OPERATIONS");
