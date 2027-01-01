@@ -1477,16 +1477,40 @@ export class PwaSyncClient {
       operationKind:"DELETE",sequence:current.syncVersion+1,baseVersion:current.syncVersion,payload:{}});
     await this.store.removeAttendanceSheet(current.id);
   }
-  async resolveAttendanceConflict(sheetId:string):Promise<LocalAttendanceSheet[]> {
+  async canRetryAttendanceConflict(sheetId:string):Promise<boolean> {
+    const [blocked,sheets]=await Promise.all([this.outbox.blockedEntries(),this.store.attendanceSheets?.()??Promise.resolve([])]);
+    return blocked.some(entry=>entry.aggregateType==="attendance_sheet"&&entry.aggregateId===sheetId&&entry.operationKind==="UPDATE")&&
+      sheets.some(sheet=>sheet.id===sheetId&&sheet.syncState==="CONFLICT");
+  }
+
+  async resolveAttendanceConflict(sheetId:string,choice:"SERVER"|"LOCAL"="SERVER"):Promise<LocalAttendanceSheet[]> {
     const state=await this.store.state();
     if(!state?.initialized||!state.deviceId||!this.store.applyAttendanceSnapshot||!this.store.attendanceSheets)throw new Error("SYNC_INITIAL_SNAPSHOT_REQUIRED");
+    const blocked=(await this.outbox.blockedEntries()).filter(entry=>entry.aggregateType==="attendance_sheet"&&entry.aggregateId===sheetId);
+    if(blocked.length!==1)throw new Error("ATTENDANCE_CONFLICT_NOT_FOUND");
+    const operation=blocked[0];
+    const local=(await this.store.attendanceSheets()).find(sheet=>sheet.id===sheetId);
+    if(!local||local.syncState!=="CONFLICT")throw new Error("ATTENDANCE_CONFLICT_CACHE_MISSING");
+    if(choice==="LOCAL"&&operation.operationKind!=="UPDATE")throw new Error("ATTENDANCE_LOCAL_RETRY_UNSUPPORTED");
     const rosterSnapshot=await this.json<{enrollments:LocalEnrollment[];enrollmentsComplete:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,enrollmentsOnly:true});
     if(!Array.isArray(rosterSnapshot.enrollments)||rosterSnapshot.enrollmentsComplete!==true)throw new Error("ENROLLMENT_READ_PERMISSION_REQUIRED");
     await this.store.applyEnrollmentSnapshot(rosterSnapshot.enrollments,true);
     const snapshot=await this.json<{attendanceSheets:LocalAttendanceSheet[];attendanceReadable:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,attendanceOnly:true});
     if(!Array.isArray(snapshot.attendanceSheets)||snapshot.attendanceReadable!==true)throw new Error("ATTENDANCE_READ_PERMISSION_REQUIRED");
-    await this.outbox.discardBlockedAggregate("attendance_sheet",sheetId);
+    const server=snapshot.attendanceSheets.find(sheet=>sheet.id===sheetId);
+    if(choice==="LOCAL"&&(!server||server.schoolClassId!==local.schoolClassId||server.attendanceDate!==local.attendanceDate))
+      throw new Error("ATTENDANCE_SERVER_SHEET_MISSING");
     await this.store.applyAttendanceSnapshot(snapshot.attendanceSheets,true,true,[sheetId]);
+    await this.outbox.discardBlockedAggregate("attendance_sheet",sheetId);
+    if(choice==="LOCAL") {
+      try {
+        await this.enqueueAttendanceSheet({id:sheetId,schoolClassId:local.schoolClassId,attendanceDate:local.attendanceDate,
+          records:local.records,operationKind:"UPDATE"});
+      } catch(error) {
+        await this.store.upsertAttendanceSheet?.({...local,syncState:"CONFLICT"});
+        throw error;
+      }
+    }
     return this.store.attendanceSheets();
   }
   async enqueueStudentMutation(student: LocalStudent, operationKind: "CREATE" | "UPDATE"): Promise<void> {
