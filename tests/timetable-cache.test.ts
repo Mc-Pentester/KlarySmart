@@ -127,5 +127,7 @@ test("a rejected timetable deletion is restored from the authoritative server sn
 
   await cache.replace([{ ...slot, syncVersion: 1 }], { resolvePendingDeletes: true });
   assert.deepEqual(await cache.read(), [{ ...slot, syncState: "CONFLICT" }]);
+  await cache.replace([{ ...slot, syncVersion: 1 }]);
+  assert.deepEqual(await cache.read(), [{ ...slot, syncState: "CONFLICT" }]);
   await cache.close();
 });
