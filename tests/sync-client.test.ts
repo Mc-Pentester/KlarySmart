@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
-import { clearRememberedSyncScope, mergeEnrollmentSnapshotRows, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type LocalSchoolClass, type LocalSubject, type LocalClassSubject, type LocalEnrollment, type LocalAssessment, type LocalReportCard, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
+import { clearRememberedSyncScope, mergeEnrollmentSnapshotRows, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type LocalSchoolClass, type LocalSubject, type LocalClassSubject, type LocalEnrollment, type LocalAttendanceSheet, type LocalAssessment, type LocalReportCard, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
 import { studentIdentificationCode } from "../src/sync/student-code.js";
 
@@ -103,6 +103,16 @@ class MemoryStore implements SyncClientStore {
       }
     }
     this.value = { ...this.value!, cursor };
+  }
+}
+class AttendanceMemoryStore extends MemoryStore {
+  attendanceRecords = new Map<string,LocalAttendanceSheet>();
+  async attendanceSheets() { return [...this.attendanceRecords.values()]; }
+  async upsertAttendanceSheet(row:LocalAttendanceSheet) { this.attendanceRecords.set(row.id,row); }
+  async applyAttendanceSnapshot(rows:LocalAttendanceSheet[],complete:boolean,readable=true,excludedIds:readonly string[] = []) {
+    const merged=new Map<string,LocalAttendanceSheet>(rows.map(row=>[row.id,{...row,syncState:"SYNCED" as const}]));
+    if(complete&&readable)for(const row of this.attendanceRecords.values())if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const server=merged.get(row.id);if(!server||row.syncVersion>server.syncVersion)merged.set(row.id,row);}
+    this.attendanceRecords=merged;this.value={...this.value!,attendanceInitialized:complete,attendanceReadable:readable};
   }
 }
 class EmptyQueue implements SyncQueueStore {
@@ -978,4 +988,42 @@ nodeTest("PWA sync loads the encrypted assessment snapshot and applies subsequen
   assert.equal((await client.localAssessments())[0].grades[0].points,"18.00");
   assert.equal((await client.localAssessments())[0].syncState,"SYNCED");
   assert.equal(store.value?.cursor,"assessment-cursor-2");
+});
+
+
+nodeTest("attendance conflict can be rebased onto the latest server version", async () => {
+  const store=new AttendanceMemoryStore();
+  const sheetId="64000000-0000-4000-8000-000000000001";
+  const classId="65000000-0000-4000-8000-000000000001";
+  const yearId="66000000-0000-4000-8000-000000000001";
+  const enrollmentId="67000000-0000-4000-8000-000000000001";
+  store.value={deviceKey:"device-key",deviceId:"68000000-0000-4000-8000-000000000001",cursor:"cursor",initialized:true,
+    enrollmentsInitialized:true,attendanceInitialized:true,attendanceReadable:true};
+  store.classRecords.set(classId,{id:classId,academicYearId:yearId,campusId:null,name:"6e A",code:"6A",educationStage:"PRIMARY",gradeLevel:"6e",capacity:40,syncVersion:1,createdAt:"2026-01-01T00:00:00.000Z",updatedAt:"2026-01-01T00:00:00.000Z"});
+  store.academicYearRecords.set(yearId,{id:yearId,name:"2026-2027",startsOn:"2026-09-01",endsOn:"2027-06-30",status:"ACTIVE",syncVersion:1,createdAt:"2026-01-01T00:00:00.000Z",updatedAt:"2026-01-01T00:00:00.000Z"});
+  store.enrollmentRecords.set(enrollmentId,{id:enrollmentId,studentId:"69000000-0000-4000-8000-000000000001",academicYearId:yearId,schoolClassId:classId,status:"ACTIVE",syncVersion:1,enrolledAt:"2026-09-01T00:00:00.000Z",withdrawnAt:null,createdAt:"2026-09-01T00:00:00.000Z",updatedAt:"2026-09-01T00:00:00.000Z"});
+  const local:LocalAttendanceSheet={id:sheetId,schoolClassId:classId,attendanceDate:"2026-12-30",syncVersion:3,
+    records:[{enrollmentId,status:"ABSENT",reason:"Correction locale"}],createdAt:"2026-12-30T08:00:00.000Z",updatedAt:"2026-12-30T09:00:00.000Z",syncState:"CONFLICT"};
+  const server:LocalAttendanceSheet={...local,syncVersion:4,records:[{enrollmentId,status:"PRESENT",reason:null}],syncState:"SYNCED"};
+  store.attendanceRecords.set(sheetId,local);
+  const queue=new EmptyQueue();
+  queue.rows.push({id:"70000000-0000-4000-8000-000000000001",idempotencyKey:"70000000-0000-4000-8000-000000000002",
+    aggregateType:"attendance_sheet",aggregateId:sheetId,operationKind:"UPDATE",sequence:3,baseVersion:2,
+    payload:{classId,attendanceDate:local.attendanceDate,records:local.records},createdAt:1,state:"BLOCKED",attempts:1,nextAttemptAt:1,leaseUntil:null,lastError:"ATTENDANCE_SHEET_VERSION_CONFLICT"});
+  const outbox=new SyncOutbox(queue,()=>1000,()=>"70000000-0000-4000-8000-000000000003");
+  const client=new PwaSyncClient(store,async(_input,init)=>{
+    const body=JSON.parse(String(init?.body));
+    if(body.enrollmentsOnly)return response({enrollments:[...store.enrollmentRecords.values()],enrollmentsComplete:true});
+    if(body.attendanceOnly)return response({attendanceSheets:[server],attendanceReadable:true});
+    return response({});
+  },outbox,()=>"70000000-0000-4000-8000-000000000004");
+  assert.equal(await client.canRetryAttendanceConflict(sheetId),true);
+  const result=await client.resolveAttendanceConflict(sheetId,"LOCAL");
+  assert.equal(result[0]?.records[0]?.status,"ABSENT");
+  assert.equal(result[0]?.syncVersion,5);
+  assert.equal(result[0]?.syncState,"PENDING");
+  assert.equal(queue.rows.length,1);
+  assert.equal(queue.rows[0]?.state,"PENDING");
+  assert.equal(queue.rows[0]?.baseVersion,4);
+  assert.equal(queue.rows[0]?.operationKind,"UPDATE");
 });
