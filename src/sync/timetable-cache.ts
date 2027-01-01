@@ -97,7 +97,7 @@ export class TimetableSnapshotCache {
       }
       if (local.syncState === "PENDING" || local.syncState === "CONFLICT") {
         const server = incoming.get(local.id);
-        if (!server || local.syncVersion > server.syncVersion) incoming.set(local.id, local);
+        if (!server || local.syncVersion > server.syncVersion || (local.syncState === "CONFLICT" && local.syncVersion === server.syncVersion)) incoming.set(local.id, local);
       }
     }
     const merged = [...incoming.values()];
