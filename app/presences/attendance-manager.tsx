@@ -172,8 +172,8 @@ export function AttendanceManager() {
     try{
       await syncClient.resolveAttendanceConflict(sheetId,choice);
       if(choice==="LOCAL")window.dispatchEvent(new Event("klarysmart:sync"));
-      setNotice(choice==="LOCAL"?"Votre correction locale a été remise en attente de synchronisation.":"La version serveur a été rechargée.");
       await loadSheet();
+      setNotice(choice==="LOCAL"?"Votre correction locale a été remise en attente de synchronisation.":"La version serveur a été rechargée.");
     }
     catch(e){setError(e instanceof Error?e.message:"Impossible de résoudre le conflit.");}
     finally{setBusy(false);}
