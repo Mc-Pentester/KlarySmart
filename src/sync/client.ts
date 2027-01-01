@@ -1128,6 +1128,8 @@ export class PwaSyncClient {
     if (snapshot.timetableReadable !== true || !Array.isArray(snapshot.slots))
       throw new Error("TIMETABLE_READ_PERMISSION_REQUIRED");
     const server = snapshot.slots.find(slot => slot.id === slotId);
+    if (choice === "LOCAL" && operation.operationKind === "UPDATE" && !server)
+      throw new Error("TIMETABLE_SERVER_ROW_MISSING");
     await this.outbox.discardBlockedAggregate("timetable_slot", slotId);
     await this.timetableCache.replace(snapshot.slots, {
       resolvePendingDeletes: [slotId],
@@ -1141,7 +1143,6 @@ export class PwaSyncClient {
       return;
     }
     if (operation.operationKind === "UPDATE") {
-      if (!server) throw new Error("TIMETABLE_SERVER_ROW_MISSING");
       await this.queueTimetableMutation({
         operationKind: "UPDATE", slotId, baseVersion: server.syncVersion,
         payload: {
