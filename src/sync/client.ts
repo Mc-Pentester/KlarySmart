@@ -796,7 +796,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   async applyChanges(changes: SyncChange[], cursor: string): Promise<void> {
     const current = new Map((await this.readStored()).map(row => [row.id, row]));
     const enrollmentCurrent = new Map((await this.readStoredEnrollments()).map(row => [row.id,row]));
-    const attendanceCurrent = new Map((await this.readStoredAttendanceSheets()).map(row => [row.id,row]));
+    const attendanceCurrent = new Map((await this.attendanceSheets()).map(row => [row.id,{version:row.syncVersion,syncState:row.syncState}]));
     const assessmentCurrent = new Map((await this.readStoredAssessments()).map(row => [row.id,row]));
     const reportCardCurrent = new Map((await this.readStoredReportCards()).map(row => [row.id,row]));
     const campusCurrent = new Map((await this.readStoredCampuses()).map(row => [row.id, row]));
