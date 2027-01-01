@@ -25,9 +25,10 @@ export function TimetableManager(){
    if(!syncClient)throw new Error("Initialisation de la synchronisation impossible.");
    await syncClient.queueTimetableMutation({operationKind:"DELETE",slotId:slot.id,baseVersion:slot.syncVersion});
    if(isOnline){
-    const summary=await syncClient.syncOnce();
+    await syncClient.syncOnce();
     await syncClient.syncTimetableSnapshot();
-    setNotice(summary.blocked>0?"La suppression a rencontré un conflit. Le cours conservé sur le serveur a été restauré.":"Cours supprimé après confirmation du serveur.");
+    const remaining=await syncClient.localTimetableSlots();
+    setNotice(remaining.some(row=>row.id===slot.id)?"La suppression a été refusée ou est en conflit. Le cours a été restauré depuis le serveur.":"Cours supprimé après confirmation du serveur.");
    }else{setNotice("Suppression mise en attente dans la copie locale chiffrée. Le cours reste visible jusqu’à la confirmation du serveur.");}
    await refresh();
   }catch(e){setError(e instanceof Error?e.message:"Suppression impossible.");try{await refresh();}catch{/* Preserve the current local view if refresh is unavailable. */}}
