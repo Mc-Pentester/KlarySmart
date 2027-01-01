@@ -75,3 +75,16 @@ test("purging the timetable cache removes local schedule data", async () => {
   await assert.rejects(() => cache.read(), /TIMETABLE_SNAPSHOT_REQUIRED/);
   await cache.close();
 });
+
+test("server snapshots preserve a newer locally queued timetable edit", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  const pending = { ...slot, startsAt: "09:00", endsAt: "10:00", syncVersion: 2, syncState: "PENDING" as const };
+  await cache.upsert(pending);
+  await cache.replace([{ ...slot, startsAt: "08:00", endsAt: "09:00", syncVersion: 1 }]);
+  assert.deepEqual(await cache.read(), [pending]);
+  await cache.replace([{ ...pending, syncState: undefined }]);
+  assert.deepEqual(await cache.read(), [{ ...pending, syncState: undefined }]);
+  await cache.close();
+});
