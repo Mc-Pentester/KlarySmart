@@ -1099,6 +1099,7 @@ export class PwaSyncClient {
     slotId?: string;
     baseVersion?: number;
     payload?: Pick<LocalTimetableSlot, "academicYearId" | "schoolClassId" | "subjectId" | "teacherId" | "classroomId" | "weekday" | "startsAt" | "endsAt">;
+    localSlot?: Omit<LocalTimetableSlot, "id" | "syncVersion" | "syncState">;
   }): Promise<{ aggregateId: string; sequence: number }> {
     const aggregateId = input.operationKind === "CREATE" ? this.makeId() : input.slotId;
     if (!aggregateId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(aggregateId))
@@ -1111,9 +1112,13 @@ export class PwaSyncClient {
       throw new Error("TIMETABLE_PAYLOAD_REQUIRED");
     const sequence = (baseVersion as number) + 1;
     let previous: LocalTimetableSlot | undefined;
-    if (this.timetableCache && input.operationKind === "UPDATE" && input.payload) {
-      previous = (await this.timetableCache.read()).find(slot => slot.id === aggregateId);
-      if (!previous || previous.syncVersion !== baseVersion) throw new Error("TIMETABLE_LOCAL_VERSION_CONFLICT");
+    if (this.timetableCache && (input.operationKind === "UPDATE" || input.operationKind === "CREATE")) {
+      if (input.operationKind === "UPDATE") {
+        previous = (await this.timetableCache.read()).find(slot => slot.id === aggregateId);
+        if (!previous || previous.syncVersion !== baseVersion) throw new Error("TIMETABLE_LOCAL_VERSION_CONFLICT");
+      } else if (!input.localSlot) {
+        throw new Error("TIMETABLE_LOCAL_SLOT_REQUIRED");
+      }
     }
     const idempotencyKey = this.makeId();
     await this.outbox.enqueue({
@@ -1121,7 +1126,9 @@ export class PwaSyncClient {
       operationKind: input.operationKind, sequence, baseVersion: baseVersion as number,
       payload: payload as unknown as Record<string, unknown>,
     });
-    if (this.timetableCache && previous && input.payload) {
+    if (this.timetableCache && input.operationKind === "CREATE" && input.localSlot) {
+      await this.timetableCache.upsert({ ...input.localSlot, id: aggregateId, syncVersion: sequence, syncState: "PENDING" });
+    } else if (this.timetableCache && previous && input.payload) {
       await this.timetableCache.upsert({ ...previous, ...input.payload, syncVersion: sequence, syncState: "PENDING" });
     }
     return { aggregateId, sequence };
