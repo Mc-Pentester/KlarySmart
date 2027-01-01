@@ -1602,7 +1602,7 @@ export class PwaSyncClient {
     let pulled = 0, pages = 0, hasMore = false;
     let cursor = state.cursor;
     do {
-      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean }>("/api/school/sync/pull", {
+      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean; timetableReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean; timetableReadable?:boolean }>("/api/school/sync/pull", {
         deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true, reportCards:true, guardians:true,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
@@ -1629,6 +1629,9 @@ export class PwaSyncClient {
         }
       }
       await this.store.applyChanges(page.changes, page.nextCursor);
+      if (page.timetableReadable === true && page.changes.some(change => change.entityType === "timetable_slot")) {
+        await this.syncTimetableSnapshot();
+      }
       if(page.reportCardsReadable===true&&state.reportCardsReadable!==true&&this.store.applyReportCardSnapshot) {
         await this.downloadReportCardSnapshot(state.deviceId!);
         state={...(await this.store.state()??state),reportCardsInitialized:true,reportCardsReadable:true};
