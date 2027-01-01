@@ -114,7 +114,7 @@ test("pending timetable deletion survives a non-authoritative refresh and is rem
   await cache.replace([slot]);
   assert.deepEqual(await cache.read(), [pendingDelete]);
 
-  await cache.replace([], { resolvePendingDeletes: true });
+  await cache.replace([], { resolvePendingDeletes: [slot.id] });
   assert.deepEqual(await cache.read(), []);
   await cache.close();
 });
@@ -125,9 +125,24 @@ test("a rejected timetable deletion is restored from the authoritative server sn
   await cache.replace([slot]);
   await cache.upsert({ ...slot, syncVersion: 2, syncState: "PENDING_DELETE" });
 
-  await cache.replace([{ ...slot, syncVersion: 1 }], { resolvePendingDeletes: true });
+  await cache.replace([{ ...slot, syncVersion: 1 }], { resolvePendingDeletes: [slot.id] });
   assert.deepEqual(await cache.read(), [{ ...slot, syncState: "CONFLICT" }]);
   await cache.replace([{ ...slot, syncVersion: 1 }]);
   assert.deepEqual(await cache.read(), [{ ...slot, syncState: "CONFLICT" }]);
+  await cache.close();
+});
+
+test("resolving one timetable deletion does not discard another deletion awaiting retry", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  const other: LocalTimetableSlot = { ...slot, id: "71000000-0000-4000-8000-000000000008" };
+  await cache.replace([slot, other]);
+  const firstDelete = { ...slot, syncVersion: 2, syncState: "PENDING_DELETE" as const };
+  const secondDelete = { ...other, syncVersion: 2, syncState: "PENDING_DELETE" as const };
+  await cache.upsert(firstDelete);
+  await cache.upsert(secondDelete);
+
+  await cache.replace([other], { resolvePendingDeletes: [slot.id] });
+  assert.deepEqual(await cache.read(), [{ ...other, syncVersion: 2, syncState: "PENDING_DELETE" }]);
   await cache.close();
 });
