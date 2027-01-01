@@ -15,6 +15,7 @@ export interface LocalTimetableSlot {
   weekday: number;
   startsAt: string;
   endsAt: string;
+  syncState?: "PENDING" | "SYNCED" | "CONFLICT";
 }
 interface StoredSlot {
   id: string;
@@ -81,7 +82,16 @@ export class TimetableSnapshotCache {
         new Set(slots.map(row => row.id)).size !== slots.length) {
       throw new Error("Snapshot du planning invalide ou trop volumineux.");
     }
-    const rows: StoredSlot[] = await Promise.all(slots.map(async slot => ({
+    const existing = await this.read().catch(() => [] as LocalTimetableSlot[]);
+    const incoming = new Map(slots.map(slot => [slot.id, slot]));
+    for (const local of existing) {
+      if (local.syncState === "PENDING" || local.syncState === "CONFLICT") {
+        const server = incoming.get(local.id);
+        if (!server || local.syncVersion > server.syncVersion) incoming.set(local.id, local);
+      }
+    }
+    const merged = [...incoming.values()];
+    const rows: StoredSlot[] = await Promise.all(merged.map(async slot => ({
       id: slot.id, context: { ...CONTEXT, aggregateId: slot.id },
       payload: await this.cipher.encrypt(slot as unknown as Record<string, unknown>, { ...CONTEXT, aggregateId: slot.id }),
     })));
@@ -96,6 +106,17 @@ export class TimetableSnapshotCache {
       tx.onerror = () => reject(tx.error ?? new Error("Écriture du planning impossible."));
       tx.onabort = () => reject(tx.error ?? new Error("Écriture du planning interrompue."));
     });
+  }
+  async upsert(slot: LocalTimetableSlot): Promise<void> {
+    if (!validSlot(slot)) throw new Error("Donnée locale du planning invalide.");
+    const current = await this.read().catch(() => [] as LocalTimetableSlot[]);
+    const next = current.filter(row => row.id !== slot.id);
+    next.push(slot);
+    await this.replace(next);
+  }
+  async remove(slotId: string): Promise<void> {
+    const current = await this.read().catch(() => [] as LocalTimetableSlot[]);
+    await this.replace(current.filter(row => row.id !== slotId));
   }
   async read(): Promise<LocalTimetableSlot[]> {
     const db = await this.open();
