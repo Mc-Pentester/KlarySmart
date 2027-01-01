@@ -1076,7 +1076,8 @@ export class PwaSyncClient {
     const retryableDeletes = new Set(queued
       .filter(entry => entry.aggregateType === "timetable_slot" && entry.operationKind === "DELETE" && entry.state !== "BLOCKED")
       .map(entry => entry.aggregateId));
-    const resolvableDeletes = (await this.timetableCache.read())
+    const cachedSlots = await this.timetableCache.read().catch(() => [] as LocalTimetableSlot[]);
+    const resolvableDeletes = cachedSlots
       .filter(slot => slot.syncState === "PENDING_DELETE" && !retryableDeletes.has(slot.id))
       .map(slot => slot.id);
     const state = await this.store.state();
