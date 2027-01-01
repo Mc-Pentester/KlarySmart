@@ -24,7 +24,7 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
       if (sql.includes("set_config")) return [] as T;
       if (sql.includes('FROM public."Membership"')) return [{ id: principal.membershipId }] as T;
       if (sql.includes("SELECT EXISTS (") && sql.includes('permission."key"')) {
-        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read" || value === "assessment.read" || value === "grade.read" || value === "report.academic.read" || value === "student.read" || value === "guardian.read"));
+        const permission = params.find(value => typeof value === "string" && (value === "campus.read" || value === "academic_year.read" || value === "class.read" || value === "subject.read" || value === "enrollment.read" || value === "attendance.read" || value === "assessment.read" || value === "grade.read" || value === "report.academic.read" || value === "timetable.read" || value === "student.read" || value === "guardian.read"));
         return [{ allowed: permission === "academic_year.read" ? options.academicYearAllowed !== false : permission === "class.read" ? options.classAllowed !== false : permission === "subject.read" ? options.subjectAllowed !== false : permission === "enrollment.read" ? options.enrollmentAllowed !== false : permission === "attendance.read" ? options.attendanceAllowed !== false : permission === "assessment.read" ? options.assessmentAllowed !== false : permission === "grade.read" ? options.gradeAllowed !== false : permission === "report.academic.read" ? options.reportCardAllowed !== false : permission === "student.read" ? options.studentAllowed !== false : permission === "guardian.read" ? options.guardianAllowed !== false : options.campusAllowed !== false }] as T;
       }
       if (sql.includes('FROM public."MembershipRole"')) { const required = params.find(value => Array.isArray(value)) as unknown[] | undefined; return [{ grantedCount: options.allowed === false ? Math.max(0, (required?.length ?? 1) - 1) : required?.length ?? 1 }] as T; }
@@ -47,7 +47,7 @@ function fixture(rows: unknown[] = [], options: { allowed?: boolean; campusAllow
           createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-10T00:00:00.000Z" }, grades: [] } }] as T;
 
       if (sql.includes('FROM public."SyncChange"')) {
-        const guardianCapability = params[11] === true;
+        const guardianCapability = params[12] === true;
         return rows.filter(row => !["guardian","student_guardian"].includes(String((row as {entityType?:unknown}).entityType)) || guardianCapability) as T;
       }
       if (sql.includes('FROM public."Student"')) return [{ id: "60000000-0000-4000-8000-000000000001", admissionNumber: "ST-01", firstName: "Marie", lastName: "Jean", dateOfBirth: null, campusId: null, status: "ACTIVE", syncVersion: 1 }] as T;
@@ -96,7 +96,7 @@ test("pull returns only tenant-scoped student changes with a signed opaque curso
   assert.ok(query?.includes('change."sequence" > ?::bigint'));
   assert.ok(query?.includes('ORDER BY change."sequence" ASC'));
   assert.ok(query?.includes("change.\"entityType\" = 'student'"));
-  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet', 'assessment', 'report_card', 'guardian', 'student_guardian')"));
+  assert.ok(query?.includes("NOT IN ('student', 'campus', 'academic_year', 'school_class', 'subject', 'class_subject', 'student_enrollment', 'attendance_sheet', 'assessment', 'timetable_slot', 'report_card', 'guardian', 'student_guardian')"));
   assert.ok(query?.includes('MIN(unsupported."sequence")'),
     "the pull cursor must stop before the first completed event the client cannot apply");
   assert.ok(f.executions.some((sql) => sql.includes('UPDATE public."Device" SET "lastSeenAt"')));
@@ -653,7 +653,7 @@ test("guardian journal changes require guardian.read and student.read",async()=>
  assert.equal(legacyBody.guardiansReadable,false);
  const legacyQueryIndex=legacy.queries.findIndex(sql=>sql.includes('FROM public."SyncChange"'));
  assert.ok(legacyQueryIndex>=0);
- assert.equal(legacy.values[legacyQueryIndex][11],false,"legacy clients must not opt into guardian events");
+ assert.equal(legacy.values[legacyQueryIndex][12],false,"legacy clients must not opt into guardian events");
  assert.ok(legacy.queries[legacyQueryIndex].includes("MIN(unsupported.\"sequence\")"));
  const noStudent=fixture([guardianChange],{guardianAllowed:true,studentAllowed:false});
  const noStudentResponse=await noStudent.handler(request({deviceId,guardians:true}));
