@@ -33,6 +33,7 @@ export function AttendanceManager() {
   const [syncClient,setSyncClient] = useState<PwaSyncClient|null>(null);
   const [sheetId,setSheetId] = useState<string|null>(null);
   const [sheetConflict,setSheetConflict] = useState(false);
+  const [canRetryConflict,setCanRetryConflict] = useState(false);
 
   const loadClasses = useCallback(async () => {
     let list:SchoolClass[]=[];
@@ -64,14 +65,14 @@ export function AttendanceManager() {
           return [{enrollmentId:enrollment.id,studentCode:student.studentCode,firstName:student.firstName,lastName:student.lastName,
             attendanceId:sheet?.id??null,status:record?.status??null,reason:record?.reason??null}];
         }).sort((a,b)=>a.lastName.localeCompare(b.lastName)||a.firstName.localeCompare(b.firstName));
-        setRows(list);setSheetId(sheet?.id??null);setHasSheet(!!sheet);setSheetConflict(sheet?.syncState==="CONFLICT");
+        setRows(list);setSheetId(sheet?.id??null);setHasSheet(!!sheet);setSheetConflict(sheet?.syncState==="CONFLICT");setCanRetryConflict(sheet?await syncClient.canRetryAttendanceConflict(sheet.id):false);
         setSummary({total:list.length,present:list.filter(r=>r.status==="PRESENT").length,absent:list.filter(r=>r.status==="ABSENT").length,
           late:list.filter(r=>r.status==="LATE").length,excused:list.filter(r=>r.status==="EXCUSED").length,unmarked:list.filter(r=>!r.status).length});
         setDraft(list.map(row=>({enrollmentId:row.enrollmentId,status:row.status||"",reason:row.reason||""})));
       } else if(isOnline) {
         const data=await api(`/api/school/attendance?classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`);
         const list=(data.records||[]) as AttendanceRow[];setRows(list);setSummary(data.summary);
-        setHasSheet(list.some(row=>!!row.attendanceId));setSheetId(null);setSheetConflict(false);
+        setHasSheet(list.some(row=>!!row.attendanceId));setSheetId(null);setSheetConflict(false);setCanRetryConflict(false);
         setDraft(list.map(row=>({enrollmentId:row.enrollmentId,status:row.status||"",reason:row.reason||""})));
       } else throw new Error("La feuille de présence n’a pas encore été synchronisée sur cet appareil.");
     } catch(e){setError(e instanceof Error?e.message:"Impossible de charger la feuille.");}
@@ -165,10 +166,15 @@ export function AttendanceManager() {
     } catch(e){setError(e instanceof Error?e.message:"Historique indisponible.");}
   }
   useEffect(()=>{const refresh=()=>{void loadSheet();void loadHistory();};window.addEventListener("klarysmart:sync-settled",refresh);return()=>window.removeEventListener("klarysmart:sync-settled",refresh);},[loadSheet,classId,historyDate,syncClient]);
-  async function resolveConflict() {
+  async function resolveConflict(choice:"SERVER"|"LOCAL"="SERVER") {
     if(!syncClient||!sheetId)return;
     setBusy(true);setError("");setNotice("");
-    try{await syncClient.resolveAttendanceConflict(sheetId);setNotice("La version serveur a été rechargée. Vérifiez les statuts avant une nouvelle correction.");await loadSheet();}
+    try{
+      await syncClient.resolveAttendanceConflict(sheetId,choice);
+      if(choice==="LOCAL")window.dispatchEvent(new Event("klarysmart:sync"));
+      setNotice(choice==="LOCAL"?"Votre correction locale a été remise en attente de synchronisation.":"La version serveur a été rechargée.");
+      await loadSheet();
+    }
     catch(e){setError(e instanceof Error?e.message:"Impossible de résoudre le conflit.");}
     finally{setBusy(false);}
   }
@@ -189,7 +195,7 @@ export function AttendanceManager() {
     {error?<p className="campus-message error" role="alert">{error}</p>:null}
     {notice?<p className="campus-message success" role="status">{notice}</p>:null}
     {sheetConflict?<p className="campus-message error" role="alert">Cette feuille a été modifiée sur un autre appareil. Rechargez la version serveur avant de corriger.</p>:null}
-    {sheetConflict?<button type="button" className="attendance-light-button" onClick={()=>void resolveConflict()} disabled={busy||!isOnline}>Recharger la version serveur</button>:null}
+    {sheetConflict?<div className="attendance-actions"><button type="button" className="attendance-light-button" onClick={()=>void resolveConflict("SERVER")} disabled={busy||!isOnline}>Conserver la version serveur</button>{canRetryConflict?<button type="button" className="attendance-light-button" onClick={()=>void resolveConflict("LOCAL")} disabled={busy||!isOnline}>Réessayer ma correction locale</button>:null}</div>:null}
     <section className="attendance-summary">
       <article><strong>{stats.total}</strong><span>Inscrits</span></article>
       <article><strong>{stats.present}</strong><span>Présents</span></article>
