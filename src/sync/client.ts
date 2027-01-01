@@ -1624,7 +1624,7 @@ export class PwaSyncClient {
         if (operation.status === "FAILED") return { status: "conflict" as const, code: "SERVER_OPERATION_FAILED" };
         if (operation.status !== "COMPLETED") return { status: "retry" as const, code: "PUSH_STATUS_UNKNOWN" };
         acceptedForPull.push({ aggregateId: entry.aggregateId, version: entry.sequence });
-        if (entry.aggregateType === "timetable_slot") timetableResultNeedsSnapshot = true;
+        if (entry.aggregateType === "timetable_slot" && entry.operationKind === "DELETE") timetableResultNeedsSnapshot = true;
         return { status: "accepted" as const, serverVersion: entry.sequence };
       } catch (error) {
         if (error instanceof SyncHttpError && error.status >= 400 && error.status < 500 && error.status !== 429 && error.status !== 401)
@@ -1633,7 +1633,7 @@ export class PwaSyncClient {
       }
     });
     for (const entry of await this.outbox.blockedEntries()) {
-      if (entry.aggregateType === "timetable_slot") {
+      if (entry.aggregateType === "timetable_slot" && entry.operationKind === "DELETE") {
         timetableResultNeedsSnapshot = true;
       } else if (entry.aggregateType === "student_enrollment") {
         await this.store.setEnrollmentSyncState(entry.aggregateId,"CONFLICT");
