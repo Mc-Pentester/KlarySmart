@@ -111,7 +111,7 @@ class AttendanceMemoryStore extends MemoryStore {
   async upsertAttendanceSheet(row:LocalAttendanceSheet) { this.attendanceRecords.set(row.id,row); }
   async applyAttendanceSnapshot(rows:LocalAttendanceSheet[],complete:boolean,readable=true,excludedIds:readonly string[] = []) {
     const merged=new Map<string,LocalAttendanceSheet>(rows.map(row=>[row.id,{...row,syncState:"SYNCED" as const}]));
-    if(complete&&readable)for(const row of this.attendanceRecords.values())if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="PENDING_DELETE"||row.syncState==="CONFLICT")){const server=merged.get(row.id);if(!server||row.syncVersion>server.syncVersion)merged.set(row.id,row);}
+    if(complete&&readable)for(const row of this.attendanceRecords.values())if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="PENDING_DELETE"||row.syncState==="CONFLICT")){const server=merged.get(row.id);if(row.syncState==="PENDING_DELETE"||!server||row.syncVersion>server.syncVersion)merged.set(row.id,row);}
     this.attendanceRecords=merged;this.value={...this.value!,attendanceInitialized:complete,attendanceReadable:readable};
   }
 }
@@ -1054,6 +1054,8 @@ nodeTest("attendance deletion remains locally represented until server acknowled
   },outbox,()=>"70000000-0000-4000-8000-000000000014");
   await client.enqueueAttendanceSheetDelete(sheetId);
   assert.equal((await store.attendanceSheets())[0]?.syncState,"PENDING_DELETE");
+  await store.applyAttendanceSnapshot([server],true,true);
+  assert.equal((await store.attendanceSheets())[0]?.syncState,"PENDING_DELETE","a snapshot must not erase a pending local deletion");
   assert.equal(queue.rows[0]?.operationKind,"DELETE");
   queue.rows[0]={...queue.rows[0]!,state:"BLOCKED",lastError:"ATTENDANCE_SHEET_VERSION_CONFLICT"};
   await store.upsertAttendanceSheet({...local,syncState:"CONFLICT"});
