@@ -481,7 +481,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const local=complete?await this.attendanceSheets():[];
     const merged=new Map<string,LocalAttendanceSheet>();
     for(const row of sheets)merged.set(row.id,{...row,syncState:"SYNCED"});
-    if(complete&&readable)for(const row of local)if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="PENDING_DELETE"||row.syncState==="CONFLICT")){const current=merged.get(row.id);if(!current||row.syncVersion>current.syncVersion)merged.set(row.id,row);}
+    if(complete&&readable)for(const row of local)if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="PENDING_DELETE"||row.syncState==="CONFLICT")){const current=merged.get(row.id);if(row.syncState==="PENDING_DELETE"||!current||row.syncVersion>current.syncVersion)merged.set(row.id,row);}
     const encrypted:StoredAttendanceSheet[]=await Promise.all([...merged.values()].map(async sheet=>{const context=contextForAttendanceSheet(sheet);return{id:sheet.id,version:sheet.syncVersion,context,payload:await this.cipher.encrypt(sheet as unknown as Record<string,unknown>,context)};}));
     const db=await this.open();
     await new Promise<void>((resolve,reject)=>{const tx=db.transaction(["attendance-sheets","sync-meta"],"readwrite");const store=tx.objectStore("attendance-sheets");store.clear();for(const row of encrypted)store.put(row);const meta=tx.objectStore("sync-meta"),get=meta.get("state");get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),attendanceInitialized:complete,attendanceReadable:readable}});tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
