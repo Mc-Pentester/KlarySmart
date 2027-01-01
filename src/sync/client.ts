@@ -840,8 +840,10 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       }
       if (change.entityType === "attendance_sheet") {
         const existing=attendanceCurrent.get(change.entityId);
-        if(existing&&existing.version>=change.changeVersion)continue;
+        // Keep a blocked local operation visible until the user resolves it against a fresh snapshot.
+        if(existing?.syncState==="CONFLICT")continue;
         if(change.data?.tombstone) {
+          if(existing&&existing.version>=change.changeVersion)continue;
           if(change.data.tombstone.id!==change.entityId||change.data.tombstone.version!==change.changeVersion||
             typeof change.data.tombstone.deletedAt!=="string"||Number.isNaN(Date.parse(change.data.tombstone.deletedAt))||
             new Date(change.data.tombstone.deletedAt).toISOString()!==change.data.tombstone.deletedAt)
@@ -849,6 +851,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
           attendanceDeletes.push(change.entityId);
         } else if(change.data?.attendanceSheet&&normalizeAttendanceSheet(change.data.attendanceSheet)&&
           change.data.attendanceSheet.id===change.entityId&&change.data.attendanceSheet.syncVersion===change.changeVersion){
+          if(existing&&(existing.version>=change.changeVersion||existing.syncState==="PENDING_DELETE"))continue;
           const sheet={...change.data.attendanceSheet,syncState:"SYNCED" as const};
           const context=contextForAttendanceSheet(sheet);
           attendanceWrites.push({id:sheet.id,version:sheet.syncVersion,context,
