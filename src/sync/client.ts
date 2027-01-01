@@ -1102,6 +1102,69 @@ export class PwaSyncClient {
     if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
     return this.timetableCache.read();
   }
+  async timetableConflicts(): Promise<Array<{ slot: LocalTimetableSlot; operationKind: "CREATE" | "UPDATE" | "DELETE"; code: string; baseVersion: number }>> {
+    if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
+    const [blocked, slots] = await Promise.all([this.outbox.blockedEntries(), this.timetableCache.read()]);
+    const byId = new Map(slots.map(slot => [slot.id, slot]));
+    return blocked.filter(entry => entry.aggregateType === "timetable_slot")
+      .flatMap(entry => {
+        const slot = byId.get(entry.aggregateId);
+        return slot ? [{ slot, operationKind: entry.operationKind, code: entry.lastError ?? "TIMETABLE_CONFLICT", baseVersion: entry.baseVersion }] : [];
+      });
+  }
+
+  async resolveTimetableConflict(slotId: string, choice: "SERVER" | "LOCAL"): Promise<void> {
+    if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
+    const blocked = (await this.outbox.blockedEntries()).filter(entry =>
+      entry.aggregateType === "timetable_slot" && entry.aggregateId === slotId);
+    if (blocked.length !== 1) throw new Error("TIMETABLE_CONFLICT_NOT_FOUND");
+    const operation = blocked[0];
+    const local = (await this.timetableCache.read()).find(slot => slot.id === slotId);
+    if (!local || local.syncState !== "CONFLICT") throw new Error("TIMETABLE_CONFLICT_CACHE_MISSING");
+    const state = await this.store.state();
+    if (!state?.deviceId) throw new Error("SYNC_DEVICE_REGISTRATION_REQUIRED");
+    const snapshot = await this.json<{ slots: LocalTimetableSlot[]; timetableReadable: boolean }>(
+      "/api/school/sync/snapshot", { deviceId: state.deviceId, timetableOnly: true });
+    if (snapshot.timetableReadable !== true || !Array.isArray(snapshot.slots))
+      throw new Error("TIMETABLE_READ_PERMISSION_REQUIRED");
+    const server = snapshot.slots.find(slot => slot.id === slotId);
+    await this.outbox.discardBlockedAggregate("timetable_slot", slotId);
+    await this.timetableCache.replace(snapshot.slots, {
+      resolvePendingDeletes: [slotId],
+      resolveConflicts: [slotId],
+    });
+    if (choice === "SERVER") return;
+
+    if (operation.operationKind === "DELETE") {
+      if (!server) return;
+      await this.queueTimetableMutation({ operationKind: "DELETE", slotId, baseVersion: server.syncVersion });
+      return;
+    }
+    if (operation.operationKind === "UPDATE") {
+      if (!server) throw new Error("TIMETABLE_SERVER_ROW_MISSING");
+      await this.queueTimetableMutation({
+        operationKind: "UPDATE", slotId, baseVersion: server.syncVersion,
+        payload: {
+          academicYearId: local.academicYearId, schoolClassId: local.schoolClassId,
+          subjectId: local.subjectId, teacherId: local.teacherId, classroomId: local.classroomId,
+          weekday: local.weekday, startsAt: local.startsAt, endsAt: local.endsAt,
+        },
+      });
+      return;
+    }
+    if (server) return;
+    const { id: _id, syncVersion: _version, syncState: _syncState, ...localSlot } = local;
+    await this.queueTimetableMutation({
+      operationKind: "CREATE",
+      payload: {
+        academicYearId: local.academicYearId, schoolClassId: local.schoolClassId,
+        subjectId: local.subjectId, teacherId: local.teacherId, classroomId: local.classroomId,
+        weekday: local.weekday, startsAt: local.startsAt, endsAt: local.endsAt,
+      },
+      localSlot,
+    });
+  }
+
   async queueTimetableMutation(input: {
     operationKind: "CREATE" | "UPDATE" | "DELETE";
     slotId?: string;
@@ -1641,7 +1704,8 @@ export class PwaSyncClient {
       }
     });
     for (const entry of await this.outbox.blockedEntries()) {
-      if (entry.aggregateType === "timetable_slot" && entry.operationKind === "DELETE") {
+      if (entry.aggregateType === "timetable_slot") {
+        await this.timetableCache?.setSyncState(entry.aggregateId, "CONFLICT");
         timetableResultNeedsSnapshot = true;
       } else if (entry.aggregateType === "student_enrollment") {
         await this.store.setEnrollmentSyncState(entry.aggregateId,"CONFLICT");
