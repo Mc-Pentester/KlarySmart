@@ -1110,16 +1110,18 @@ export class PwaSyncClient {
     if (!payload || typeof payload !== "object" || Array.isArray(payload))
       throw new Error("TIMETABLE_PAYLOAD_REQUIRED");
     const sequence = (baseVersion as number) + 1;
+    let previous: LocalTimetableSlot | undefined;
+    if (this.timetableCache && input.operationKind === "UPDATE" && input.payload) {
+      previous = (await this.timetableCache.read()).find(slot => slot.id === aggregateId);
+      if (!previous || previous.syncVersion !== baseVersion) throw new Error("TIMETABLE_LOCAL_VERSION_CONFLICT");
+    }
     const idempotencyKey = this.makeId();
     await this.outbox.enqueue({
       idempotencyKey, aggregateType: "timetable_slot", aggregateId,
       operationKind: input.operationKind, sequence, baseVersion: baseVersion as number,
       payload: payload as unknown as Record<string, unknown>,
     });
-    if (this.timetableCache && input.operationKind === "UPDATE" && input.payload) {
-      const current = await this.timetableCache.read();
-      const previous = current.find(slot => slot.id === aggregateId);
-      if (!previous || previous.syncVersion !== baseVersion) throw new Error("TIMETABLE_LOCAL_VERSION_CONFLICT");
+    if (this.timetableCache && previous && input.payload) {
       await this.timetableCache.upsert({ ...previous, ...input.payload, syncVersion: sequence, syncState: "PENDING" });
     }
     return { aggregateId, sequence };
