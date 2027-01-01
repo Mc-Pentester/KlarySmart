@@ -1094,6 +1094,30 @@ export class PwaSyncClient {
     if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
     return this.timetableCache.read();
   }
+  async queueTimetableMutation(input: {
+    operationKind: "CREATE" | "UPDATE" | "DELETE";
+    slotId?: string;
+    baseVersion?: number;
+    payload?: Pick<LocalTimetableSlot, "academicYearId" | "schoolClassId" | "subjectId" | "teacherId" | "classroomId" | "weekday" | "startsAt" | "endsAt">;
+  }): Promise<{ aggregateId: string; sequence: number }> {
+    const aggregateId = input.operationKind === "CREATE" ? this.makeId() : input.slotId;
+    if (!aggregateId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(aggregateId))
+      throw new Error("TIMETABLE_SLOT_ID_INVALID");
+    const baseVersion = input.operationKind === "CREATE" ? 0 : input.baseVersion;
+    if (!Number.isSafeInteger(baseVersion) || (baseVersion as number) < (input.operationKind === "CREATE" ? 0 : 1))
+      throw new Error("TIMETABLE_BASE_VERSION_INVALID");
+    const payload = input.operationKind === "DELETE" ? {} : input.payload;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload))
+      throw new Error("TIMETABLE_PAYLOAD_REQUIRED");
+    const sequence = (baseVersion as number) + 1;
+    const idempotencyKey = this.makeId();
+    await this.outbox.enqueue({
+      idempotencyKey, aggregateType: "timetable_slot", aggregateId,
+      operationKind: input.operationKind, sequence, baseVersion: baseVersion as number,
+      payload: payload as unknown as Record<string, unknown>,
+    });
+    return { aggregateId, sequence };
+  }
   async unlockGuardianCache(): Promise<void> {
     if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
     const state = await this.store.state();
