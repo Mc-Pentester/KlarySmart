@@ -6,6 +6,7 @@ import { TimetableSnapshotCache, type LocalTimetableSlot } from "../src/sync/tim
 
 const slot: LocalTimetableSlot = {
   id: "71000000-0000-4000-8000-000000000001",
+  syncVersion: 1,
   academicYearId: "71000000-0000-4000-8000-000000000002",
   schoolClassId: "71000000-0000-4000-8000-000000000003",
   subjectId: "71000000-0000-4000-8000-000000000004",
@@ -72,5 +73,20 @@ test("purging the timetable cache removes local schedule data", async () => {
   await cache.replace([slot]);
   await cache.purge();
   await assert.rejects(() => cache.read(), /TIMETABLE_SNAPSHOT_REQUIRED/);
+  await cache.close();
+});
+
+test("server snapshots preserve a newer locally queued timetable edit", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  await cache.replace([slot]);
+  const pending = { ...slot, startsAt: "09:00", endsAt: "10:00", syncVersion: 2, syncState: "PENDING" as const };
+  await cache.upsert(pending);
+  await cache.replace([{ ...slot, startsAt: "08:00", endsAt: "09:00", syncVersion: 1 }]);
+  assert.deepEqual(await cache.read(), [pending]);
+  const synced: LocalTimetableSlot = { ...pending };
+  delete synced.syncState;
+  await cache.replace([synced]);
+  assert.deepEqual(await cache.read(), [synced]);
   await cache.close();
 });

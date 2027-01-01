@@ -4,6 +4,7 @@ import { studentIdentificationCode } from "./student-code.js";
 import { recordEnrollmentChange, type EnrollmentSyncRow } from "./enrollment-journal.js";
 import { applyAttendanceSheetOperation } from "./attendance-worker.js";
 import { applyAssessmentCreateOperation, applyAssessmentGradeOperation } from "./assessment-worker.js";
+import { applyTimetableOperation } from "./timetable-worker.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_BATCH = 25;
@@ -415,7 +416,7 @@ export async function processSyncInboxBatch(
         return "failed" as const;
       }
 
-      if (operation.aggregateType !== "student" && operation.aggregateType !== "student_enrollment" && operation.aggregateType !== "attendance_sheet" && operation.aggregateType !== "assessment") {
+      if (operation.aggregateType !== "student" && operation.aggregateType !== "student_enrollment" && operation.aggregateType !== "attendance_sheet" && operation.aggregateType !== "assessment" && operation.aggregateType !== "timetable_slot") {
         await fail(tx, operation, "UNSUPPORTED_AGGREGATE_TYPE");
         return "failed" as const;
       }
@@ -443,6 +444,8 @@ export async function processSyncInboxBatch(
         permissions = [isCreate ? "enrollment.create" : "enrollment.withdraw"];
       } else if (operation.aggregateType === "attendance_sheet") {
         permissions = [isCreate ? "attendance.create" : isDelete ? "attendance.delete" : "attendance.update"];
+      } else if (operation.aggregateType === "timetable_slot") {
+        permissions = [isCreate ? "timetable.create" : isDelete ? "timetable.delete" : "timetable.update"];
       } else if (isCreate) {
         permissions = ["assessment.create"];
       } else {
@@ -504,6 +507,12 @@ export async function processSyncInboxBatch(
         });
       } else if (operation.aggregateType === "attendance_sheet") {
         const reason = await applyAttendanceSheetOperation(tx, operation);
+        if (reason) {
+          await fail(tx, operation, reason);
+          return "failed" as const;
+        }
+      } else if (operation.aggregateType === "timetable_slot") {
+        const reason = await applyTimetableOperation(tx, operation);
         if (reason) {
           await fail(tx, operation, reason);
           return "failed" as const;

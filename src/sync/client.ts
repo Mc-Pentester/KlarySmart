@@ -1094,6 +1094,38 @@ export class PwaSyncClient {
     if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
     return this.timetableCache.read();
   }
+  async queueTimetableMutation(input: {
+    operationKind: "CREATE" | "UPDATE" | "DELETE";
+    slotId?: string;
+    baseVersion?: number;
+    payload?: Pick<LocalTimetableSlot, "academicYearId" | "schoolClassId" | "subjectId" | "teacherId" | "classroomId" | "weekday" | "startsAt" | "endsAt">;
+  }): Promise<{ aggregateId: string; sequence: number }> {
+    const aggregateId = input.operationKind === "CREATE" ? this.makeId() : input.slotId;
+    if (!aggregateId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(aggregateId))
+      throw new Error("TIMETABLE_SLOT_ID_INVALID");
+    const baseVersion = input.operationKind === "CREATE" ? 0 : input.baseVersion;
+    if (!Number.isSafeInteger(baseVersion) || (baseVersion as number) < (input.operationKind === "CREATE" ? 0 : 1))
+      throw new Error("TIMETABLE_BASE_VERSION_INVALID");
+    const payload = input.operationKind === "DELETE" ? {} : input.payload;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload))
+      throw new Error("TIMETABLE_PAYLOAD_REQUIRED");
+    const sequence = (baseVersion as number) + 1;
+    let previous: LocalTimetableSlot | undefined;
+    if (this.timetableCache && input.operationKind === "UPDATE" && input.payload) {
+      previous = (await this.timetableCache.read()).find(slot => slot.id === aggregateId);
+      if (!previous || previous.syncVersion !== baseVersion) throw new Error("TIMETABLE_LOCAL_VERSION_CONFLICT");
+    }
+    const idempotencyKey = this.makeId();
+    await this.outbox.enqueue({
+      idempotencyKey, aggregateType: "timetable_slot", aggregateId,
+      operationKind: input.operationKind, sequence, baseVersion: baseVersion as number,
+      payload: payload as unknown as Record<string, unknown>,
+    });
+    if (this.timetableCache && previous && input.payload) {
+      await this.timetableCache.upsert({ ...previous, ...input.payload, syncVersion: sequence, syncState: "PENDING" });
+    }
+    return { aggregateId, sequence };
+  }
   async unlockGuardianCache(): Promise<void> {
     if (!this.guardianCache) throw new Error("GUARDIAN_CACHE_UNAVAILABLE");
     const state = await this.store.state();
@@ -1602,7 +1634,7 @@ export class PwaSyncClient {
     let pulled = 0, pages = 0, hasMore = false;
     let cursor = state.cursor;
     do {
-      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean }>("/api/school/sync/pull", {
+      const page: { changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean; timetableReadable?:boolean } = await this.json<{ changes: SyncChange[]; nextCursor: string; hasMore: boolean; enrollmentsReadable?: boolean; attendanceReadable?:boolean; assessmentsReadable?:boolean; reportCardsReadable?:boolean; timetableReadable?:boolean }>("/api/school/sync/pull", {
         deviceId: state.deviceId, cursor, limit: 100, attendanceSheets:true, assessmentGrades:state.assessmentReadable===true, reportCards:true, guardians:true,
       });
       if (!Array.isArray(page.changes) || typeof page.nextCursor !== "string" || typeof page.hasMore !== "boolean")
@@ -1629,6 +1661,9 @@ export class PwaSyncClient {
         }
       }
       await this.store.applyChanges(page.changes, page.nextCursor);
+      if (page.timetableReadable === true && page.changes.some(change => change.entityType === "timetable_slot")) {
+        await this.syncTimetableSnapshot();
+      }
       if(page.reportCardsReadable===true&&state.reportCardsReadable!==true&&this.store.applyReportCardSnapshot) {
         await this.downloadReportCardSnapshot(state.deviceId!);
         state={...(await this.store.state()??state),reportCardsInitialized:true,reportCardsReadable:true};
