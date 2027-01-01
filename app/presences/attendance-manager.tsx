@@ -194,7 +194,7 @@ export function AttendanceManager() {
     </section>
     {error?<p className="campus-message error" role="alert">{error}</p>:null}
     {notice?<p className="campus-message success" role="status">{notice}</p>:null}
-    {sheetConflict?<p className="campus-message error" role="alert">Cette feuille a été modifiée sur un autre appareil. Rechargez la version serveur avant de corriger.</p>:null}
+    {sheetConflict?<p className="campus-message error" role="alert">Cette feuille a été modifiée sur un autre appareil. Choisissez la version à conserver avant de poursuivre.</p>:null}
     {sheetConflict?<div className="attendance-actions"><button type="button" className="attendance-light-button" onClick={()=>void resolveConflict("SERVER")} disabled={busy||!isOnline}>Conserver la version serveur</button>{canRetryConflict?<button type="button" className="attendance-light-button" onClick={()=>void resolveConflict("LOCAL")} disabled={busy||!isOnline}>Réessayer ma correction locale</button>:null}</div>:null}
     <section className="attendance-summary">
       <article><strong>{stats.total}</strong><span>Inscrits</span></article>
