@@ -90,3 +90,16 @@ test("server snapshots preserve a newer locally queued timetable edit", async ()
   assert.deepEqual(await cache.read(), [synced]);
   await cache.close();
 });
+
+
+test("offline timetable creation is stored in the encrypted local snapshot", async () => {
+  const factory = new IDBFactory();
+  const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
+  const created: LocalTimetableSlot = { ...slot, id: "71000000-0000-4000-8000-000000000007", syncVersion: 1, startsAt: "10:00", endsAt: "11:00", syncState: "PENDING" };
+  await cache.replace([slot]);
+  await cache.upsert(created);
+  const rows = await cache.read();
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find(row => row.id === created.id)?.syncState, "PENDING");
+  await cache.close();
+});
