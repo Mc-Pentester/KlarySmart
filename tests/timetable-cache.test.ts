@@ -53,7 +53,7 @@ test("invalid timetable snapshot never overwrites the last valid cache", async (
   const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
   await cache.replace([slot]);
   await assert.rejects(() => cache.replace([{ ...slot, weekday: 9 }]));
-  assert.deepEqual(await cache.read(), [{ ...slot, syncState: "CONFLICT" }]);
+  assert.deepEqual(await cache.read(), [slot]);
   await cache.close();
 });
 
