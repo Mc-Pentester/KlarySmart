@@ -86,6 +86,8 @@ export class TimetableSnapshotCache {
     const incoming = new Map(slots.map(slot => [slot.id, slot]));
     for (const local of existing) {
       if (local.syncState === "PENDING_DELETE") {
+        const requested = incoming.get(local.id);
+        if (requested?.syncState === "CONFLICT") continue;
         // Resolve only deletes whose outbox operation is no longer retryable.
         // If the authoritative row still exists, restore it as an explicit conflict.
         if (!options.resolvePendingDeletes?.includes(local.id)) incoming.set(local.id, local);
