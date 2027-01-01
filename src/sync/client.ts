@@ -1070,7 +1070,7 @@ export class PwaSyncClient {
       this.outbox = new SyncOutbox(new IndexedDbSyncQueueStore(), Date.now, undefined, cipher);
     }
   }
-  async syncTimetableSnapshot(): Promise<void> {
+  async syncTimetableSnapshot(resolvePendingDeletes = false): Promise<void> {
     if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
     const state = await this.store.state();
     if (!state?.deviceId) throw new Error("SYNC_DEVICE_REGISTRATION_REQUIRED");
@@ -1088,7 +1088,7 @@ export class PwaSyncClient {
       await this.timetableCache.purge();
       throw new Error("TIMETABLE_READ_PERMISSION_REQUIRED");
     }
-    await this.timetableCache.replace(snapshot.slots);
+    await this.timetableCache.replace(snapshot.slots, { resolvePendingDeletes });
   }
   async localTimetableSlots(): Promise<LocalTimetableSlot[]> {
     if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
@@ -1647,7 +1647,7 @@ export class PwaSyncClient {
     if (timetableResultNeedsSnapshot && this.timetableCache) {
       // Refresh after both accepted and rejected mutations. A server row restores
       // a conflicted deletion; an absent row confirms an accepted deletion.
-      await this.syncTimetableSnapshot();
+      await this.syncTimetableSnapshot(true);
     }
     const awaiting = new Map((state.awaiting ?? []).map(item => [item.aggregateId + ":" + item.version, item]));
     for (const item of acceptedForPull) awaiting.set(item.aggregateId + ":" + item.version, item);
