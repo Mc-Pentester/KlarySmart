@@ -15,7 +15,7 @@ export interface LocalTimetableSlot {
   weekday: number;
   startsAt: string;
   endsAt: string;
-  syncState?: "PENDING" | "SYNCED" | "CONFLICT";
+  syncState?: "PENDING" | "PENDING_DELETE" | "SYNCED" | "CONFLICT";
 }
 interface StoredSlot {
   id: string;
@@ -77,7 +77,7 @@ export class TimetableSnapshotCache {
     });
     return this.database;
   }
-  async replace(slots: LocalTimetableSlot[]): Promise<void> {
+  async replace(slots: LocalTimetableSlot[], options: { resolvePendingDeletes?: string[] } = {}): Promise<void> {
     if (!Array.isArray(slots) || slots.length > 5000 || slots.some(row => !validSlot(row)) ||
         new Set(slots.map(row => row.id)).size !== slots.length) {
       throw new Error("Snapshot du planning invalide ou trop volumineux.");
@@ -85,9 +85,19 @@ export class TimetableSnapshotCache {
     const existing = await this.read().catch(() => [] as LocalTimetableSlot[]);
     const incoming = new Map(slots.map(slot => [slot.id, slot]));
     for (const local of existing) {
+      if (local.syncState === "PENDING_DELETE") {
+        // Resolve only deletes whose outbox operation is no longer retryable.
+        // If the authoritative row still exists, restore it as an explicit conflict.
+        if (!options.resolvePendingDeletes?.includes(local.id)) incoming.set(local.id, local);
+        else {
+          const server = incoming.get(local.id);
+          if (server) incoming.set(local.id, { ...server, syncState: "CONFLICT" });
+        }
+        continue;
+      }
       if (local.syncState === "PENDING" || local.syncState === "CONFLICT") {
         const server = incoming.get(local.id);
-        if (!server || local.syncVersion > server.syncVersion) incoming.set(local.id, local);
+        if (!server || local.syncVersion > server.syncVersion || (local.syncState === "CONFLICT" && local.syncVersion === server.syncVersion)) incoming.set(local.id, local);
       }
     }
     const merged = [...incoming.values()];

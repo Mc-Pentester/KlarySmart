@@ -1072,6 +1072,14 @@ export class PwaSyncClient {
   }
   async syncTimetableSnapshot(): Promise<void> {
     if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
+    const queued = await this.outbox.entries();
+    const retryableDeletes = new Set(queued
+      .filter(entry => entry.aggregateType === "timetable_slot" && entry.operationKind === "DELETE" && entry.state !== "BLOCKED")
+      .map(entry => entry.aggregateId));
+    const cachedSlots = await this.timetableCache.read().catch(() => [] as LocalTimetableSlot[]);
+    const resolvableDeletes = cachedSlots
+      .filter(slot => slot.syncState === "PENDING_DELETE" && !retryableDeletes.has(slot.id))
+      .map(slot => slot.id);
     const state = await this.store.state();
     if (!state?.deviceId) throw new Error("SYNC_DEVICE_REGISTRATION_REQUIRED");
     let snapshot: { slots: LocalTimetableSlot[]; timetableReadable: boolean };
@@ -1088,7 +1096,7 @@ export class PwaSyncClient {
       await this.timetableCache.purge();
       throw new Error("TIMETABLE_READ_PERMISSION_REQUIRED");
     }
-    await this.timetableCache.replace(snapshot.slots);
+    await this.timetableCache.replace(snapshot.slots, { resolvePendingDeletes: resolvableDeletes });
   }
   async localTimetableSlots(): Promise<LocalTimetableSlot[]> {
     if (!this.timetableCache) throw new Error("TIMETABLE_CACHE_UNAVAILABLE");
@@ -1112,10 +1120,13 @@ export class PwaSyncClient {
       throw new Error("TIMETABLE_PAYLOAD_REQUIRED");
     const sequence = (baseVersion as number) + 1;
     let previous: LocalTimetableSlot | undefined;
-    if (this.timetableCache && (input.operationKind === "UPDATE" || input.operationKind === "CREATE")) {
-      if (input.operationKind === "UPDATE") {
+    if (this.timetableCache && (input.operationKind === "UPDATE" || input.operationKind === "DELETE" || input.operationKind === "CREATE")) {
+      if (input.operationKind === "UPDATE" || input.operationKind === "DELETE") {
         previous = (await this.timetableCache.read()).find(slot => slot.id === aggregateId);
-        if (!previous || previous.syncVersion !== baseVersion) throw new Error("TIMETABLE_LOCAL_VERSION_CONFLICT");
+        if (!previous || previous.syncVersion !== baseVersion || previous.syncState === "PENDING" ||
+            previous.syncState === "PENDING_DELETE" || previous.syncState === "CONFLICT") {
+          throw new Error("TIMETABLE_LOCAL_VERSION_CONFLICT");
+        }
       } else if (!input.localSlot) {
         throw new Error("TIMETABLE_LOCAL_SLOT_REQUIRED");
       }
@@ -1128,8 +1139,11 @@ export class PwaSyncClient {
     });
     if (this.timetableCache && input.operationKind === "CREATE" && input.localSlot) {
       await this.timetableCache.upsert({ ...input.localSlot, id: aggregateId, syncVersion: sequence, syncState: "PENDING" });
-    } else if (this.timetableCache && previous && input.payload) {
+    } else if (this.timetableCache && previous && input.operationKind === "UPDATE" && input.payload) {
       await this.timetableCache.upsert({ ...previous, ...input.payload, syncVersion: sequence, syncState: "PENDING" });
+    } else if (this.timetableCache && previous && input.operationKind === "DELETE") {
+      // Keep the full row locally until the server confirms the tombstone.
+      await this.timetableCache.upsert({ ...previous, syncVersion: sequence, syncState: "PENDING_DELETE" });
     }
     return { aggregateId, sequence };
   }
@@ -1595,6 +1609,7 @@ export class PwaSyncClient {
       await this.store.saveState(state);
     }
     const acceptedForPull: Array<{ aggregateId: string; version: number }> = [];
+    let timetableResultNeedsSnapshot = false;
     const push = await this.outbox.flush(async (entry: SyncQueueEntry) => {
       try {
         const result = await this.json<{ accepted: number; operations: Array<{ idempotencyKey: string; status: string }> }>("/api/school/sync/push", {
@@ -1617,6 +1632,7 @@ export class PwaSyncClient {
         if (operation.status === "FAILED") return { status: "conflict" as const, code: "SERVER_OPERATION_FAILED" };
         if (operation.status !== "COMPLETED") return { status: "retry" as const, code: "PUSH_STATUS_UNKNOWN" };
         acceptedForPull.push({ aggregateId: entry.aggregateId, version: entry.sequence });
+        if (entry.aggregateType === "timetable_slot" && entry.operationKind === "DELETE") timetableResultNeedsSnapshot = true;
         return { status: "accepted" as const, serverVersion: entry.sequence };
       } catch (error) {
         if (error instanceof SyncHttpError && error.status >= 400 && error.status < 500 && error.status !== 429 && error.status !== 401)
@@ -1625,7 +1641,9 @@ export class PwaSyncClient {
       }
     });
     for (const entry of await this.outbox.blockedEntries()) {
-      if (entry.aggregateType === "student_enrollment") {
+      if (entry.aggregateType === "timetable_slot" && entry.operationKind === "DELETE") {
+        timetableResultNeedsSnapshot = true;
+      } else if (entry.aggregateType === "student_enrollment") {
         await this.store.setEnrollmentSyncState(entry.aggregateId,"CONFLICT");
       } else if(entry.aggregateType==="attendance_sheet") {
         await this.store.setAttendanceSyncState?.(entry.aggregateId,"CONFLICT");
@@ -1633,6 +1651,11 @@ export class PwaSyncClient {
       else if(entry.aggregateType==="assessment") {
         await this.store.setAssessmentSyncState?.(entry.aggregateId,"CONFLICT");
       }
+    }
+    if (timetableResultNeedsSnapshot && this.timetableCache) {
+      // Refresh after both accepted and rejected mutations. A server row restores
+      // a conflicted deletion; an absent row confirms an accepted deletion.
+      await this.syncTimetableSnapshot();
     }
     const awaiting = new Map((state.awaiting ?? []).map(item => [item.aggregateId + ":" + item.version, item]));
     for (const item of acceptedForPull) awaiting.set(item.aggregateId + ":" + item.version, item);
