@@ -28,7 +28,7 @@ class MemoryStore implements SyncClientStore {
   async attendanceSheets() { return [...this.attendanceRecords.values()]; }
   async upsertAttendanceSheet(row:LocalAttendanceSheet) { this.attendanceRecords.set(row.id,row); }
   async applyAttendanceSnapshot(rows:LocalAttendanceSheet[],complete:boolean,readable=true,excludedIds:readonly string[] = []) {
-    const merged=new Map(rows.map(row=>[row.id,{...row,syncState:"SYNCED" as const}]));
+    const merged=new Map<string,LocalAttendanceSheet>(rows.map(row=>[row.id,{...row,syncState:"SYNCED" as const}]));
     if(complete&&readable)for(const row of this.attendanceRecords.values())if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const server=merged.get(row.id);if(!server||row.syncVersion>server.syncVersion)merged.set(row.id,row);}
     this.attendanceRecords=merged;this.value={...this.value!,attendanceInitialized:complete,attendanceReadable:readable};
   }
