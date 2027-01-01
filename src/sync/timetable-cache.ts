@@ -77,7 +77,7 @@ export class TimetableSnapshotCache {
     });
     return this.database;
   }
-  async replace(slots: LocalTimetableSlot[], options: { resolvePendingDeletes?: string[] } = {}): Promise<void> {
+  async replace(slots: LocalTimetableSlot[], options: { resolvePendingDeletes?: string[]; resolveConflicts?: string[] } = {}): Promise<void> {
     if (!Array.isArray(slots) || slots.length > 5000 || slots.some(row => !validSlot(row)) ||
         new Set(slots.map(row => row.id)).size !== slots.length) {
       throw new Error("Snapshot du planning invalide ou trop volumineux.");
@@ -96,6 +96,7 @@ export class TimetableSnapshotCache {
         continue;
       }
       if (local.syncState === "PENDING" || local.syncState === "CONFLICT") {
+        if (local.syncState === "CONFLICT" && options.resolveConflicts?.includes(local.id)) continue;
         const server = incoming.get(local.id);
         if (!server || local.syncVersion > server.syncVersion || (local.syncState === "CONFLICT" && local.syncVersion === server.syncVersion)) incoming.set(local.id, local);
       }
@@ -123,6 +124,12 @@ export class TimetableSnapshotCache {
     const next = current.filter(row => row.id !== slot.id);
     next.push(slot);
     await this.replace(next);
+  }
+  async setSyncState(slotId: string, syncState: "SYNCED" | "CONFLICT"): Promise<void> {
+    const current = await this.read();
+    const slot = current.find(row => row.id === slotId);
+    if (!slot) return;
+    await this.replace(current.map(row => row.id === slotId ? { ...row, syncState } : row));
   }
   async remove(slotId: string): Promise<void> {
     const current = await this.read().catch(() => [] as LocalTimetableSlot[]);
