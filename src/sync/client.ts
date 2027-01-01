@@ -1500,16 +1500,16 @@ export class PwaSyncClient {
     const server=snapshot.attendanceSheets.find(sheet=>sheet.id===sheetId);
     if(choice==="LOCAL"&&(!server||server.schoolClassId!==local.schoolClassId||server.attendanceDate!==local.attendanceDate))
       throw new Error("ATTENDANCE_SERVER_SHEET_MISSING");
-    await this.store.applyAttendanceSnapshot(snapshot.attendanceSheets,true,true,[sheetId]);
-    await this.outbox.discardBlockedAggregate("attendance_sheet",sheetId);
-    if(choice==="LOCAL") {
-      try {
+    try {
+      await this.store.applyAttendanceSnapshot(snapshot.attendanceSheets,true,true,[sheetId]);
+      await this.outbox.discardBlockedAggregate("attendance_sheet",sheetId);
+      if(choice==="LOCAL") {
         await this.enqueueAttendanceSheet({id:sheetId,schoolClassId:local.schoolClassId,attendanceDate:local.attendanceDate,
           records:local.records,operationKind:"UPDATE"});
-      } catch(error) {
-        await this.store.upsertAttendanceSheet?.({...local,syncState:"CONFLICT"});
-        throw error;
       }
+    } catch(error) {
+      if(choice==="LOCAL")await this.store.upsertAttendanceSheet?.({...local,syncState:"CONFLICT"});
+      throw error;
     }
     return this.store.attendanceSheets();
   }
