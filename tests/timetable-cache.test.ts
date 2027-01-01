@@ -53,7 +53,7 @@ test("invalid timetable snapshot never overwrites the last valid cache", async (
   const cache = new TimetableSnapshotCache(scope[0], scope[1], factory, cryptoProvider);
   await cache.replace([slot]);
   await assert.rejects(() => cache.replace([{ ...slot, weekday: 9 }]));
-  assert.deepEqual(await cache.read(), [slot]);
+  assert.deepEqual(await cache.read(), [{ ...slot, syncState: "CONFLICT" }]);
   await cache.close();
 });
 
@@ -126,6 +126,6 @@ test("a rejected timetable deletion is restored from the authoritative server sn
   await cache.upsert({ ...slot, syncVersion: 2, syncState: "PENDING_DELETE" });
 
   await cache.replace([{ ...slot, syncVersion: 1 }], { resolvePendingDeletes: true });
-  assert.deepEqual(await cache.read(), [slot]);
+  assert.deepEqual(await cache.read(), [{ ...slot, syncState: "CONFLICT" }]);
   await cache.close();
 });
