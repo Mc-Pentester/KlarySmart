@@ -30,7 +30,7 @@ export class IndexedDbFinanceSnapshotCache {
     private readonly databaseName = DATABASE_NAME,
     private readonly now: () => Date = () => new Date(),
   ) {
-    this.keys = new IndexedDbDeviceKeyStore(factory, this.cryptoProvider, databaseName + "-keys");
+    this.keys = new IndexedDbDeviceKeyStore(factory, this.cryptoProvider, Date.now, databaseName + "-keys");
     this.cipher = new SyncPayloadCipher(this.keys, this.cryptoProvider);
   }
 
