@@ -851,7 +851,9 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
           attendanceDeletes.push(change.entityId);
         } else if(change.data?.attendanceSheet&&normalizeAttendanceSheet(change.data.attendanceSheet)&&
           change.data.attendanceSheet.id===change.entityId&&change.data.attendanceSheet.syncVersion===change.changeVersion){
-          if(existing&&(existing.version>=change.changeVersion||existing.syncState==="PENDING_DELETE"))continue;
+          // A matching server version acknowledges a queued CREATE/UPDATE.
+          // Do not leave the local row PENDING after its outbox entry is accepted.
+          if(existing&&(existing.version>change.changeVersion||existing.syncState==="PENDING_DELETE"))continue;
           const sheet={...change.data.attendanceSheet,syncState:"SYNCED" as const};
           const context=contextForAttendanceSheet(sheet);
           attendanceWrites.push({id:sheet.id,version:sheet.syncVersion,context,

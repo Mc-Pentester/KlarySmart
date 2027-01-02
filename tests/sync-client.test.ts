@@ -114,7 +114,7 @@ class AttendanceMemoryStore extends MemoryStore {
       if(change.data.tombstone) {
         if(!current||current.syncVersion<change.changeVersion)this.attendanceRecords.delete(change.entityId);
       } else if(change.data.attendanceSheet) {
-        if(!current||(current.syncVersion<change.changeVersion&&current.syncState!=="PENDING_DELETE"))
+        if(!current||(current.syncVersion<=change.changeVersion&&current.syncState!=="PENDING_DELETE"))
           this.attendanceRecords.set(change.entityId,{...change.data.attendanceSheet,syncState:"SYNCED"});
       }
     }
@@ -1100,4 +1100,34 @@ nodeTest("attendance Pull does not erase unresolved conflicts or pending deletio
   assert.equal((await store.attendanceSheets())[0]?.syncState,"PENDING_DELETE");
   await store.applyChanges([{entityType:"attendance_sheet",entityId:id,changeVersion:3,data:{tombstone:{id,version:3,deletedAt:"2026-12-31T00:00:00.000Z"}}}],"delete-ack-pull");
   assert.equal((await store.attendanceSheets()).length,0);
+});
+
+
+nodeTest("attendance Pull acknowledges a matching pending CREATE or UPDATE", async () => {
+  const store=new AttendanceMemoryStore();
+  const id="64000000-0000-4000-8000-000000000031";
+  const base:LocalAttendanceSheet={id,schoolClassId:"65000000-0000-4000-8000-000000000031",attendanceDate:"2026-12-30",
+    syncVersion:3,records:[{enrollmentId:"67000000-0000-4000-8000-000000000031",status:"ABSENT",reason:"local"}],
+    createdAt:"2026-12-30T08:00:00.000Z",updatedAt:"2026-12-30T09:00:00.000Z",syncState:"PENDING"};
+  const canonical:LocalAttendanceSheet={...base,records:[{...base.records[0],reason:"server canonical"}]};
+  store.attendanceRecords.set(id,base);
+  await store.applyChanges([{entityType:"attendance_sheet",entityId:id,changeVersion:3,data:{attendanceSheet:canonical}}],"attendance-ack");
+  const saved=(await store.attendanceSheets())[0];
+  assert.equal(saved?.syncState,"SYNCED");
+  assert.equal(saved?.records[0]?.reason,"server canonical");
+});
+
+nodeTest("attendance Pull does not replace a newer local pending update with an older server version", async () => {
+  const store=new AttendanceMemoryStore();
+  const id="64000000-0000-4000-8000-000000000032";
+  const base:LocalAttendanceSheet={id,schoolClassId:"65000000-0000-4000-8000-000000000032",attendanceDate:"2026-12-30",
+    syncVersion:4,records:[{enrollmentId:"67000000-0000-4000-8000-000000000032",status:"ABSENT",reason:"new local"}],
+    createdAt:"2026-12-30T08:00:00.000Z",updatedAt:"2026-12-30T09:00:00.000Z",syncState:"PENDING"};
+  const stale:LocalAttendanceSheet={...base,syncVersion:3,records:[{...base.records[0],status:"PRESENT",reason:"stale server"}]};
+  store.attendanceRecords.set(id,base);
+  await store.applyChanges([{entityType:"attendance_sheet",entityId:id,changeVersion:3,data:{attendanceSheet:stale}}],"attendance-stale-pull");
+  const saved=(await store.attendanceSheets())[0];
+  assert.equal(saved?.syncState,"PENDING");
+  assert.equal(saved?.syncVersion,4);
+  assert.equal(saved?.records[0]?.reason,"new local");
 });
