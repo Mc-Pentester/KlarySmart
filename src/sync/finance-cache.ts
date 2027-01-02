@@ -26,12 +26,12 @@ export class IndexedDbFinanceSnapshotCache {
 
   constructor(
     private readonly factory: IDBFactory = indexedDB,
-    cryptoProvider: Crypto = globalThis.crypto,
+    private readonly cryptoProvider: Crypto = globalThis.crypto,
     private readonly databaseName = DATABASE_NAME,
     private readonly now: () => Date = () => new Date(),
   ) {
-    this.keys = new IndexedDbDeviceKeyStore(factory, cryptoProvider, databaseName + "-keys");
-    this.cipher = new SyncPayloadCipher(this.keys, cryptoProvider);
+    this.keys = new IndexedDbDeviceKeyStore(factory, this.cryptoProvider, databaseName + "-keys");
+    this.cipher = new SyncPayloadCipher(this.keys, this.cryptoProvider);
   }
 
   private open(): Promise<IDBDatabase> {
@@ -53,7 +53,7 @@ export class IndexedDbFinanceSnapshotCache {
     if (typeof scope !== "string" || scope.length < 3 || scope.length > 160) {
       throw new Error("Invalid finance cache scope.");
     }
-    const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope)));
+    const digest = new Uint8Array(await this.cryptoProvider.subtle.digest("SHA-256", new TextEncoder().encode(scope)));
     digest[6] = (digest[6] & 0x0f) | 0x40;
     digest[8] = (digest[8] & 0x3f) | 0x80;
     const hex = [...digest.slice(0, 16)].map((v) => v.toString(16).padStart(2, "0")).join("");
