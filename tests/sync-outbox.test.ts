@@ -255,3 +255,36 @@ test("encrypted outbox survives a database connection restart and reclaims an ex
     request.onblocked = () => reject(new Error("Test database deletion was blocked."));
   });
 });
+
+
+test("ambiguous network failure replays the identical idempotent operation without duplicating server work", async () => {
+  const f = setup();
+  const original = { ...input(), payload: { present: true, note: "retry after lost response" } };
+  await f.queue.enqueue(original);
+  const processed = new Set<string>();
+  const deliveries: Array<{ key: string; payload: Record<string, unknown> }> = [];
+
+  const lostResponse = await f.queue.flush(async (entry) => {
+    deliveries.push({ key: entry.idempotencyKey, payload: structuredClone(entry.payload) });
+    processed.add(entry.idempotencyKey);
+    throw new Error("The server committed, but the response was lost.");
+  });
+  assert.equal(lostResponse.retried, 1);
+  assert.equal(processed.size, 1);
+
+  f.advance(1_000);
+  const replay = await f.queue.flush(async (entry) => {
+    deliveries.push({ key: entry.idempotencyKey, payload: structuredClone(entry.payload) });
+    const wasAlreadyProcessed = processed.has(entry.idempotencyKey);
+    processed.add(entry.idempotencyKey);
+    assert.equal(wasAlreadyProcessed, true, "the retry must carry the original idempotency key");
+    return { status: "accepted", serverVersion: entry.sequence };
+  });
+
+  assert.equal(replay.accepted, 1);
+  assert.equal(deliveries.length, 2);
+  assert.equal(deliveries[0]?.key, deliveries[1]?.key);
+  assert.deepEqual(deliveries[1]?.payload, deliveries[0]?.payload);
+  assert.equal(processed.size, 1, "the simulated server must process the logical operation only once");
+  assert.equal(await f.queue.pendingCount(), 0);
+});
