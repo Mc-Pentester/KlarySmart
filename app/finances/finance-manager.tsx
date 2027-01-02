@@ -43,7 +43,7 @@ export function FinanceManager(){
    setData(f);setCacheScope(f.cacheScope);setOfflineSnapshot(false);setSnapshotAt(null);
    void getFinanceSnapshotCache().save(f.cacheScope,f as unknown as Record<string,unknown>).catch(()=>undefined);
   } catch(networkError) {
-   if(!cacheScope) throw networkError;
+   if((navigator.onLine && !(networkError instanceof TypeError)) || !cacheScope) throw networkError;
    const cached=await getFinanceSnapshotCache().read<Data>(cacheScope);
    if(!cached) throw networkError;
    setData(cached.data);setOfflineSnapshot(true);setSnapshotAt(cached.updatedAt);
