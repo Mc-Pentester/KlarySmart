@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { IDBFactory } from "fake-indexeddb";
 import { test as nodeTest } from "node:test";
 import { clearRememberedSyncScope, mergeEnrollmentSnapshotRows, PwaSyncClient, readRememberedSyncScope, rememberSyncScope, startPwaSync, SyncHttpError, syncDatabaseNameFor, type LocalStudent, type LocalCampus, type LocalAcademicYear, type LocalSchoolClass, type LocalSubject, type LocalClassSubject, type LocalEnrollment, type LocalAttendanceSheet, type LocalAssessment, type LocalReportCard, type SyncClientStore, type SyncChange } from "../src/sync/client.js";
 import { SyncOutbox, type SyncQueueEntry, type SyncQueueStore } from "../src/sync/outbox.js";
@@ -1130,4 +1131,48 @@ nodeTest("attendance Pull does not replace a newer local pending update with an 
   assert.equal(saved?.syncState,"PENDING");
   assert.equal(saved?.syncVersion,4);
   assert.equal(saved?.records[0]?.reason,"new local");
+});
+
+nodeTest("attendance IndexedDB applies delete acknowledgements and ignores stale tombstones", async () => {
+  const factory=new IDBFactory();
+  const databaseName="klarysmart-attendance-delete-ack-test";
+  const store=new (await import("../src/sync/client.js")).IndexedDbSyncClientStore(factory,globalThis.crypto,databaseName);
+  const pendingDelete:LocalAttendanceSheet={id:"64000000-0000-4000-8000-000000000041",
+    schoolClassId:"65000000-0000-4000-8000-000000000041",attendanceDate:"2026-12-30",syncVersion:2,
+    records:[{enrollmentId:"67000000-0000-4000-8000-000000000041",status:"ABSENT",reason:null}],
+    createdAt:"2026-12-30T08:00:00.000Z",updatedAt:"2026-12-30T09:00:00.000Z",syncState:"PENDING_DELETE"};
+  const newerPending:LocalAttendanceSheet={...pendingDelete,id:"64000000-0000-4000-8000-000000000042",
+    schoolClassId:"65000000-0000-4000-8000-000000000042",syncVersion:4,syncState:"PENDING"};
+  try {
+    await store.saveState({deviceKey:"test-key",deviceId:"68000000-0000-4000-8000-000000000041",
+      cursor:"before-delete",initialized:true,attendanceInitialized:true,attendanceReadable:true});
+    await store.upsertAttendanceSheet(pendingDelete);
+    await store.upsertAttendanceSheet(newerPending);
+    await store.applyChanges([
+      {entityType:"attendance_sheet",entityId:pendingDelete.id,changeVersion:3,
+        data:{tombstone:{id:pendingDelete.id,version:3,deletedAt:"2026-12-31T00:00:00.000Z"}}},
+      {entityType:"attendance_sheet",entityId:newerPending.id,changeVersion:3,
+        data:{tombstone:{id:newerPending.id,version:3,deletedAt:"2026-12-31T00:00:00.000Z"}}},
+    ],"after-delete-ack");
+    const remaining=await store.attendanceSheets();
+    assert.equal(remaining.length,1);
+    assert.equal(remaining[0]?.id,newerPending.id);
+    assert.equal(remaining[0]?.syncState,"PENDING");
+    assert.equal(remaining[0]?.syncVersion,4);
+    assert.equal((await store.state())?.cursor,"after-delete-ack");
+  } finally {
+    await store.close();
+    await new Promise<void>((resolve,reject)=>{
+      const request=factory.deleteDatabase(databaseName);
+      request.onsuccess=()=>resolve();
+      request.onerror=()=>reject(request.error);
+      request.onblocked=()=>reject(new Error("Suppression de la base IndexedDB de test bloquée."));
+    });
+    await new Promise<void>((resolve,reject)=>{
+      const request=factory.deleteDatabase(databaseName+"-keys");
+      request.onsuccess=()=>resolve();
+      request.onerror=()=>reject(request.error);
+      request.onblocked=()=>reject(new Error("Suppression de la base de clés IndexedDB de test bloquée."));
+    });
+  }
 });
