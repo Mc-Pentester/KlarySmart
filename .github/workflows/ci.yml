@@ -114,6 +114,8 @@ jobs:
         run: npm run build
       - name: Run authentication unit tests
         run: npm run test:auth
+      - name: Run encrypted finance cache tests
+        run: npx tsx --test tests/finance-cache.test.ts
       - name: Run catalog soft-delete route tests
         run: npx tsx --test tests/catalog-soft-delete.test.ts
       - name: Test class enrollment unit
