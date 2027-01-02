@@ -19,7 +19,7 @@ let financeSnapshotCache: IndexedDbFinanceSnapshotCache | undefined;
 function getFinanceSnapshotCache(){financeSnapshotCache ??= new IndexedDbFinanceSnapshotCache();return financeSnapshotCache;}
 const money=(v:string,c:string)=>{const amount=Number(v||0);try{return new Intl.NumberFormat("fr-FR",{style:"currency",currency:c}).format(amount);}catch{return `${amount.toFixed(2)} ${c}`;}};
 export function FinanceManager(){
- const [data,setData]=useState<Data>({accounts:[],fees:[],invoices:[],openInvoices:[],payments:[],expenses:[],pagination:{invoices:{page:1,limit:20,total:0},openInvoices:{page:1,limit:20,total:0},payments:{page:1,limit:20,total:0},expenses:{page:1,limit:20,total:0}},totals:{received:[],spent:[],receivables:[]}});
+ const [data,setData]=useState<Data>({cacheScope:"",accounts:[],fees:[],invoices:[],openInvoices:[],payments:[],expenses:[],pagination:{invoices:{page:1,limit:20,total:0},openInvoices:{page:1,limit:20,total:0},payments:{page:1,limit:20,total:0},expenses:{page:1,limit:20,total:0}},totals:{received:[],spent:[],receivables:[]}});
  const [invoicePage,setInvoicePage]=useState(1),[openInvoicePage,setOpenInvoicePage]=useState(1),[openInvoiceSearch,setOpenInvoiceSearch]=useState(""),[paymentPage,setPaymentPage]=useState(1),[expensePage,setExpensePage]=useState(1);
  const pageCount=(p:PageInfo)=>Math.max(1,Math.ceil(p.total/p.limit));
  const [enrollments,setEnrollments]=useState<Enrollment[]>([]),[years,setYears]=useState<Year[]>([]);
