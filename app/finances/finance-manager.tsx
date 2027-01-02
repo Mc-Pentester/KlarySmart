@@ -1,6 +1,7 @@
 "use client";
 import {useCallback,useEffect,useState} from "react";
 import type {FormEvent} from "react";
+import { IndexedDbFinanceSnapshotCache } from "@/src/sync/finance-cache";
 type Account={id:string;name:string;type:string;currency:string;openingBalance:string;balance:string;active:boolean};
 type Fee={id:string;name:string;amount:string;currency:string;academicYearId:string|null;academicYearName?:string|null;dueDate:string|null;active:boolean};
 type Invoice={id:string;invoiceNumber:string;amount:string;currency:string;dueDate:string|null;status:string;studentName:string;studentCode:string;feeName:string;paid:string};
@@ -10,13 +11,15 @@ type Enrollment={id:string;studentCode:string;firstName:string;lastName:string;c
 type Year={id:string;name:string;status:string};
 type OpenInvoice={id:string;invoiceNumber:string;amount:string;currency:string;status:string;studentName:string;paid:string};
 type PageInfo={page:number;limit:number;total:number};
-type Data={accounts:Account[];fees:Fee[];invoices:Invoice[];openInvoices:OpenInvoice[];payments:Payment[];expenses:Expense[];pagination:{invoices:PageInfo;openInvoices:PageInfo;payments:PageInfo;expenses:PageInfo};totals:{received:{currency:string;count:number;total:string}[];spent:{currency:string;count:number;total:string}[];receivables:{currency:string;count:number;total:string}[]}};
+type Data={cacheScope:string;accounts:Account[];fees:Fee[];invoices:Invoice[];openInvoices:OpenInvoice[];payments:Payment[];expenses:Expense[];pagination:{invoices:PageInfo;openInvoices:PageInfo;payments:PageInfo;expenses:PageInfo};totals:{received:{currency:string;count:number;total:string}[];spent:{currency:string;count:number;total:string}[];receivables:{currency:string;count:number;total:string}[]}};
 type FinanceReport={period:{from:string|null;to:string|null};receipts:{currency:string;count:number;total:string}[];expenses:{currency:string;category:string;count:number;total:string}[];receivables:{currency:string;count:number;total:string}[]};
 type Err={error?:string;remaining?:string};
 async function call<T>(url:string,init?:RequestInit):Promise<T>{const r=await fetch(url,{credentials:"same-origin",cache:"no-store",...init});const d=await r.json() as T&Err;if(!r.ok)throw new Error(d.error||"Opération impossible.");return d;}
+let financeSnapshotCache: IndexedDbFinanceSnapshotCache | undefined;
+function getFinanceSnapshotCache(){financeSnapshotCache ??= new IndexedDbFinanceSnapshotCache();return financeSnapshotCache;}
 const money=(v:string,c:string)=>{const amount=Number(v||0);try{return new Intl.NumberFormat("fr-FR",{style:"currency",currency:c}).format(amount);}catch{return `${amount.toFixed(2)} ${c}`;}};
 export function FinanceManager(){
- const [data,setData]=useState<Data>({accounts:[],fees:[],invoices:[],openInvoices:[],payments:[],expenses:[],pagination:{invoices:{page:1,limit:20,total:0},openInvoices:{page:1,limit:20,total:0},payments:{page:1,limit:20,total:0},expenses:{page:1,limit:20,total:0}},totals:{received:[],spent:[],receivables:[]}});
+ const [data,setData]=useState<Data>({cacheScope:"",accounts:[],fees:[],invoices:[],openInvoices:[],payments:[],expenses:[],pagination:{invoices:{page:1,limit:20,total:0},openInvoices:{page:1,limit:20,total:0},payments:{page:1,limit:20,total:0},expenses:{page:1,limit:20,total:0}},totals:{received:[],spent:[],receivables:[]}});
  const [invoicePage,setInvoicePage]=useState(1),[openInvoicePage,setOpenInvoicePage]=useState(1),[openInvoiceSearch,setOpenInvoiceSearch]=useState(""),[paymentPage,setPaymentPage]=useState(1),[expensePage,setExpensePage]=useState(1);
  const pageCount=(p:PageInfo)=>Math.max(1,Math.ceil(p.total/p.limit));
  const [enrollments,setEnrollments]=useState<Enrollment[]>([]),[years,setYears]=useState<Year[]>([]);
@@ -28,14 +31,33 @@ export function FinanceManager(){
  const [paymentInvoice,setPaymentInvoice]=useState(""),[paymentAccount,setPaymentAccount]=useState(""),[paymentAmount,setPaymentAmount]=useState(""),[paymentMethod,setPaymentMethod]=useState("CASH"),[paymentRef,setPaymentRef]=useState("");
  const [expenseAccount,setExpenseAccount]=useState(""),[expenseCategory,setExpenseCategory]=useState("Fonctionnement"),[expenseDescription,setExpenseDescription]=useState(""),[expenseAmount,setExpenseAmount]=useState(""),[expenseRef,setExpenseRef]=useState("");
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const [cacheScope,setCacheScope]=useState<string|null>(null),[offlineSnapshot,setOfflineSnapshot]=useState(false),[snapshotAt,setSnapshotAt]=useState<string|null>(null);
  const [receipt,setReceipt]=useState<Payment|null>(null);
  const [report,setReport]=useState<FinanceReport|null>(null),[reportFrom,setReportFrom]=useState(""),[reportTo,setReportTo]=useState(""),[reportBusy,setReportBusy]=useState(false);
- const load=useCallback(async()=>{const financeParams=new URLSearchParams({invoicePage:String(invoicePage),invoiceLimit:"20",openInvoicePage:String(openInvoicePage),openInvoiceLimit:"20",openInvoiceSearch:openInvoiceSearch.trim(),paymentPage:String(paymentPage),paymentLimit:"20",expensePage:String(expensePage),expenseLimit:"20"});const enrollmentParams=new URLSearchParams({page:String(enrollmentPage),limit:String(enrollmentPageSize)});if(enrollmentSearch.trim())enrollmentParams.set("search",enrollmentSearch.trim());const [f,e,y]=await Promise.all([call<Data>("/api/school/finance?"+financeParams.toString()),call<{enrollments:Enrollment[];total:number}>("/api/school/enrollments?"+enrollmentParams.toString()),call<{academicYears:Year[]}>("/api/school/academic-years")]);setData(f);setEnrollments(e.enrollments);setEnrollmentTotal(e.total);setYears(y.academicYears);if(!invoiceEnrollment&&e.enrollments[0])setInvoiceEnrollment(e.enrollments[0].id);if(!invoiceFee)setInvoiceFee(f.fees[0]?.id||"");setPaymentInvoice(current=>f.openInvoices.some(i=>i.id===current)?current:(f.openInvoices[0]?.id||""));if(!paymentAccount)setPaymentAccount(f.accounts.find(a=>a.active)?.id||"");if(!expenseAccount)setExpenseAccount(f.accounts.find(a=>a.active)?.id||"");},[enrollmentPage,enrollmentSearch,invoiceEnrollment,invoiceFee,paymentInvoice,paymentAccount,expenseAccount,invoicePage,openInvoicePage,openInvoiceSearch,paymentPage,expensePage]);
+ const load=useCallback(async()=>{
+  const financeParams=new URLSearchParams({invoicePage:String(invoicePage),invoiceLimit:"20",openInvoicePage:String(openInvoicePage),openInvoiceLimit:"20",openInvoiceSearch:openInvoiceSearch.trim(),paymentPage:String(paymentPage),paymentLimit:"20",expensePage:String(expensePage),expenseLimit:"20"});
+  const enrollmentParams=new URLSearchParams({page:String(enrollmentPage),limit:String(enrollmentPageSize)});if(enrollmentSearch.trim())enrollmentParams.set("search",enrollmentSearch.trim());
+  let f:Data;
+  try {
+   f=await call<Data>("/api/school/finance?"+financeParams.toString());
+   setData(f);setCacheScope(f.cacheScope);setOfflineSnapshot(false);setSnapshotAt(null);
+   void getFinanceSnapshotCache().save(f.cacheScope,f as unknown as Record<string,unknown>).catch(()=>undefined);
+  } catch(networkError) {
+   if((navigator.onLine && !(networkError instanceof TypeError)) || !cacheScope) throw networkError;
+   const cached=await getFinanceSnapshotCache().read<Data>(cacheScope);
+   if(!cached) throw networkError;
+   setData(cached.data);setOfflineSnapshot(true);setSnapshotAt(cached.updatedAt);
+   setNotice("Consultation hors ligne : instantané financier en lecture seule.");
+   return;
+  }
+  const [e,y]=await Promise.all([call<{enrollments:Enrollment[];total:number}>("/api/school/enrollments?"+enrollmentParams.toString()),call<{academicYears:Year[]}>("/api/school/academic-years")]);
+  setEnrollments(e.enrollments);setEnrollmentTotal(e.total);setYears(y.academicYears);if(!invoiceEnrollment&&e.enrollments[0])setInvoiceEnrollment(e.enrollments[0].id);if(!invoiceFee)setInvoiceFee(f.fees[0]?.id||"");setPaymentInvoice(current=>f.openInvoices.some(i=>i.id===current)?current:(f.openInvoices[0]?.id||""));if(!paymentAccount)setPaymentAccount(f.accounts.find(a=>a.active)?.id||"");if(!expenseAccount)setExpenseAccount(f.accounts.find(a=>a.active)?.id||"");
+ },[cacheScope,enrollmentPage,enrollmentSearch,invoiceEnrollment,invoiceFee,paymentInvoice,paymentAccount,expenseAccount,invoicePage,openInvoicePage,openInvoiceSearch,paymentPage,expensePage]);
  useEffect(()=>{void load().catch(e=>setError(e instanceof Error?e.message:"Chargement impossible."));},[load]);
  useEffect(()=>{const invoiceMax=pageCount(data.pagination.invoices),openInvoiceMax=pageCount(data.pagination.openInvoices),paymentMax=pageCount(data.pagination.payments),expenseMax=pageCount(data.pagination.expenses),enrollmentMax=Math.max(1,Math.ceil(enrollmentTotal/enrollmentPageSize));if(invoicePage>invoiceMax)setInvoicePage(invoiceMax);if(openInvoicePage>openInvoiceMax)setOpenInvoicePage(openInvoiceMax);if(paymentPage>paymentMax)setPaymentPage(paymentMax);if(expensePage>expenseMax)setExpensePage(expenseMax);if(enrollmentPage>enrollmentMax){setEnrollmentPage(enrollmentMax);setInvoiceEnrollment("");}},[data.pagination,enrollmentTotal,invoicePage,openInvoicePage,paymentPage,expensePage,enrollmentPage]);
  useEffect(()=>{if(receipt)window.print();},[receipt]);
  async function loadReport(){setReportBusy(true);setError("");try{const q=new URLSearchParams();if(reportFrom)q.set("from",reportFrom);if(reportTo)q.set("to",reportTo);const result=await call<FinanceReport>("/api/school/finance/reports?"+q.toString());setReport(result);}catch(e){setError(e instanceof Error?e.message:"Rapport indisponible.");}finally{setReportBusy(false);}}
- async function submit(action:string,payload:Record<string,unknown>,success:string,reset:()=>void){setBusy(true);setError("");setNotice("");try{await call("/api/school/finance",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...payload})});reset();await load();setNotice(success);}catch(e){setError(e instanceof Error?e.message:"Opération impossible.");}finally{setBusy(false);}}
+ async function submit(action:string,payload:Record<string,unknown>,success:string,reset:()=>void){if(offlineSnapshot||!navigator.onLine){setError("Cette opération nécessite une connexion. Aucune écriture financière n’a été enregistrée.");return;}setBusy(true);setError("");setNotice("");try{await call("/api/school/finance",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...payload})});reset();await load();setNotice(success);}catch(e){setError(e instanceof Error?e.message:"Opération impossible.");}finally{setBusy(false);}}
  const activeAccounts=data.accounts.filter(a=>a.active);
  const selectedInvoice=data.openInvoices.find(i=>i.id===paymentInvoice);
  const paymentAccounts=activeAccounts.filter(a=>!selectedInvoice||a.currency===selectedInvoice.currency);
@@ -44,6 +66,7 @@ export function FinanceManager(){
  const receivedSummary=data.totals.received.map(x=>money(x.total,x.currency)).join(" · ")||"—";
  const spentSummary=data.totals.spent.map(x=>money(x.total,x.currency)).join(" · ")||"—";
  return <div className="finance-workspace">
+  {offlineSnapshot?<p className="campus-message" role="status">Mode hors ligne — données financières en lecture seule. Dernière synchronisation : {snapshotAt?new Date(snapshotAt).toLocaleString("fr-FR"):"inconnue"}. Les données affichées peuvent être périmées.</p>:null}
   {error?<p className="campus-message error" role="alert">{error}</p>:null}{notice?<p className="campus-message success" role="status">{notice}</p>:null}
   <section className="finance-kpis"><article><span>Factures en attente</span><strong>{data.pagination.openInvoices.total}</strong><small>Solde dû : {dueSummary}</small></article><article><span>Encaissements enregistrés</span><strong>{data.pagination.payments.total}</strong><small>Total : {receivedSummary}</small></article><article><span>Dépenses enregistrées</span><strong>{data.pagination.expenses.total}</strong><small>Total : {spentSummary}</small></article><article><span>Comptes actifs</span><strong>{activeAccounts.length}</strong><small>Caisse, banque et mobile money</small></article></section>
   <section className="finance-grid">
