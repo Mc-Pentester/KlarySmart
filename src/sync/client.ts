@@ -32,7 +32,7 @@ export interface LocalSubject { id:string; code:string; name:string; syncVersion
 export interface LocalClassSubject { schoolClassId:string; academicYearId:string; subjectId:string; syncVersion:number; createdAt:string; updatedAt:string; }
 export interface LocalEnrollment { id:string; studentId:string; academicYearId:string; schoolClassId:string; status:"ACTIVE"|"WITHDRAWN"; syncVersion:number; enrolledAt:string; withdrawnAt:string|null; createdAt:string; updatedAt:string; syncState?:"PENDING"|"SYNCED"|"CONFLICT"; }
 export interface LocalAttendanceRecord { enrollmentId:string; status:"PRESENT"|"ABSENT"|"LATE"|"EXCUSED"; reason:string|null; }
-export interface LocalAttendanceSheet { id:string; schoolClassId:string; attendanceDate:string; syncVersion:number; records:LocalAttendanceRecord[]; createdAt:string; updatedAt:string; syncState?:"PENDING"|"SYNCED"|"CONFLICT"; }
+export interface LocalAttendanceSheet { id:string; schoolClassId:string; attendanceDate:string; syncVersion:number; records:LocalAttendanceRecord[]; createdAt:string; updatedAt:string; syncState?:"PENDING"|"PENDING_DELETE"|"SYNCED"|"CONFLICT"; }
 
 export interface LocalGrade { id: string; enrollmentId: string; points: string; comment: string | null; syncVersion: number; updatedAt: string; }
 export interface LocalAssessmentDetails {
@@ -227,7 +227,7 @@ function normalizeAttendanceSheet(value:unknown):LocalAttendanceSheet|null {
     typeof row.createdAt!=="string"||Number.isNaN(Date.parse(row.createdAt))||
     typeof row.updatedAt!=="string"||Number.isNaN(Date.parse(row.updatedAt))||
     !Array.isArray(row.records)||row.records.length<1||row.records.length>500||
-    (row.syncState!==undefined&&!["PENDING","SYNCED","CONFLICT"].includes(String(row.syncState))))return null;
+    (row.syncState!==undefined&&!["PENDING","PENDING_DELETE","SYNCED","CONFLICT"].includes(String(row.syncState))))return null;
   const seen=new Set<string>();
   for(const item of row.records){
     if(!item||typeof item!=="object"||Array.isArray(item))return null;
@@ -237,7 +237,7 @@ function normalizeAttendanceSheet(value:unknown):LocalAttendanceSheet|null {
       (typeof record.reason==="string"&&record.reason.length>500)||seen.has(record.enrollmentId))return null;
     seen.add(record.enrollmentId);
   }
-  return {...row,syncState:row.syncState==="PENDING"||row.syncState==="CONFLICT"?row.syncState:"SYNCED"} as unknown as LocalAttendanceSheet;
+  return {...row,syncState:row.syncState==="PENDING"||row.syncState==="PENDING_DELETE"||row.syncState==="CONFLICT"?row.syncState:"SYNCED"} as unknown as LocalAttendanceSheet;
 }
 function contextForAttendanceSheet(sheet:LocalAttendanceSheet) {
   return {idempotencyKey:sheet.id,aggregateType:"attendance_sheet",
@@ -481,7 +481,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
     const local=complete?await this.attendanceSheets():[];
     const merged=new Map<string,LocalAttendanceSheet>();
     for(const row of sheets)merged.set(row.id,{...row,syncState:"SYNCED"});
-    if(complete&&readable)for(const row of local)if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const current=merged.get(row.id);if(!current||row.syncVersion>current.syncVersion)merged.set(row.id,row);}
+    if(complete&&readable)for(const row of local)if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="PENDING_DELETE"||row.syncState==="CONFLICT")){const current=merged.get(row.id);if(row.syncState==="PENDING_DELETE"||!current||row.syncVersion>current.syncVersion)merged.set(row.id,row);}
     const encrypted:StoredAttendanceSheet[]=await Promise.all([...merged.values()].map(async sheet=>{const context=contextForAttendanceSheet(sheet);return{id:sheet.id,version:sheet.syncVersion,context,payload:await this.cipher.encrypt(sheet as unknown as Record<string,unknown>,context)};}));
     const db=await this.open();
     await new Promise<void>((resolve,reject)=>{const tx=db.transaction(["attendance-sheets","sync-meta"],"readwrite");const store=tx.objectStore("attendance-sheets");store.clear();for(const row of encrypted)store.put(row);const meta=tx.objectStore("sync-meta"),get=meta.get("state");get.onsuccess=()=>meta.put({id:"state",value:{...(get.result?.value??{}),attendanceInitialized:complete,attendanceReadable:readable}});tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
@@ -796,7 +796,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
   async applyChanges(changes: SyncChange[], cursor: string): Promise<void> {
     const current = new Map((await this.readStored()).map(row => [row.id, row]));
     const enrollmentCurrent = new Map((await this.readStoredEnrollments()).map(row => [row.id,row]));
-    const attendanceCurrent = new Map((await this.readStoredAttendanceSheets()).map(row => [row.id,row]));
+    const attendanceCurrent = new Map((await this.attendanceSheets()).map(row => [row.id,{version:row.syncVersion,syncState:row.syncState}]));
     const assessmentCurrent = new Map((await this.readStoredAssessments()).map(row => [row.id,row]));
     const reportCardCurrent = new Map((await this.readStoredReportCards()).map(row => [row.id,row]));
     const campusCurrent = new Map((await this.readStoredCampuses()).map(row => [row.id, row]));
@@ -840,8 +840,10 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
       }
       if (change.entityType === "attendance_sheet") {
         const existing=attendanceCurrent.get(change.entityId);
-        if(existing&&existing.version>=change.changeVersion)continue;
+        // Keep a blocked local operation visible until the user resolves it against a fresh snapshot.
+        if(existing?.syncState==="CONFLICT")continue;
         if(change.data?.tombstone) {
+          if(existing&&existing.version>=change.changeVersion)continue;
           if(change.data.tombstone.id!==change.entityId||change.data.tombstone.version!==change.changeVersion||
             typeof change.data.tombstone.deletedAt!=="string"||Number.isNaN(Date.parse(change.data.tombstone.deletedAt))||
             new Date(change.data.tombstone.deletedAt).toISOString()!==change.data.tombstone.deletedAt)
@@ -849,6 +851,7 @@ export class IndexedDbSyncClientStore implements SyncClientStore {
           attendanceDeletes.push(change.entityId);
         } else if(change.data?.attendanceSheet&&normalizeAttendanceSheet(change.data.attendanceSheet)&&
           change.data.attendanceSheet.id===change.entityId&&change.data.attendanceSheet.syncVersion===change.changeVersion){
+          if(existing&&(existing.version>=change.changeVersion||existing.syncState==="PENDING_DELETE"))continue;
           const sheet={...change.data.attendanceSheet,syncState:"SYNCED" as const};
           const context=contextForAttendanceSheet(sheet);
           attendanceWrites.push({id:sheet.id,version:sheet.syncVersion,context,
@@ -1475,11 +1478,11 @@ export class PwaSyncClient {
     if(current.syncState==="CONFLICT")throw new Error("ATTENDANCE_SHEET_CONFLICT_REQUIRES_RESOLUTION");
     await this.outbox.enqueue({idempotencyKey:this.makeId(),aggregateType:"attendance_sheet",aggregateId:current.id,
       operationKind:"DELETE",sequence:current.syncVersion+1,baseVersion:current.syncVersion,payload:{}});
-    await this.store.removeAttendanceSheet(current.id);
+    await this.store.upsertAttendanceSheet?.({...current,syncState:"PENDING_DELETE"});
   }
   async canRetryAttendanceConflict(sheetId:string):Promise<boolean> {
     const [blocked,sheets]=await Promise.all([this.outbox.blockedEntries(),this.store.attendanceSheets?.()??Promise.resolve([])]);
-    return blocked.some(entry=>entry.aggregateType==="attendance_sheet"&&entry.aggregateId===sheetId&&entry.operationKind==="UPDATE")&&
+    return blocked.some(entry=>entry.aggregateType==="attendance_sheet"&&entry.aggregateId===sheetId&&(entry.operationKind==="UPDATE"||entry.operationKind==="DELETE"))&&
       sheets.some(sheet=>sheet.id===sheetId&&sheet.syncState==="CONFLICT");
   }
 
@@ -1491,7 +1494,7 @@ export class PwaSyncClient {
     const operation=blocked[0];
     const local=(await this.store.attendanceSheets()).find(sheet=>sheet.id===sheetId);
     if(!local||local.syncState!=="CONFLICT")throw new Error("ATTENDANCE_CONFLICT_CACHE_MISSING");
-    if(choice==="LOCAL"&&operation.operationKind!=="UPDATE")throw new Error("ATTENDANCE_LOCAL_RETRY_UNSUPPORTED");
+    if(choice==="LOCAL"&&operation.operationKind!=="UPDATE"&&operation.operationKind!=="DELETE")throw new Error("ATTENDANCE_LOCAL_RETRY_UNSUPPORTED");
     const rosterSnapshot=await this.json<{enrollments:LocalEnrollment[];enrollmentsComplete:boolean}>("/api/school/sync/snapshot",{deviceId:state.deviceId,enrollmentsOnly:true});
     if(!Array.isArray(rosterSnapshot.enrollments)||rosterSnapshot.enrollmentsComplete!==true)throw new Error("ENROLLMENT_READ_PERMISSION_REQUIRED");
     await this.store.applyEnrollmentSnapshot(rosterSnapshot.enrollments,true);
@@ -1504,7 +1507,8 @@ export class PwaSyncClient {
       await this.store.applyAttendanceSnapshot(snapshot.attendanceSheets,true,true,[sheetId]);
       await this.outbox.discardBlockedAggregate("attendance_sheet",sheetId);
       if(choice==="LOCAL") {
-        await this.enqueueAttendanceSheet({id:sheetId,schoolClassId:local.schoolClassId,attendanceDate:local.attendanceDate,
+        if(operation.operationKind==="DELETE")await this.enqueueAttendanceSheetDelete(sheetId);
+        else await this.enqueueAttendanceSheet({id:sheetId,schoolClassId:local.schoolClassId,attendanceDate:local.attendanceDate,
           records:local.records,operationKind:"UPDATE"});
       }
     } catch(error) {

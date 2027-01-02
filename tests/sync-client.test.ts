@@ -107,11 +107,25 @@ class MemoryStore implements SyncClientStore {
 }
 class AttendanceMemoryStore extends MemoryStore {
   attendanceRecords = new Map<string,LocalAttendanceSheet>();
+  async applyChanges(changes:SyncChange[],cursor:string) {
+    for(const change of changes.filter(row=>row.entityType==="attendance_sheet")) {
+      const current=this.attendanceRecords.get(change.entityId);
+      if(current?.syncState==="CONFLICT")continue;
+      if(change.data.tombstone) {
+        if(!current||current.syncVersion<change.changeVersion)this.attendanceRecords.delete(change.entityId);
+      } else if(change.data.attendanceSheet) {
+        if(!current||(current.syncVersion<change.changeVersion&&current.syncState!=="PENDING_DELETE"))
+          this.attendanceRecords.set(change.entityId,{...change.data.attendanceSheet,syncState:"SYNCED"});
+      }
+    }
+    await super.applyChanges(changes.filter(row=>row.entityType!=="attendance_sheet"),cursor);
+  }
   async attendanceSheets() { return [...this.attendanceRecords.values()]; }
+  async removeAttendanceSheet(id:string) { this.attendanceRecords.delete(id); }
   async upsertAttendanceSheet(row:LocalAttendanceSheet) { this.attendanceRecords.set(row.id,row); }
   async applyAttendanceSnapshot(rows:LocalAttendanceSheet[],complete:boolean,readable=true,excludedIds:readonly string[] = []) {
     const merged=new Map<string,LocalAttendanceSheet>(rows.map(row=>[row.id,{...row,syncState:"SYNCED" as const}]));
-    if(complete&&readable)for(const row of this.attendanceRecords.values())if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="CONFLICT")){const server=merged.get(row.id);if(!server||row.syncVersion>server.syncVersion)merged.set(row.id,row);}
+    if(complete&&readable)for(const row of this.attendanceRecords.values())if(!excludedIds.includes(row.id)&&(row.syncState==="PENDING"||row.syncState==="PENDING_DELETE"||row.syncState==="CONFLICT")){const server=merged.get(row.id);if(row.syncState==="PENDING_DELETE"||!server||row.syncVersion>server.syncVersion)merged.set(row.id,row);}
     this.attendanceRecords=merged;this.value={...this.value!,attendanceInitialized:complete,attendanceReadable:readable};
   }
 }
@@ -1026,4 +1040,64 @@ nodeTest("attendance conflict can be rebased onto the latest server version", as
   assert.equal(queue.rows[0]?.state,"PENDING");
   assert.equal(queue.rows[0]?.baseVersion,4);
   assert.equal(queue.rows[0]?.operationKind,"UPDATE");
+});
+
+
+nodeTest("attendance deletion remains locally represented until server acknowledgement and can be retried after conflict", async () => {
+  const store=new AttendanceMemoryStore();
+  const sheetId="64000000-0000-4000-8000-000000000011";
+  const classId="65000000-0000-4000-8000-000000000011";
+  const yearId="66000000-0000-4000-8000-000000000011";
+  const enrollmentId="67000000-0000-4000-8000-000000000011";
+  store.value={deviceKey:"device-key",deviceId:"68000000-0000-4000-8000-000000000011",cursor:"cursor",initialized:true,
+    enrollmentsInitialized:true,attendanceInitialized:true,attendanceReadable:true};
+  store.classRecords.set(classId,{id:classId,academicYearId:yearId,campusId:null,name:"6e B",code:"6B",educationStage:"PRIMARY",gradeLevel:"6e",capacity:40,syncVersion:1,createdAt:"2026-01-01T00:00:00.000Z",updatedAt:"2026-01-01T00:00:00.000Z"});
+  store.academicYearRecords.set(yearId,{id:yearId,name:"2026-2027",startsOn:"2026-09-01",endsOn:"2027-06-30",status:"ACTIVE",syncVersion:1,createdAt:"2026-01-01T00:00:00.000Z",updatedAt:"2026-01-01T00:00:00.000Z"});
+  store.enrollmentRecords.set(enrollmentId,{id:enrollmentId,studentId:"69000000-0000-4000-8000-000000000011",academicYearId:yearId,schoolClassId:classId,status:"ACTIVE",syncVersion:1,enrolledAt:"2026-09-01T00:00:00.000Z",withdrawnAt:null,createdAt:"2026-09-01T00:00:00.000Z",updatedAt:"2026-09-01T00:00:00.000Z"});
+  const local:LocalAttendanceSheet={id:sheetId,schoolClassId:classId,attendanceDate:"2026-12-30",syncVersion:2,
+    records:[{enrollmentId,status:"ABSENT",reason:null}],createdAt:"2026-12-30T08:00:00.000Z",updatedAt:"2026-12-30T09:00:00.000Z",syncState:"SYNCED"};
+  const server:LocalAttendanceSheet={...local,syncVersion:2};
+  store.attendanceRecords.set(sheetId,local);
+  const queue=new EmptyQueue();
+  const outbox=new SyncOutbox(queue,()=>1000,()=>"70000000-0000-4000-8000-000000000013");
+  const client=new PwaSyncClient(store,async(_input,init)=>{
+    const body=JSON.parse(String(init?.body));
+    if(body.enrollmentsOnly)return response({enrollments:[...store.enrollmentRecords.values()],enrollmentsComplete:true});
+    if(body.attendanceOnly)return response({attendanceSheets:[server],attendanceReadable:true});
+    return response({});
+  },outbox,()=>"70000000-0000-4000-8000-000000000014");
+  await client.enqueueAttendanceSheetDelete(sheetId);
+  assert.equal((await store.attendanceSheets())[0]?.syncState,"PENDING_DELETE");
+  await store.applyAttendanceSnapshot([server],true,true);
+  assert.equal((await store.attendanceSheets())[0]?.syncState,"PENDING_DELETE","a snapshot must not erase a pending local deletion");
+  assert.equal(queue.rows[0]?.operationKind,"DELETE");
+  queue.rows[0]={...queue.rows[0]!,state:"BLOCKED",lastError:"ATTENDANCE_SHEET_VERSION_CONFLICT"};
+  await store.upsertAttendanceSheet({...local,syncState:"CONFLICT"});
+  assert.equal(await client.canRetryAttendanceConflict(sheetId),true);
+  await client.resolveAttendanceConflict(sheetId,"LOCAL");
+  assert.equal((await store.attendanceSheets()).length,1);
+  assert.equal((await store.attendanceSheets())[0]?.syncState,"PENDING_DELETE");
+  assert.equal(queue.rows.length,1);
+  assert.equal(queue.rows[0]?.operationKind,"DELETE");
+  assert.equal(queue.rows[0]?.state,"PENDING");
+  assert.equal(queue.rows[0]?.baseVersion,2);
+});
+
+
+nodeTest("attendance Pull does not erase unresolved conflicts or pending deletions", async () => {
+  const store=new AttendanceMemoryStore();
+  const id="64000000-0000-4000-8000-000000000021";
+  const base:LocalAttendanceSheet={id,schoolClassId:"65000000-0000-4000-8000-000000000021",attendanceDate:"2026-12-30",
+    syncVersion:2,records:[{enrollmentId:"67000000-0000-4000-8000-000000000021",status:"ABSENT",reason:null}],
+    createdAt:"2026-12-30T08:00:00.000Z",updatedAt:"2026-12-30T09:00:00.000Z"};
+  const newer={...base,syncVersion:3,records:[{...base.records[0],status:"PRESENT" as const}]};
+  store.attendanceRecords.set(id,{...base,syncState:"CONFLICT"});
+  await store.applyChanges([{entityType:"attendance_sheet",entityId:id,changeVersion:3,data:{attendanceSheet:newer}}],"conflict-pull");
+  assert.equal((await store.attendanceSheets())[0]?.syncState,"CONFLICT");
+  assert.equal((await store.attendanceSheets())[0]?.records[0]?.status,"ABSENT");
+  store.attendanceRecords.set(id,{...base,syncState:"PENDING_DELETE"});
+  await store.applyChanges([{entityType:"attendance_sheet",entityId:id,changeVersion:3,data:{attendanceSheet:newer}}],"pending-delete-pull");
+  assert.equal((await store.attendanceSheets())[0]?.syncState,"PENDING_DELETE");
+  await store.applyChanges([{entityType:"attendance_sheet",entityId:id,changeVersion:3,data:{tombstone:{id,version:3,deletedAt:"2026-12-31T00:00:00.000Z"}}}],"delete-ack-pull");
+  assert.equal((await store.attendanceSheets()).length,0);
 });
